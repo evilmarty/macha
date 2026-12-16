@@ -1,0 +1,93 @@
+# macha
+
+macha is a macOS menu-bar supervisor for one Home Assistant Core instance. It
+uses Apple's `containerization` library directly; it does not require the
+`container` CLI. Add-ons and the Home Assistant Supervisor API are not included.
+
+## Requirements and build
+
+- Apple silicon and macOS 26 or later.
+- Swift 6.2 or later and Xcode command-line tools.
+- A development signing identity capable of the virtualization entitlement.
+- Internet access and sufficient disk space for the Linux kernel, guest runtime,
+  and Home Assistant image. The first launch downloads more than 1 GB.
+
+Build and launch:
+
+```sh
+sh scripts/build-app.sh
+open dist/macha.app
+```
+
+The build automatically selects a valid Apple Development signing identity when
+exactly one is available. If none or several are available, find identities
+with `security find-identity -v -p codesigning` and set `CODE_SIGN_IDENTITY`
+explicitly when building:
+
+```sh
+CODE_SIGN_IDENTITY="Apple Development: ..." sh scripts/build-app.sh
+```
+
+The app must be signed with `com.apple.security.virtualization`. Distribution
+signing and notarization have not been established.
+
+On first launch, macha downloads a pinned Kata Containers 4.3.1 ARM64 kernel
+archive, verifies its SHA-256 digest, and extracts the guest kernel. Kata's
+[kernel build sources](https://github.com/kata-containers/kata-containers/tree/4.3.1/tools/packaging/kernel)
+and the [Linux kernel sources](https://www.kernel.org/) are public. It also
+retrieves `ghcr.io/apple/containerization/vminit:0.60.1` and the official
+`ghcr.io/home-assistant/home-assistant:stable` image. The resolved Core image is
+kept for subsequent starts; restarting does not update it.
+
+## Operation
+
+Allow macha local network access when macOS asks. If access was denied, enable
+it in System Settings > Privacy & Security > Local Network before restarting Core.
+
+Core starts when macha opens. The menu's **Open in browser** command opens the
+preferred address. The **Core** submenu shows its status and offers Start/Stop,
+Restart, and Logs, which opens Core's `home-assistant.log` in Console.app.
+Logs is disabled until the file is available; errors can also be inspected there.
+Normal quit attempts a graceful stop; forced termination, crashes and power loss
+cannot guarantee one.
+If cleanup fails, the app reports the error before offering to quit anyway.
+
+Data belongs to macha under `~/Library/Application Support/macha/`. The `config`
+directory is Core's persistent `/config`; temporary VM root files are separate.
+The three most recent captured stdout/stderr files retain up to 1 MiB each.
+Core's own `home-assistant.log` is managed separately by Home Assistant.
+Logs may contain sensitive information.
+
+New container output and Home Assistant file log entries also appear in
+Console.app. Select this Mac and filter by subsystem `app.macha.supervisor`;
+categories `core-output` and `home-assistant` identify the source. Existing file
+contents are not replayed at launch; entries written to both sources can appear
+twice. Unified log retention is managed by macOS, and messages are public and may
+contain sensitive information.
+
+At startup macha listens on loopback and active `en*` IPv4 interfaces, using
+the same port as Core (normally 8123). If the Mac's hostname also resolves to
+the local VM network gateway, macha listens there too; other guests sharing
+that network can access Core. It detects the active Home Assistant
+HTTP port, including changes made in Home Assistant. If the port cannot be bound
+or determined, macha reports the problem rather than choosing a different port.
+When the Mac's `.local` hostname resolves to selected listener addresses,
+including a LAN address, macha lists it first; numeric addresses remain
+available if Bonjour is unavailable on another device. Network-address and
+hostname changes require restarting Core.
+Home Assistant is exposed to
+the selected LAN interfaces, so use Home Assistant's authentication and your
+normal firewall policy. macha does not change firewall settings.
+
+macha relays IPv4 mDNS queries from Core's VM to active `en*` local network
+interfaces and returns multicast responses to the VM. This exposes Core's mDNS
+queries to those networks and their service advertisements to Core. If the
+relay fails, macha reports the problem while leaving Core running; restart Core
+after a network-interface change. IPv6 mDNS, SSDP, other discovery protocols,
+and guest service advertisements to the LAN are not relayed. This is not host
+networking.
+
+If startup fails, inspect **Core > Logs** and **Core > Show Error**. Check disk space,
+internet connectivity, signing, the configured port, and the macOS firewall. Do
+not remove the `config` directory unless you intend to delete the Home Assistant
+setup.

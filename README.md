@@ -80,12 +80,14 @@ the selected LAN interfaces, so use Home Assistant's authentication and your
 normal firewall policy. macha does not change firewall settings.
 
 macha relays IPv4 mDNS queries from Core's VM to active `en*` local network
-interfaces and returns multicast responses to the VM. This exposes Core's mDNS
+interfaces over IPv4 and, when available, IPv6. It returns multicast responses
+to the VM over IPv4. This exposes Core's mDNS
 queries to those networks and their service advertisements to Core. If the
 relay fails, macha reports the problem while leaving Core running; restart Core
-after a network-interface change. IPv6 mDNS, SSDP, other discovery protocols,
-and guest service advertisements to the LAN are not relayed. This is not host
-networking.
+after a network-interface change. Relaying IPv6 mDNS does not provide IPv6
+connectivity from Core; an IPv6-only or link-local device may still be
+unreachable. SSDP, other discovery protocols, and guest service advertisements
+to the LAN are not relayed. This is not host networking.
 
 If startup fails, inspect **Core > Logs** and **Core > Show Error**. Check disk space,
 internet connectivity, signing, the configured port, and the macOS firewall. Do

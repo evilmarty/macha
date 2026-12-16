@@ -465,7 +465,7 @@ public actor MachaRuntime: SupervisorRuntime {
 
     private func discoveryRelayFailed(_ generation: UUID, message: String) {
         guard launchID == generation else { return }
-        reportEvent?(.discoveryWarning("Network discovery stopped: \(message)"))
+        reportEvent?(.discoveryWarning("Network discovery: \(message)"))
     }
 
     private func forwarderFailed(_ generation: UUID, message: String) async {

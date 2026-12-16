@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import XCTest
 @testable import MachaCore
@@ -42,6 +43,36 @@ final class MDNSRelayTests: XCTestCase {
         XCTAssertEqual(route(4, false, true), .ignore)
         XCTAssertEqual(route(2, false, true, port: 9999), .ignore)
         XCTAssertEqual(route(2, false, true, multicast: false), .ignore)
+    }
+
+    func testIPv6LANResponsesRequireTheExpectedInterfacePortAndDestination() {
+        let lan: Set<UInt32> = [2, 3]
+        func accepts(_ index: UInt32, port: UInt16 = 5353,
+                     multicast: Bool = true, response: Bool = true) -> Bool {
+            mdnsIPv6LANResponse(index: index, lan: lan, senderPort: port,
+                                multicastDestination: multicast, response: response)
+        }
+        XCTAssertTrue(accepts(2))
+        XCTAssertTrue(accepts(3))
+        XCTAssertFalse(accepts(1))
+        XCTAssertFalse(accepts(2, port: 9999))
+        XCTAssertFalse(accepts(2, multicast: false))
+        XCTAssertFalse(accepts(2, response: false))
+    }
+
+    func testIPv6InterfacesRequireAnActiveMulticastLANAddress() {
+        let flags = Int32(IFF_UP | IFF_RUNNING | IFF_MULTICAST)
+        var linkLocal = in6_addr()
+        var multicast = in6_addr()
+        XCTAssertEqual(inet_pton(AF_INET6, "fe80::1", &linkLocal), 1)
+        XCTAssertEqual(inet_pton(AF_INET6, "ff02::fb", &multicast), 1)
+        XCTAssertTrue(mdnsIPv6LANEligible(name: "en1", flags: flags, address: linkLocal))
+        XCTAssertFalse(mdnsIPv6LANEligible(name: "bridge100", flags: flags, address: linkLocal))
+        XCTAssertFalse(mdnsIPv6LANEligible(name: "en1", flags: flags & ~IFF_RUNNING, address: linkLocal))
+        XCTAssertFalse(mdnsIPv6LANEligible(name: "en1", flags: flags & ~IFF_MULTICAST, address: linkLocal))
+        XCTAssertFalse(mdnsIPv6LANEligible(name: "en1", flags: flags | IFF_POINTOPOINT, address: linkLocal))
+        XCTAssertFalse(mdnsIPv6LANEligible(name: "en1", flags: flags, address: in6_addr()))
+        XCTAssertFalse(mdnsIPv6LANEligible(name: "en1", flags: flags, address: multicast))
     }
 
     func testLoopGuardSuppressesOnlyRecentEchoesOnTheEgressInterface() {

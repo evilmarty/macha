@@ -42,6 +42,7 @@ actor SupervisorAppRuntime {
     private let report: Report
     private var active: [String: Active] = [:]
     private var operations: Set<String> = []
+    private var pendingExits: [String: (id: UUID, result: Result<Int32, any Error>)] = [:]
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var accepting = false
     private var suspending = false
@@ -65,6 +66,10 @@ actor SupervisorAppRuntime {
     }
 
     func prepare(_ definition: SupervisorAppDefinition) async throws {
+        let label = "App \(definition.slug) install"
+        report("\(label) requested.")
+        var completed = false
+        defer { report("\(label) \(completed ? "completed" : "failed").") }
         guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
         let slug = definition.slug
         guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
@@ -74,14 +79,24 @@ actor SupervisorAppRuntime {
         let digest = try await resolve(definition)
         try Task.checkCancellation()
         try await registry.register(definition.record(imageDigest: digest))
+        completed = true
     }
 
     func start(_ slug: String) async throws {
+        let label = "App \(Self.logSlug(slug)) start"
+        report("\(label) requested.")
+        var completed = false
+        defer { report("\(label) \(completed ? "completed" : "failed").") }
         guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
         guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
         guard active[slug] == nil else { throw SupervisorAppRuntimeError.alreadyRunning }
         operations.insert(slug)
         defer { finishOperation(slug) }
+        try await startReserved(slug)
+        completed = true
+    }
+
+    private func startReserved(_ slug: String) async throws {
         guard let record = try await registry.get(slug) else { throw SupervisorAppRegistryError.notFound }
         guard record.state == .stopped || record.state == .interrupted else {
             throw SupervisorAppRegistryError.invalidTransition
@@ -120,12 +135,74 @@ actor SupervisorAppRuntime {
     }
 
     func configure(_ slug: String, options: Data) async throws {
+        let label = "App \(Self.logSlug(slug)) configuration"
+        report("\(label) requested.")
+        var completed = false
+        defer { report("\(label) \(completed ? "completed" : "failed").") }
         guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
         guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
-        guard active[slug] == nil else { throw SupervisorAppRuntimeError.alreadyRunning }
         operations.insert(slug)
         defer { finishOperation(slug) }
         try await registry.setOptions(options, for: slug)
+        completed = true
+    }
+
+    func update(_ definition: SupervisorAppDefinition) async throws {
+        let slug = definition.slug
+        let label = "App \(slug) update"
+        report("\(label) requested.")
+        var completed = false
+        defer { report("\(label) \(completed ? "completed" : "failed").") }
+        guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
+        guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        guard let original = try await registry.get(slug) else { throw SupervisorAppRegistryError.notFound }
+        let digest = try await resolve(definition)
+        try Task.checkCancellation()
+        let wasRunning = active[slug] != nil
+        if wasRunning { try await stopReserved(slug, graceful: true) }
+        guard let current = try await registry.get(slug) else { throw SupervisorAppRegistryError.notFound }
+        let replacement = SupervisorAppRecord(
+            slug: slug, image: definition.image, imageDigest: digest, version: definition.version,
+            options: original.options, optionsSchema: definition.optionsSchema,
+            supervisorAPI: definition.supervisorAPI,
+            homeAssistantAPI: definition.homeAssistantAPI, environment: definition.environment,
+            ports: definition.ports, useInit: definition.useInit, state: current.state
+        )
+        try await registry.replace(replacement)
+        if wasRunning { try await startReserved(slug) }
+        completed = true
+    }
+
+    func remove(_ slug: String, removeData: Bool = false) async throws {
+        let label = "App \(Self.logSlug(slug)) removal"
+        report("\(label) requested.")
+        var completed = false
+        defer { report("\(label) \(completed ? "completed" : "failed").") }
+        guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
+        guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        guard try await registry.get(slug) != nil else { throw SupervisorAppRegistryError.notFound }
+        if active[slug] != nil { try await stopReserved(slug, graceful: true) }
+        if removeData { try data.remove(slug) }
+        try await registry.unregister(slug)
+        completed = true
+    }
+
+    func restart(_ slug: String) async throws {
+        let label = "App \(Self.logSlug(slug)) restart"
+        report("\(label) requested.")
+        var completed = false
+        defer { report("\(label) \(completed ? "completed" : "failed").") }
+        guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
+        guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        if active[slug] != nil { try await stopReserved(slug, graceful: true) }
+        try await startReserved(slug)
+        completed = true
     }
 
     func stop(_ slug: String) async throws {
@@ -160,9 +237,17 @@ actor SupervisorAppRuntime {
 
     private func stopActive(_ slug: String, graceful: Bool) async throws {
         guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
-        guard let instance = active[slug] else { throw SupervisorAppRuntimeError.notRunning }
         operations.insert(slug)
         defer { finishOperation(slug) }
+        try await stopReserved(slug, graceful: graceful)
+    }
+
+    private func stopReserved(_ slug: String, graceful: Bool) async throws {
+        let label = "App \(Self.logSlug(slug)) stop"
+        report("\(label) requested.")
+        var completed = false
+        defer { report("\(label) \(completed ? "completed" : "failed").") }
+        guard let instance = active[slug] else { throw SupervisorAppRuntimeError.notRunning }
         instance.watcher.cancel()
         var failures: [String] = []
         do { try await registry.setState(.stopping, for: slug) }
@@ -184,16 +269,21 @@ actor SupervisorAppRuntime {
             cleanupFailure = failures.joined(separator: "; ")
             throw SupervisorAppRuntimeError.cleanup(cleanupFailure!)
         }
+        completed = true
     }
 
     private func exited(_ slug: String, id: UUID, result: Result<Int32, any Error>) async {
-        guard let instance = active[slug], instance.id == id, !operations.contains(slug) else { return }
+        guard let instance = active[slug], instance.id == id else { return }
+        if operations.contains(slug) {
+            pendingExits[slug] = (id, result)
+            return
+        }
         operations.insert(slug)
         defer { finishOperation(slug) }
         let reason: String
         switch result {
         case .success(let status): reason = "exited with status \(status)"
-        case .failure(let error): reason = "monitoring failed: \(error.localizedDescription)"
+        case .failure: reason = "monitoring failed"
         }
         var failures: [String] = []
         do {
@@ -203,15 +293,22 @@ actor SupervisorAppRuntime {
         do { try await registry.setState(.interrupted, for: slug) }
         catch { failures.append(error.localizedDescription) }
         if !failures.isEmpty { cleanupFailure = failures.joined(separator: "; ") }
-        report("App \(slug) \(reason)." + (failures.isEmpty ? "" : " Cleanup failed: \(failures.joined(separator: "; "))"))
+        report("App \(slug) \(reason)." + (failures.isEmpty ? "" : " Cleanup failed."))
     }
 
     private func finishOperation(_ slug: String) {
         operations.remove(slug)
+        if let pending = pendingExits.removeValue(forKey: slug) {
+            Task { await self.exited(slug, id: pending.id, result: pending.result) }
+        }
         if operations.isEmpty {
             let pending = waiters
             waiters.removeAll()
             for waiter in pending { waiter.resume() }
         }
+    }
+
+    private static func logSlug(_ slug: String) -> String {
+        SupervisorAppRecord.validSlug(slug) ? slug : "<invalid>"
     }
 }

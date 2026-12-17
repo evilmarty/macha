@@ -74,13 +74,28 @@ actor SupervisorRuntimeSession {
         do {
             let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("apps/runtime"))
             let appData = try SupervisorAppData(directory: directory.appendingPathComponent("apps/data"))
+            let appLogs = try SupervisorAppLogs(directory: directory.appendingPathComponent("apps/logs"))
+            let appJobs = SupervisorAppJobs(jobs: jobs, notify: notify, report: { message in
+                do { try log.record(message) }
+                catch { NSLog("macha: unable to write app job log") }
+            })
             let factory = SupervisorAppVMFactory(
                 store: store, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                runs: directory.appendingPathComponent("runs"), output: output, errors: errors,
+                runs: directory.appendingPathComponent("runs"), output: output, errors: errors, appLogs: appLogs,
                 handler: { request in await service.router.response(to: request) },
                 coreHandler: { request in await coreProxy.response(to: request) },
                 coreSocket: socketDirectory.appendingPathComponent("core.sock"),
-                selfInfo: { record in await apps.selfInfo(for: record) },
+                selfInfo: { record in
+                    do {
+                        guard let current = try await registry.get(record.slug) else {
+                            return .error(404, "App not found")
+                        }
+                        return await apps.selfInfo(for: current)
+                    } catch {
+                        NSLog("macha: unable to read app state")
+                        return .error(500, "Unable to load app information")
+                    }
+                },
                 report: { message in
                     do { try log.record(message) }
                     catch { NSLog("macha: unable to write app networking warning") }
@@ -96,6 +111,7 @@ actor SupervisorRuntimeSession {
                     catch { NSLog("macha: unable to write app runtime warning") }
                 }
             )
+            await apps.attach(runtime: appRuntime, jobs: appJobs, logs: appLogs)
             let transport = try await SupervisorHTTPTransport.startPrivateSocket(
                 directory: socketDirectory,
                 uploads: .init(directory: uploads, maximumArchiveBytes: maximumArchiveBytes)

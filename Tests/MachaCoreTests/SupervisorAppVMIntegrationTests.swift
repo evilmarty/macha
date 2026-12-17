@@ -48,27 +48,60 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                                                 capacityInBytes: 4 * 1024 * 1024 * 1024)
             let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
             let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+            let appLogs = try SupervisorAppLogs(directory: directory.appendingPathComponent("app-logs"))
+            let supervisorLog = try SupervisorLog(directory: directory.appendingPathComponent("logs"))
+            let jobsDirectory = directory.appendingPathComponent("jobs")
+            try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            let jobs = try SupervisorJobs(directory: jobsDirectory)
+            let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { message in
+                do { try supervisorLog.record(message) }
+                catch { NSLog("Unable to record VM integration job log") }
+            })
+            let fixture = directory.appendingPathComponent("fixture")
+            let redis = fixture.appendingPathComponent("redis")
+            try FileManager.default.createDirectory(at: redis, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
+                                                    withIntermediateDirectories: false)
+            try Data("""
+            name: Redis
+            slug: redis
+            version: "7.4-alpine"
+            arch: [aarch64]
+            image: docker.io/library/redis
+            options:
+              enabled: true
+              description: longer options
+            schema:
+              enabled: bool?
+              description: str?
+            """.utf8).write(to: redis.appendingPathComponent("config.yaml"))
+            let apps = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
+                if arguments.first == "clone", let destination = arguments.last {
+                    try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
+                }
+            }
             let factory = SupervisorAppVMFactory(
                 store: store, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
-                output: Console(), errors: Console(), handler: { _ in .error(404, "Not found") },
+                output: Console(), errors: Console(), appLogs: appLogs, handler: { _ in .error(404, "Not found") },
                 coreHandler: { _ in .error(404, "Not found") }, coreSocket: nil,
-                selfInfo: { _ in .error(404, "Not found") }, report: { NSLog("%@", $0) }
+                selfInfo: { record in await apps.selfInfo(for: record) }, report: { NSLog("%@", $0) }
             )
-            let definition = try SupervisorAppDefinition(slug: "test_redis", configuration: [
-                "version": "7.4-alpine", "arch": ["aarch64"], "image": "docker.io/library/redis",
-                "options": ["enabled": true, "description": "longer options"]
-            ])
             let preparedRuntime = SupervisorAppRuntime(
                 registry: registry, data: data, launch: { try await factory.launch($0, data: $1) },
-                resolve: { try await factory.resolve($0) }, report: { message in NSLog("%@", message) }
+                resolve: { try await factory.resolve($0) }, report: { message in
+                    do { try supervisorLog.record(message) }
+                    catch { NSLog("Unable to record VM integration runtime log") }
+                }
             )
             runtime = preparedRuntime
+            await apps.attach(runtime: preparedRuntime, jobs: appJobs, logs: appLogs)
             try await preparedRuntime.activate()
-            try await preparedRuntime.prepare(definition)
-            let saved = try await registry.get("test_redis")
+            try await Self.perform(apps, "/store/addons/core_redis/install")
+            let saved = try await registry.get("core_redis")
             let record = try XCTUnwrap(saved)
             XCTAssertEqual(record.imageDigest, image.digest)
-            try await preparedRuntime.start(record.slug)
+            try await Self.perform(apps, "/addons/core_redis/start")
             let address = try await preparedRuntime.address(record.slug)
             var reply = ""
             for _ in 0..<45 {
@@ -82,10 +115,9 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
             }
             XCTAssertTrue(reply.contains("+PONG"), "Redis guest did not respond")
             XCTAssertGreaterThanOrEqual(reply.components(separatedBy: "+OK").count, 3, "Redis did not save data")
-            try await preparedRuntime.suspend()
-            try await preparedRuntime.activate()
-            try await preparedRuntime.configure(record.slug, options: Data("{}".utf8))
-            try await preparedRuntime.start(record.slug)
+            try await Self.perform(apps, "/addons/core_redis/stop")
+            try await Self.perform(apps, "/addons/core_redis/options", body: #"{"options":{}}"#)
+            try await Self.perform(apps, "/addons/core_redis/start")
             let restartedAddress = try await preparedRuntime.address(record.slug)
             var restored = ""
             for _ in 0..<45 {
@@ -99,9 +131,12 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
             }
             XCTAssertTrue(restored.contains("$5\r\nvalue\r\n"), "Redis data did not survive restart")
             try await preparedRuntime.suspend()
-            let volume = directory.appendingPathComponent("data/test_redis/data.ext4")
+            let volume = directory.appendingPathComponent("data/core_redis/data.ext4")
             let reader = try EXT4.EXT4Reader(blockDevice: .init(volume.path))
             XCTAssertEqual(try reader.readFile(at: "/options.json"), Data("{}".utf8))
+            let appLog = try await appLogs.store(for: record.slug)
+            XCTAssertTrue(try appLog.read().contains("Ready to accept connections"))
+            XCTAssertTrue(try supervisorLog.read().contains("App core_redis start completed."))
             try fence.clear(expectedBoot: boot)
             fenced = false
             try FileManager.default.removeItem(at: directory)
@@ -115,6 +150,15 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 throw RuntimeError.cleanup("\(original.localizedDescription); VM test cleanup failed: \(error.localizedDescription)")
             }
             throw original
+        }
+    }
+
+    private static func perform(_ apps: SupervisorAppsEndpoint, _ path: String, body: String = "") async throws {
+        let response = await apps.response(to: SupervisorHTTPRequest(
+            method: "POST", target: path, range: nil, body: Data(body.utf8)
+        ))
+        guard response.status == 200 else {
+            throw RuntimeError.startup("VM integration request \(path) failed with HTTP \(response.status)")
         }
     }
 

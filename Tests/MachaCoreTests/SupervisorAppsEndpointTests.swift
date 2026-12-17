@@ -2,7 +2,133 @@ import Foundation
 import XCTest
 @testable import MachaCore
 
+private actor EndpointAppGuest: SupervisorAppGuest {
+    private var continuation: CheckedContinuation<Int32, any Error>?
+    private var finished = false
+
+    func wait() async throws -> Int32 {
+        if finished { return 0 }
+        return try await withCheckedThrowingContinuation { continuation = $0 }
+    }
+
+    func stop(graceful: Bool) async throws {
+        finished = true
+        continuation?.resume(returning: 0)
+        continuation = nil
+    }
+
+    func address() async throws -> String { "192.0.2.1" }
+}
+
 final class SupervisorAppsEndpointTests: XCTestCase {
+    func testInstalledAppLifecycleAndLogsThroughSupervisorAPI() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = directory.appendingPathComponent("fixture")
+        let source = fixture.appendingPathComponent("example")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
+                                                withIntermediateDirectories: true)
+        try Data("""
+        name: Example
+        slug: example
+        version: "1"
+        arch: [aarch64]
+        image: ghcr.io/example/app
+        schema:
+          key: str?
+        """.utf8).write(to: source.appendingPathComponent("config.yaml"))
+        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
+            if arguments.first == "clone", let destination = arguments.last {
+                try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
+            }
+        }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("app-logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData, launch: { _, _ in EndpointAppGuest() },
+            resolve: { _ in "sha256:" + String(repeating: "a", count: 64) }, report: { _ in }
+        )
+        try await runtime.activate()
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
+
+        let install = await endpoint.response(to: request("/store/addons/core_example/install", method: "POST"))
+        XCTAssertEqual(install.status, 200)
+        let list = await endpoint.response(to: request("/addons"))
+        let listed = try XCTUnwrap(try data(list)["data"] as? [String: Any])
+        let installed = try XCTUnwrap(listed["addons"] as? [[String: Any]])
+        XCTAssertEqual(installed.first?["slug"] as? String, "core_example")
+        XCTAssertEqual(installed.first?["state"] as? String, "stopped")
+        let start = await endpoint.response(to: request("/addons/core_example/start", method: "POST"))
+        XCTAssertEqual(start.status, 200)
+        let options = await endpoint.response(to: request(
+            "/addons/core_example/options", method: "POST", body: #"{"options":{"key":"value"}}"#
+        ))
+        XCTAssertEqual(options.status, 200)
+        let invalidOptions = await endpoint.response(to: request(
+            "/addons/core_example/options", method: "POST", body: #"{"options":{"key":42}}"#
+        ))
+        XCTAssertEqual(invalidOptions.status, 400)
+        let detail = await endpoint.response(to: request("/addons/core_example/info"))
+        let details = try XCTUnwrap(try data(detail)["data"] as? [String: Any])
+        XCTAssertEqual(details["state"] as? String, "started")
+        XCTAssertEqual((details["options"] as? [String: String])?["key"], "value")
+        let schema = try XCTUnwrap(details["schema"] as? [[String: Any]])
+        XCTAssertEqual(schema.first?["name"] as? String, "key")
+        let unchanged = await endpoint.response(to: request("/store/addons/core_example/update", method: "POST"))
+        XCTAssertEqual(unchanged.status, 409)
+        try Data("""
+        name: Example
+        slug: example
+        version: "2"
+        arch: [aarch64]
+        image: ghcr.io/example/app
+        schema:
+          key: int?
+        """.utf8).write(to: directory.appendingPathComponent("catalog/repositories/core/example/config.yaml"))
+        let currentOptions = await endpoint.response(to: request(
+            "/addons/core_example/options", method: "POST", body: #"{"options":{"key":"value"}}"#
+        ))
+        XCTAssertEqual(currentOptions.status, 200)
+        let incompatible = await endpoint.response(to: request("/store/addons/core_example/update", method: "POST"))
+        XCTAssertEqual(incompatible.status, 400)
+        try Data("""
+        name: Example
+        slug: example
+        version: "2"
+        arch: [aarch64]
+        image: ghcr.io/example/app
+        schema:
+          key: str?
+        """.utf8).write(to: directory.appendingPathComponent("catalog/repositories/core/example/config.yaml"))
+        let update = await endpoint.response(to: request("/store/addons/core_example/update", method: "POST"))
+        XCTAssertEqual(update.status, 200)
+        let updated = try await registry.get("core_example")
+        XCTAssertEqual(updated?.version, "2")
+        XCTAssertEqual(updated?.state, .running)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: try XCTUnwrap(updated?.options)) as? [String: String],
+                       ["key": "value"])
+        let store = try await logs.store(for: "core_example")
+        try store.write(Data("app output\n".utf8))
+        let output = await endpoint.response(to: request("/addons/core_example/logs"))
+        guard case .data(let bytes) = output.body else { return XCTFail("Expected log data") }
+        XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "app output\n")
+        let uninstall = await endpoint.response(to: request(
+            "/addons/core_example/uninstall", method: "POST", body: #"{"remove_config":true}"#
+        ))
+        XCTAssertEqual(uninstall.status, 200)
+        let removed = try await registry.get("core_example")
+        XCTAssertNil(removed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("data/core_example").path))
+        try await runtime.suspend()
+    }
+
     func testInstalledAppsAreEmptyAndOfficialRepositoryIsListed() async throws {
         let endpoint = try makeEndpoint()
 

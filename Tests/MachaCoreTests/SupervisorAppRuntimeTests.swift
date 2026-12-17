@@ -54,7 +54,187 @@ private actor AppLaunchGate {
     }
 }
 
+private actor AppLaunchSequence {
+    private var guests: [AppTestGuest]
+
+    init(_ guests: [AppTestGuest]) { self.guests = guests }
+
+    func next() throws -> AppTestGuest {
+        guard !guests.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        return guests.removeFirst()
+    }
+}
+
+private actor AppResolutionGate {
+    private var entered = false
+    private var entry: CheckedContinuation<Void, Never>?
+    private var completion: CheckedContinuation<Void, Never>?
+
+    func resolve() async throws -> String {
+        entered = true
+        entry?.resume()
+        entry = nil
+        await withCheckedContinuation { completion = $0 }
+        throw CocoaError(.fileReadUnknown)
+    }
+
+    func wait() async {
+        if entered { return }
+        await withCheckedContinuation { entry = $0 }
+    }
+
+    func release() {
+        completion?.resume()
+        completion = nil
+    }
+}
+
+private final class AppReports: @unchecked Sendable {
+    private let lock = NSLock()
+    private var messages: [String] = []
+
+    func append(_ message: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        messages.append(message)
+    }
+
+    func snapshot() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return messages
+    }
+}
+
 final class SupervisorAppRuntimeTests: XCTestCase {
+    func testExitDuringFailedUpdateIsStillReconciled() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let guest = AppTestGuest()
+        let gate = AppResolutionGate()
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data, launch: { _, _ in guest },
+            resolve: { _ in try await gate.resolve() }, report: { _ in }
+        )
+        try await registry.register(app())
+        try await runtime.activate()
+        try await runtime.start("core_example")
+        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
+            "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/app"
+        ])
+        let update = Task { try await runtime.update(definition) }
+        await gate.wait()
+        await guest.exit(7)
+        try await Task.sleep(for: .milliseconds(50))
+        await gate.release()
+        do {
+            try await update.value
+            XCTFail("Expected update failure")
+        } catch is CocoaError {}
+        for _ in 0..<100 {
+            if try await registry.get("core_example")?.state == .interrupted { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let saved = try await registry.get("core_example")
+        XCTAssertEqual(saved?.state, .interrupted)
+        let stops = await guest.stops
+        XCTAssertEqual(stops, 1)
+        try await runtime.suspend()
+    }
+
+    func testFailedImageResolutionKeepsExistingGuestRunning() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let guest = AppTestGuest()
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data, launch: { _, _ in guest },
+            resolve: { _ in throw CocoaError(.fileReadUnknown) }, report: { _ in }
+        )
+        try await registry.register(app())
+        try await runtime.activate()
+        try await runtime.start("core_example")
+        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
+            "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/app"
+        ])
+        do {
+            try await runtime.update(definition)
+            XCTFail("The update should fail")
+        } catch is CocoaError {}
+        let saved = try await registry.get("core_example")
+        XCTAssertEqual(saved?.state, .running)
+        XCTAssertEqual(saved?.version, "1")
+        let stops = await guest.stops
+        XCTAssertEqual(stops, 0)
+        try await runtime.suspend()
+    }
+
+    func testUpdatePreservesOptionsAndRemovalStopsApp() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
+            "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/app"
+        ])
+        let first = AppTestGuest()
+        let second = AppTestGuest()
+        let launches = AppLaunchSequence([first, second])
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data, launch: { _, _ in try await launches.next() },
+            resolve: { _ in "sha256:" + String(repeating: "b", count: 64) }, report: { _ in }
+        )
+        try await registry.register(app())
+        try await runtime.activate()
+        let options = Data(#"{"setting":"preserved"}"#.utf8)
+        try await runtime.configure("core_example", options: options)
+        try await runtime.start("core_example")
+        try await runtime.update(definition)
+        let updated = try await registry.get("core_example")
+        XCTAssertEqual(updated?.version, "2")
+        XCTAssertEqual(updated?.options, options)
+        XCTAssertEqual(updated?.state, .running)
+        let firstStops = await first.stops
+        XCTAssertEqual(firstStops, 1)
+        try await runtime.remove("core_example")
+        let removed = try await registry.get("core_example")
+        XCTAssertNil(removed)
+        let secondStops = await second.stops
+        XCTAssertEqual(secondStops, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("data/core_example").path))
+        try await runtime.suspend()
+    }
+
+    func testLifecycleReportsOutcomesWithoutOptionsOrInvalidSlug() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let reports = AppReports()
+        let guest = AppTestGuest()
+        try await registry.register(app())
+        let runtime = SupervisorAppRuntime(registry: registry, data: data, launch: { _, _ in guest },
+                                           report: { reports.append($0) })
+        try await runtime.activate()
+        try await runtime.configure("core_example", options: Data(#"{"password":"secret-value"}"#.utf8))
+        try await runtime.start("core_example")
+        try await runtime.stop("core_example")
+        do {
+            try await runtime.start("invalid\nsecret-value")
+            XCTFail("Invalid app should fail")
+        } catch SupervisorAppRegistryError.notFound {}
+        let messages = reports.snapshot()
+        XCTAssertTrue(messages.contains("App core_example configuration completed."))
+        XCTAssertTrue(messages.contains("App core_example start completed."))
+        XCTAssertTrue(messages.contains("App core_example stop completed."))
+        XCTAssertTrue(messages.contains("App <invalid> start failed."))
+        XCTAssertFalse(messages.joined().contains("secret-value"))
+        try await runtime.suspend()
+    }
+
     func testSuspendDrainsAnInFlightLaunch() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

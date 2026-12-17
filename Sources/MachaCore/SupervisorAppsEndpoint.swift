@@ -1,4 +1,5 @@
 import CryptoKit
+import CoreFoundation
 import Foundation
 import Yams
 
@@ -97,7 +98,11 @@ actor SupervisorAppsEndpoint {
             value["hostname"] = hostname
             value["dns"] = [hostname]
             value["options"] = config["options"] as? [String: Any] ?? [:]
-            value["schema"] = NSNull()
+            if let schema = config["schema"] as? [String: Any] {
+                value["schema"] = SupervisorAppOptions.uiSchema(schema) ?? NSNull() as Any
+            } else {
+                value["schema"] = NSNull()
+            }
             value["changelog"] = file("CHANGELOG.md") != nil
             value["system_managed"] = false
             value["system_managed_config_entry"] = NSNull()
@@ -116,6 +121,9 @@ actor SupervisorAppsEndpoint {
     private let stateFile: URL
     private let repositoryDirectory: URL
     private let runGit: @Sendable ([String]) async throws -> Void
+    private var runtime: SupervisorAppRuntime?
+    private var appJobs: SupervisorAppJobs?
+    private var appLogs: SupervisorAppLogs?
 
     init(directory: URL, runGit: @escaping @Sendable ([String]) async throws -> Void = SupervisorAppsEndpoint.runGit) throws {
         self.directory = directory
@@ -130,6 +138,16 @@ actor SupervisorAppsEndpoint {
         )
     }
 
+    func attach(runtime: SupervisorAppRuntime, jobs: SupervisorAppJobs, logs: SupervisorAppLogs) {
+        self.runtime = runtime
+        self.appJobs = jobs
+        self.appLogs = logs
+    }
+
+    func retryJobNotifications() async throws {
+        try await appJobs?.retryNotifications()
+    }
+
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard let url = URLComponents(string: request.target), url.scheme == nil, url.host == nil,
               url.percentEncodedPath == url.path, url.query == nil else {
@@ -137,10 +155,37 @@ actor SupervisorAppsEndpoint {
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         do {
+            if request.method == "POST", parts.count == 3, parts[0] == "addons",
+               ["install", "update", "uninstall", "start", "stop", "restart", "options"].contains(parts[2]) {
+                return await operation(parts[2], slug: parts[1], request: request)
+            }
+            if request.method == "POST", parts.count == 4, parts[0] == "store", parts[1] == "addons",
+               ["install", "update"].contains(parts[3]) {
+                return await operation(parts[3], slug: parts[2], request: request)
+            }
             if parts == ["addons"] {
                 guard request.method == "GET" else { return .error(405, "Method not allowed") }
                 guard validRead(request) else { return .error(400, "Invalid app request") }
-                return try json(["result": "ok", "data": ["addons": [String]()] as [String: Any]])
+                guard let runtime else {
+                    return try json(["result": "ok", "data": ["addons": [String]()] as [String: Any]])
+                }
+                let installed = try await runtime.registry.all()
+                let catalog = try await loadApps()
+                let models = installed.map { record in
+                    Self.installedModel(record, app: catalog.first { $0.slug == record.slug })
+                }
+                return try json(["result": "ok", "data": ["addons": models]])
+            }
+            if parts.count == 3, parts[0] == "addons", parts[2] == "logs" {
+                guard request.method == "GET", validRead(request) else {
+                    return .error(400, "Invalid app log request")
+                }
+                guard let runtime, let appLogs,
+                      try await runtime.registry.get(parts[1]) != nil else {
+                    return .error(404, "App not found")
+                }
+                let store = try await appLogs.store(for: parts[1])
+                return SupervisorHTTPResponse(status: 200, contentType: "text/plain", body: try store.readData())
             }
             if parts.count == 3, parts[0] == "addons",
                ["info", "icon", "logo", "documentation", "changelog"].contains(parts[2]) {
@@ -150,7 +195,9 @@ actor SupervisorAppsEndpoint {
                     return .error(404, "App not found")
                 }
                 if parts[2] == "info" {
-                    return try json(["result": "ok", "data": app.uninstalledDetails])
+                    let record = try await runtime?.registry.get(parts[1])
+                    let details = try record.map { try Self.installedDetails($0, app: app) } ?? app.uninstalledDetails
+                    return try json(["result": "ok", "data": details])
                 }
                 return appResource(parts[2], app: app)
             }
@@ -159,8 +206,11 @@ actor SupervisorAppsEndpoint {
                 guard request.method == "GET" else { return .error(405, "Method not allowed") }
                 guard validRead(request) else { return .error(400, "Invalid app request") }
                 let apps = try await loadApps()
+                let records = try await runtime?.registry.all() ?? []
                 return try json(["result": "ok", "data": [
-                    "addons": apps.map(\.storeModel),
+                    "addons": apps.map { app in
+                        Self.storeModel(app, record: records.first { $0.slug == app.slug })
+                    },
                     "repositories": try repositories().map(\.json)
                 ]])
             }
@@ -173,7 +223,11 @@ actor SupervisorAppsEndpoint {
             if parts == ["store", "addons"] {
                 guard request.method == "GET" else { return .error(405, "Method not allowed") }
                 guard validRead(request) else { return .error(400, "Invalid app request") }
-                return try json(["result": "ok", "data": ["addons": try await loadApps().map(\.storeModel)]])
+                let apps = try await loadApps()
+                let records = try await runtime?.registry.all() ?? []
+                return try json(["result": "ok", "data": ["addons": apps.map { app in
+                    Self.storeModel(app, record: records.first { $0.slug == app.slug })
+                }]])
             }
             if parts.count >= 3, parts[1] == "addons" {
                 guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -185,7 +239,10 @@ actor SupervisorAppsEndpoint {
                 if parts.count == 3 ||
                     (parts.count == 4 &&
                      !["availability", "changelog", "documentation", "icon", "logo"].contains(parts[3])) {
-                    return try json(["result": "ok", "data": app.details])
+                    let record = try await runtime?.registry.get(app.slug)
+                    var details = app.details
+                    for (key, value) in Self.storeModel(app, record: record) { details[key] = value }
+                    return try json(["result": "ok", "data": details])
                 }
                 if parts.count == 4, ["availability", "changelog", "documentation"].contains(parts[3]) {
                     switch parts[3] {
@@ -251,6 +308,204 @@ actor SupervisorAppsEndpoint {
 
     private struct AddRepository: Decodable {
         let repository: String
+    }
+
+    private static func state(_ record: SupervisorAppRecord) -> String {
+        switch record.state {
+        case .running: "started"
+        case .starting: "startup"
+        case .stopping: "stopping"
+        case .stopped: "stopped"
+        case .interrupted: "error"
+        }
+    }
+
+    private static func storeModel(_ app: App, record: SupervisorAppRecord?) -> [String: Any] {
+        var value = app.storeModel
+        if let record {
+            value["installed"] = true
+            value["version"] = record.version
+            value["update_available"] = (app.config["version"] as? String).map { $0 != record.version } ?? false
+        }
+        return value
+    }
+
+    private static func installedModel(_ record: SupervisorAppRecord, app: App?) -> [String: Any] {
+        var value = app.map { storeModel($0, record: record) } ?? [
+            "slug": record.slug, "name": record.slug, "description": "",
+            "version": record.version, "version_latest": record.version,
+            "installed": true, "update_available": false, "available": false,
+            "repository": "", "stage": "stable", "detached": true,
+            "icon": false, "logo": false
+        ]
+        value["state"] = state(record)
+        return value
+    }
+
+    private static func installedDetails(_ record: SupervisorAppRecord, app: App) throws -> [String: Any] {
+        var value = app.uninstalledDetails
+        for (key, item) in storeModel(app, record: record) { value[key] = item }
+        value["state"] = state(record)
+        value["boot"] = "manual"
+        value["auto_update"] = false
+        value["watchdog"] = false
+        value["protected"] = true
+        value["startup"] = app.config["startup"] as? String ?? "application"
+        value["webui"] = app.config["webui"] as? String ?? NSNull() as Any
+        value["operation"] = NSNull()
+        guard let options = try JSONSerialization.jsonObject(with: record.options) as? [String: Any] else {
+            throw SupervisorAppRegistryError.invalidRecord
+        }
+        value["options"] = options
+        if let storedSchema = record.optionsSchema {
+            guard let schema = try JSONSerialization.jsonObject(with: storedSchema) as? [String: Any] else {
+                throw SupervisorAppRegistryError.invalidRecord
+            }
+            value["schema"] = SupervisorAppOptions.uiSchema(schema) ?? NSNull() as Any
+        }
+        var network: [String: UInt16] = [:]
+        for port in record.ports {
+            guard network.updateValue(port.host, forKey: "\(port.guest)/tcp") == nil else {
+                throw SupervisorAppRegistryError.invalidRecord
+            }
+        }
+        value["network"] = network
+        return value
+    }
+
+    private func operation(_ action: String, slug: String,
+                           request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+        guard let runtime, let appJobs else { return .error(503, "App operation is not available") }
+        guard SupervisorAppRecord.validSlug(slug), request.range == nil, request.upload == nil else {
+            return .error(400, "Invalid app request")
+        }
+        let body: [String: Any]
+        if request.body.isEmpty {
+            body = [:]
+        } else if let parsed = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] {
+            body = parsed
+        } else {
+            return .error(400, "Invalid app request")
+        }
+        func boolean(_ key: String, default fallback: Bool = false) -> Bool? {
+            guard let value = body[key] else { return fallback }
+            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            return number.boolValue
+        }
+        do {
+            let existing = try await runtime.registry.get(slug)
+            let kind: SupervisorJob.Kind
+            let background: Bool
+            let work: SupervisorAppJobs.Operation
+            switch action {
+            case "install", "update":
+                guard Set(body.keys).isSubset(of: action == "update" ? ["background", "backup"] : ["background"]),
+                      let requestedBackground = boolean("background"),
+                      let backup = boolean("backup"), !backup else {
+                    return .error(400, "Unsupported app operation options")
+                }
+                guard action == "install" ? existing == nil : existing != nil else {
+                    return .error(409, action == "install" ? "App is already installed" : "App is not installed")
+                }
+                let definition = try await definition(for: slug)
+                if action == "update", existing?.version == definition.version {
+                    return .error(409, "No app update is available")
+                }
+                if action == "update", let existing, let encodedSchema = definition.optionsSchema {
+                    guard let options = try JSONSerialization.jsonObject(with: existing.options) as? [String: Any],
+                          let schema = try JSONSerialization.jsonObject(with: encodedSchema) as? [String: Any] else {
+                        throw SupervisorAppRegistryError.invalidRecord
+                    }
+                    try SupervisorAppOptions.validate(options, schema: schema)
+                }
+                kind = action == "install" ? .appInstall : .appUpdate
+                background = requestedBackground
+                work = {
+                    if action == "install" { try await runtime.prepare(definition) }
+                    else { try await runtime.update(definition) }
+                }
+            case "start", "stop", "restart", "uninstall":
+                guard existing != nil else { return .error(404, "App not found") }
+                guard Set(body.keys).isSubset(of: action == "uninstall" ? ["remove_config"] : []),
+                      let removeConfig = boolean("remove_config") else {
+                    return .error(400, "Unsupported app operation options")
+                }
+                background = false
+                switch action {
+                case "start":
+                    kind = .appStart
+                    work = { try await runtime.start(slug) }
+                case "stop":
+                    kind = .appStop
+                    work = { try await runtime.stop(slug) }
+                case "restart":
+                    kind = .appRestart
+                    work = { try await runtime.restart(slug) }
+                default:
+                    kind = .appRemove
+                    work = { try await runtime.remove(slug, removeData: removeConfig) }
+                }
+            case "options":
+                guard let existing else { return .error(404, "App not found") }
+                guard Set(body.keys) == ["options"], let options = body["options"] as? [String: Any],
+                      JSONSerialization.isValidJSONObject(options) else {
+                    return .error(400, "Unsupported app configuration")
+                }
+                let schema: [String: Any]
+                if let storedSchema = existing.optionsSchema {
+                    guard let parsed = try JSONSerialization.jsonObject(with: storedSchema) as? [String: Any] else {
+                        throw SupervisorAppRegistryError.invalidRecord
+                    }
+                    schema = parsed
+                } else {
+                    guard let app = try await loadApps().first(where: { $0.slug == slug }),
+                          app.config["version"] as? String == existing.version,
+                          let parsed = app.config["schema"] as? [String: Any] else {
+                        return .error(400, "App options schema is unavailable")
+                    }
+                    schema = parsed
+                }
+                try SupervisorAppOptions.validate(options, schema: schema)
+                let data = try JSONSerialization.data(withJSONObject: options, options: [.sortedKeys])
+                kind = .appOptions
+                background = false
+                work = { try await runtime.configure(slug, options: data) }
+            default:
+                return .error(404, "App operation is not available")
+            }
+            let (job, task) = try await appJobs.start(kind, slug: slug, operation: work)
+            if background {
+                let id = job.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+                return try json(["result": "ok", "data": ["job_id": id]])
+            }
+            _ = try await task.value
+            return try json(["result": "ok", "data": [:] as [String: Any]])
+        } catch SupervisorJobError.busy {
+            return .error(409, "Another Supervisor operation is running")
+        } catch SupervisorJobError.recoveryRequired {
+            return .error(409, "An interrupted operation requires attention")
+        } catch SupervisorAppRegistryError.notFound {
+            return .error(404, "App not found")
+        } catch SupervisorAppRegistryError.invalidTransition {
+            return .error(409, "App cannot change state")
+        } catch let error as SupervisorAppDefinitionError {
+            return .error(400, error.localizedDescription)
+        } catch let error as SupervisorAppOptionsError {
+            return .error(400, error.localizedDescription)
+        } catch SupervisorAppRuntimeError.unavailable {
+            return .error(503, "App runtime is unavailable")
+        } catch SupervisorAppRuntimeError.busy {
+            return .error(409, "App is already changing state")
+        } catch SupervisorAppRuntimeError.alreadyRunning {
+            return .error(409, "App is running")
+        } catch SupervisorAppRuntimeError.notRunning {
+            return .error(409, "App is not running")
+        } catch SupervisorAppRuntimeError.cleanup {
+            return .error(500, "App cleanup failed; recovery is required")
+        } catch {
+            NSLog("macha: app operation failed")
+            return .error(500, "App operation failed")
+        }
     }
 
     private func repositories() throws -> [Repository] {

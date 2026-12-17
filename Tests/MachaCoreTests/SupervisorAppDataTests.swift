@@ -3,6 +3,23 @@ import XCTest
 @testable import MachaCore
 
 final class SupervisorAppDataTests: XCTestCase {
+    func testRemovalRejectsUnsafeEntriesBeforeDeletingData() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = try SupervisorAppData(directory: directory)
+        let app = try storage.prepare(record("core_test", options: "{}"))
+        let options = app.appendingPathComponent("options.json")
+        let volume = app.appendingPathComponent("data.ext4")
+        try FileManager.default.createSymbolicLink(atPath: volume.path, withDestinationPath: "/tmp")
+        XCTAssertThrowsError(try storage.remove("core_test"))
+        XCTAssertEqual(try Data(contentsOf: options), Data("{}".utf8))
+        try FileManager.default.removeItem(at: volume)
+        try Data("volume".utf8).write(to: volume)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: volume.path)
+        try storage.remove("core_test")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: app.path))
+    }
+
     func testAppDataIsSeparateAndSurvivesOptionsUpdates() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

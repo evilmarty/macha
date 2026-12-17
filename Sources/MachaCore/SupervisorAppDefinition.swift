@@ -18,6 +18,7 @@ struct SupervisorAppDefinition: Sendable {
     let image: String
     let version: String
     let options: Data
+    let optionsSchema: Data?
     let supervisorAPI: Bool
     let homeAssistantAPI: Bool
     let environment: [String: String]
@@ -122,6 +123,14 @@ struct SupervisorAppDefinition: Sendable {
         self.image = "\(imageName):\(version)"
         self.version = version
         options = try JSONSerialization.data(withJSONObject: rawOptions, options: [.sortedKeys])
+        if let schema = configuration["schema"] {
+            guard schema is [String: Any], JSONSerialization.isValidJSONObject(schema) else {
+                throw SupervisorAppDefinitionError.invalid("options schema")
+            }
+            optionsSchema = try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys])
+        } else {
+            optionsSchema = nil
+        }
         supervisorAPI = try Self.boolean("hassio_api", in: configuration, default: false)
         homeAssistantAPI = try Self.boolean("homeassistant_api", in: configuration, default: false)
         self.environment = environment
@@ -134,7 +143,7 @@ struct SupervisorAppDefinition: Sendable {
 
     func record(imageDigest: String) -> SupervisorAppRecord {
         SupervisorAppRecord(slug: slug, image: image, imageDigest: imageDigest, version: version, options: options,
-                            supervisorAPI: supervisorAPI, homeAssistantAPI: homeAssistantAPI,
+                            optionsSchema: optionsSchema, supervisorAPI: supervisorAPI, homeAssistantAPI: homeAssistantAPI,
                             environment: environment, ports: ports, useInit: useInit, state: .stopped)
     }
 

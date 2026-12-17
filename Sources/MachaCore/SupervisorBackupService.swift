@@ -14,6 +14,7 @@ struct SupervisorBackupService: Sendable {
     private let backups: SupervisorBackupCoordinator
     private let restores: SupervisorRestoreCoordinator
     private let importer: SupervisorBackupImporter
+    private let apps: SupervisorAppsEndpoint
 
     init(
         jobs: SupervisorJobs, storage: SupervisorBackupStorage, log: SupervisorLog,
@@ -69,6 +70,7 @@ struct SupervisorBackupService: Sendable {
         self.backups = backups
         self.restores = restores
         self.importer = importer
+        self.apps = apps
     }
 
     // The caller must independently verify that Core and all helper guests
@@ -98,6 +100,10 @@ struct SupervisorBackupService: Sendable {
             )
         case .restore:
             throw SupervisorJobError.invalidTransition
+        case .appInstall, .appUpdate, .appRemove, .appStart, .appStop, .appRestart, .appOptions:
+            _ = try await jobs.failAfterRecovery(
+                interrupted.id, message: "The app operation was interrupted; check its state and retry."
+            )
         }
         return .ready
     }
@@ -117,5 +123,6 @@ struct SupervisorBackupService: Sendable {
     func retryNotifications() async throws {
         try await backups.retryNotifications()
         try await restores.retryNotifications()
+        try await apps.retryJobNotifications()
     }
 }

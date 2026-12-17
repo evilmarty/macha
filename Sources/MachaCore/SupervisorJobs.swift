@@ -4,6 +4,14 @@ import Foundation
 struct SupervisorJob: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
         case backup, restore, importBackup, deleteBackup
+        case appInstall, appUpdate, appRemove, appStart, appStop, appRestart, appOptions
+
+        var isApp: Bool {
+            switch self {
+            case .appInstall, .appUpdate, .appRemove, .appStart, .appStop, .appRestart, .appOptions: true
+            default: false
+            }
+        }
     }
 
     enum State: String, Codable, Sendable {
@@ -44,6 +52,7 @@ enum SupervisorJobError: LocalizedError {
 
 actor SupervisorJobs {
     private let directoryFD: Int32
+    private let report: @Sendable (String) -> Void
     private var jobs: [UUID: SupervisorJob]
     private var activeID: UUID?
     private var lifecyclePermit: UUID?
@@ -51,7 +60,7 @@ actor SupervisorJobs {
     private var storageFailed = false
 
     // The caller must durably create this private directory before opening it.
-    init(directory: URL) throws {
+    init(directory: URL, report: @escaping @Sendable (String) -> Void = { _ in }) throws {
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw Self.posixError() }
         do {
@@ -111,6 +120,7 @@ actor SupervisorJobs {
                 active = pending.id
             }
             directoryFD = fd
+            self.report = report
             jobs = loaded
             activeID = active
             recoveryRequired = active != nil
@@ -134,6 +144,7 @@ actor SupervisorJobs {
         try save(job, recovering: false)
         jobs[job.id] = job
         activeID = job.id
+        report("Supervisor job \(job.id.uuidString.lowercased()) \(kind.rawValue) started.")
         return job
     }
 
@@ -177,7 +188,7 @@ actor SupervisorJobs {
     func currentReported() throws -> [SupervisorJob] {
         try ensureAvailable()
         guard let activeID, let job = try reported(activeID),
-              job.kind == .backup || job.kind == .restore else { return [] }
+              job.kind == .backup || job.kind == .restore || job.kind.isApp else { return [] }
         return [job]
     }
 
@@ -193,6 +204,7 @@ actor SupervisorJobs {
             throw SupervisorJobError.invalidTransition
         }
         recoveryRequired = true
+        report("Supervisor job \(id.uuidString.lowercased()) requires recovery.")
     }
 
     func pendingNotifications() throws -> [SupervisorJob] {
@@ -308,6 +320,7 @@ actor SupervisorJobs {
         jobs[id] = job
         if !holdSlot { activeID = nil }
         recoveryRequired = false
+        report("Supervisor job \(id.uuidString.lowercased()) \(job.kind.rawValue) \(state.rawValue).")
         return job
     }
 

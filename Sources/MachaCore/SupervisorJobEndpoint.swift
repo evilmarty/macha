@@ -29,7 +29,7 @@ struct SupervisorJobEndpoint: Sendable {
         }
         do {
             guard let job = try await jobs.reported(id),
-                  job.kind == .backup || job.kind == .restore else {
+                  job.kind == .backup || job.kind == .restore || job.kind.isApp else {
                 return .error(404, "Job not found")
             }
             return SupervisorHTTPResponse(status: 200, contentType: "application/json",
@@ -122,7 +122,18 @@ struct SupervisorJobEndpoint: Sendable {
         }
 
         init(_ job: SupervisorJob) {
-            name = job.kind == .backup ? "backup_manager_partial_backup" : "backup_manager_partial_restore"
+            switch job.kind {
+            case .backup: name = "backup_manager_partial_backup"
+            case .restore: name = "backup_manager_partial_restore"
+            case .appInstall: name = "app_manager_install"
+            case .appUpdate: name = "app_manager_update"
+            case .appRemove: name = "app_manager_uninstall"
+            case .appStart: name = "app_start"
+            case .appStop: name = "app_stop"
+            case .appRestart: name = "app_restart"
+            case .appOptions: name = "app_options"
+            case .importBackup, .deleteBackup: name = "backup_operation"
+            }
             reference = job.reference
             uuid = job.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             progress = job.state == .running ? 0 : 100

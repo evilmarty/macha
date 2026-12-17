@@ -34,6 +34,67 @@ struct SupervisorAppData {
         return directory.appendingPathComponent(record.slug, isDirectory: true)
     }
 
+    func remove(_ slug: String) throws {
+        guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppRegistryError.invalidRecord }
+        let root = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard root >= 0 else { throw Self.posixError() }
+        defer { close(root) }
+        try Self.requirePrivateDirectory(root)
+        let app = openat(root, slug, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if app < 0 {
+            if errno == ENOENT { return }
+            throw Self.posixError()
+        }
+        defer { close(app) }
+        try Self.requirePrivateDirectory(app)
+        let duplicate = dup(app)
+        guard duplicate >= 0 else { throw Self.posixError() }
+        guard let contents = fdopendir(duplicate) else {
+            let error = Self.posixError()
+            close(duplicate)
+            throw error
+        }
+        var names: [String] = []
+        do {
+            while true {
+                errno = 0
+                guard let entry = readdir(contents) else {
+                    if errno != 0 { throw Self.posixError() }
+                    break
+                }
+                let capacity = Int(entry.pointee.d_namlen) + 1
+                let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                    $0.withMemoryRebound(to: CChar.self, capacity: capacity) { String(cString: $0) }
+                }
+                if name == "." || name == ".." { continue }
+                guard name == "options.json" || name == "data.ext4" else {
+                    throw SupervisorAppRegistryError.invalidDirectory
+                }
+                names.append(name)
+            }
+        } catch {
+            closedir(contents)
+            throw error
+        }
+        closedir(contents)
+        for name in names {
+            var info = stat()
+            if fstatat(app, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+                throw Self.posixError()
+            }
+            guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+                  info.st_mode & 0o077 == 0, info.st_nlink == 1 else {
+                throw SupervisorAppRegistryError.invalidDirectory
+            }
+        }
+        for name in names {
+            guard unlinkat(app, name, 0) == 0 else { throw Self.posixError() }
+        }
+        guard fsync(app) == 0 else { throw Self.posixError() }
+        guard unlinkat(root, slug, AT_REMOVEDIR) == 0 else { throw Self.posixError() }
+        guard fsync(root) == 0 else { throw Self.posixError() }
+    }
+
     static func volume(in directory: URL) throws -> URL {
         let parent = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard parent >= 0 else { throw posixError() }

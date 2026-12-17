@@ -16,6 +16,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     let imageDigest: String
     let version: String
     let options: Data
+    let optionsSchema: Data?
     let supervisorAPI: Bool
     let homeAssistantAPI: Bool
     let environment: [String: String]
@@ -24,7 +25,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     var state: State
 
     init(slug: String, image: String, imageDigest: String, version: String, options: Data,
-         supervisorAPI: Bool = false, homeAssistantAPI: Bool = false,
+         optionsSchema: Data? = nil, supervisorAPI: Bool = false, homeAssistantAPI: Bool = false,
          environment: [String: String] = [:], ports: [SupervisorAppPort] = [],
          useInit: Bool = true, state: State) {
         self.slug = slug
@@ -32,6 +33,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
         self.imageDigest = imageDigest
         self.version = version
         self.options = options
+        self.optionsSchema = optionsSchema
         self.supervisorAPI = supervisorAPI
         self.homeAssistantAPI = homeAssistantAPI
         self.environment = environment
@@ -129,6 +131,31 @@ actor SupervisorAppRegistry {
         try save(next)
     }
 
+    func replace(_ replacement: SupervisorAppRecord) throws {
+        try ensureAvailable()
+        guard let current = apps[replacement.slug] else { throw SupervisorAppRegistryError.notFound }
+        guard current.state == .stopped || current.state == .interrupted else {
+            throw SupervisorAppRegistryError.invalidTransition
+        }
+        guard Self.valid(replacement), replacement.state == current.state else {
+            throw SupervisorAppRegistryError.invalidRecord
+        }
+        var next = apps
+        next[replacement.slug] = replacement
+        try save(next)
+    }
+
+    func unregister(_ slug: String) throws {
+        try ensureAvailable()
+        guard let record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
+        guard record.state == .stopped || record.state == .interrupted else {
+            throw SupervisorAppRegistryError.invalidTransition
+        }
+        var next = apps
+        next.removeValue(forKey: slug)
+        try save(next)
+    }
+
     func setState(_ state: SupervisorAppRecord.State, for slug: String) throws {
         try ensureAvailable()
         guard var record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
@@ -151,11 +178,12 @@ actor SupervisorAppRegistry {
     func setOptions(_ options: Data, for slug: String) throws {
         try ensureAvailable()
         guard let record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
-        guard record.state == .stopped || record.state == .interrupted else {
+        guard record.state == .stopped || record.state == .interrupted || record.state == .running else {
             throw SupervisorAppRegistryError.invalidTransition
         }
         let updated = SupervisorAppRecord(slug: record.slug, image: record.image, imageDigest: record.imageDigest,
                                           version: record.version, options: options,
+                                          optionsSchema: record.optionsSchema,
                                           supervisorAPI: record.supervisorAPI, homeAssistantAPI: record.homeAssistantAPI,
                                           environment: record.environment, ports: record.ports,
                                           useInit: record.useInit, state: record.state)
@@ -260,6 +288,8 @@ actor SupervisorAppRegistry {
               !app.version.isEmpty, app.version.utf8.count <= 256,
               app.options.count <= 1_048_576,
               (try? JSONSerialization.jsonObject(with: app.options)) is [String: Any],
+              app.optionsSchema.map({ $0.count <= 1_048_576 &&
+                  (try? JSONSerialization.jsonObject(with: $0)) is [String: Any] }) ?? true,
               app.environment.count <= 64,
               app.environment.allSatisfy({ key, value in
                   !key.isEmpty && key.utf8.count <= 128 &&

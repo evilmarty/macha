@@ -13,6 +13,7 @@ struct SupervisorAppVMFactory: Sendable {
     let runs: URL
     let output: any Writer
     let errors: any Writer
+    var appLogs: SupervisorAppLogs? = nil
     let handler: SupervisorHTTPTransport.Handler
     let coreHandler: SupervisorHTTPTransport.Handler
     let coreSocket: URL?
@@ -118,8 +119,14 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         process.environmentVariables += [
             "SUPERVISOR=\(host):\(port)", "SUPERVISOR_TOKEN=\(token)", "HASSIO_TOKEN=\(token)"
         ]
-        process.stdout = factory.output
-        process.stderr = factory.errors
+        if let appLogs = factory.appLogs {
+            let log = try await appLogs.store(for: record.slug)
+            process.stdout = log
+            process.stderr = log
+        } else {
+            process.stdout = factory.output
+            process.stderr = factory.errors
+        }
         var config = LinuxContainer.Configuration()
         config.process = process
         config.useInit = record.useInit

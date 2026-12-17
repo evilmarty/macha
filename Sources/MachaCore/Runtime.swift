@@ -204,7 +204,10 @@ public actor MachaRuntime: SupervisorRuntime {
                     try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true,
                                                             attributes: [.posixPermissions: 0o700])
                 }
-                let jobs = try SupervisorJobs(directory: jobsDirectory)
+                let jobs = try SupervisorJobs(directory: jobsDirectory) { message in
+                    do { try self.supervisorLog.record(message) }
+                    catch { NSLog("macha: unable to write Supervisor job log") }
+                }
                 let storage = try SupervisorBackupStorage(directory: backupDirectory)
                 report(.progress("Preparing the Linux kernel"))
                 let kernel = try await GuestArtifacts.kernel(in: directory)

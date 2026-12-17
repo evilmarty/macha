@@ -3,6 +3,43 @@ import XCTest
 @testable import MachaCore
 
 final class SupervisorAppRegistryTests: XCTestCase {
+    func testReplaceAndUnregisterAreDurableAndRejectRunningApps() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let original = SupervisorAppRecord(slug: "core_example", image: "example:1",
+                                           imageDigest: "sha256:" + String(repeating: "a", count: 64),
+                                           version: "1", options: Data("{}".utf8), state: .stopped)
+        let replacement = SupervisorAppRecord(slug: original.slug, image: "example:2",
+                                              imageDigest: "sha256:" + String(repeating: "b", count: 64),
+                                              version: "2", options: original.options, state: .stopped)
+        do {
+            let registry = try SupervisorAppRegistry(directory: directory)
+            try await registry.register(original)
+            try await registry.setState(.starting, for: original.slug)
+            try await registry.setState(.running, for: original.slug)
+            do {
+                try await registry.replace(replacement)
+                XCTFail("Running apps cannot be replaced")
+            } catch SupervisorAppRegistryError.invalidTransition {}
+            do {
+                try await registry.unregister(original.slug)
+                XCTFail("Running apps cannot be removed")
+            } catch SupervisorAppRegistryError.invalidTransition {}
+            try await registry.setState(.stopping, for: original.slug)
+            try await registry.setState(.stopped, for: original.slug)
+            try await registry.replace(replacement)
+        }
+        do {
+            let registry = try SupervisorAppRegistry(directory: directory)
+            let saved = try await registry.get(original.slug)
+            XCTAssertEqual(saved, replacement)
+            try await registry.unregister(original.slug)
+        }
+        let registry = try SupervisorAppRegistry(directory: directory)
+        let removed = try await registry.get(original.slug)
+        XCTAssertNil(removed)
+    }
+
     func testPersistsAndRecoversInterruptedApps() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -67,12 +67,12 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         XCTAssertEqual(info["ssl"] as? Bool, true)
     }
 
-    func testStatusAcceptsEmptyObjectFromCorePassthrough() async {
+    func testAppRoutesAreNotHandledAsStatusRequests() async {
         let endpoint = SupervisorStatusEndpoint(timezone: "UTC") { Self.facts }
-        let emptyObject = await endpoint.response(to: request("/addons", body: "{}"))
-        XCTAssertEqual(emptyObject.status, 200)
-        let nonemptyObject = await endpoint.response(to: request("/addons", body: #"{"unexpected":true}"#))
-        XCTAssertEqual(nonemptyObject.status, 400)
+        let apps = await endpoint.response(to: request("/addons"))
+        XCTAssertEqual(apps.status, 503)
+        let store = await endpoint.response(to: request("/store"))
+        XCTAssertEqual(store.status, 503)
     }
 
     nonisolated private static let facts = SupervisorStatusEndpoint.Facts(

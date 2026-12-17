@@ -10,7 +10,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/containerization.git", exact: "0.60.1"),
-        .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.0")
+        .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.0"),
+        .package(url: "https://github.com/jpsim/Yams.git", from: "6.1.0")
     ],
     targets: [
         .target(
@@ -20,7 +21,8 @@ let package = Package(
                 .product(name: "ContainerizationExtras", package: "containerization"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
-                .product(name: "NIOPosix", package: "swift-nio")
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "Yams", package: "Yams")
             ],
             resources: [.copy("Resources/ArchiveHelper.py"), .copy("Resources/RestoreValidator.py"),
                         .copy("Resources/CoreControl.py"),

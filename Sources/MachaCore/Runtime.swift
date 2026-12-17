@@ -219,8 +219,12 @@ public actor MachaRuntime: SupervisorRuntime {
                     guard let self else { throw RuntimeError.exitedDuringStartup }
                     return try await self.supervisorFacts(image: image)
                 }
+                let apps = try SupervisorAppsEndpoint(
+                    directory: directory.appendingPathComponent("apps", isDirectory: true)
+                )
                 let session = try await SupervisorRuntimeSession.start(
                     directory: directory, jobs: jobs, storage: storage, log: supervisorLog, status: status,
+                    apps: apps,
                     core: { [weak self] in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
                         return try await self.currentCore()

@@ -5,6 +5,7 @@ struct SupervisorRouter: Sendable {
     let jobs: SupervisorJobEndpoint
     let downloads: SupervisorBackupDownloadEndpoint
     let status: SupervisorStatusEndpoint?
+    let apps: SupervisorAppsEndpoint?
     let listings: SupervisorBackupListingEndpoint?
     let createBackup: SupervisorBackupCreateEndpoint?
     let restoreBackup: SupervisorBackupRestoreEndpoint?
@@ -13,6 +14,7 @@ struct SupervisorRouter: Sendable {
 
     init(logs: SupervisorLogEndpoint, jobs: SupervisorJobEndpoint,
          downloads: SupervisorBackupDownloadEndpoint, status: SupervisorStatusEndpoint? = nil,
+         apps: SupervisorAppsEndpoint? = nil,
          listings: SupervisorBackupListingEndpoint? = nil,
          createBackup: SupervisorBackupCreateEndpoint? = nil,
          restoreBackup: SupervisorBackupRestoreEndpoint? = nil,
@@ -22,6 +24,7 @@ struct SupervisorRouter: Sendable {
         self.jobs = jobs
         self.downloads = downloads
         self.status = status
+        self.apps = apps
         self.listings = listings
         self.createBackup = createBackup
         self.restoreBackup = restoreBackup
@@ -34,6 +37,11 @@ struct SupervisorRouter: Sendable {
               url.scheme == nil, url.host == nil,
               url.percentEncodedPath == url.path else {
             return .error(400, "Invalid request target")
+        }
+        if url.path == "/addons" || url.path.hasPrefix("/addons/") ||
+            url.path == "/store" || url.path.hasPrefix("/store/") {
+            guard let apps else { return .error(503, "Supervisor operation is not available") }
+            return await apps.response(to: request)
         }
         switch url.path {
         case "/supervisor/ping", "/supervisor/update", "/supervisor/options", "/core/options",

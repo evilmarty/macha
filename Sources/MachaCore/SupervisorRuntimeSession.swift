@@ -35,7 +35,7 @@ actor SupervisorRuntimeSession {
 
     static func start(
         directory: URL, jobs: SupervisorJobs, storage: SupervisorBackupStorage,
-        log: SupervisorLog, status: SupervisorStatusEndpoint,
+        log: SupervisorLog, status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         limits: SupervisorBackupService.Limits, output: any Writer, errors: any Writer,
@@ -52,7 +52,7 @@ actor SupervisorRuntimeSession {
         try FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let service = SupervisorBackupService(
-            jobs: jobs, storage: storage, log: log, status: status, core: core,
+            jobs: jobs, storage: storage, log: log, status: status, apps: apps, core: core,
             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
             directory: directory, limits: limits, output: output, errors: errors, notify: notify,
             stopCore: stopCore, restartCore: restartCore, finalizeRestore: finalizeRestore,

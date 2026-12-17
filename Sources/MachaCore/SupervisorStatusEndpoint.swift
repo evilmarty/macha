@@ -111,10 +111,6 @@ actor SupervisorStatusEndpoint {
                                "gateway": facts.gateway, "dns": facts.gateway],
                     "host_internet": null, "supervisor_internet": facts.internetAvailable
                 ]
-            case "/store":
-                data = ["addons": [String](), "repositories": [String]()]
-            case "/addons":
-                data = ["addons": [String]()]
             case "/mounts":
                 data = ["mounts": [String](), "default_backup_mount": null]
             case "/ingress/panels":

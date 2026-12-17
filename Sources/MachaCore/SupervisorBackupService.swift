@@ -17,7 +17,7 @@ struct SupervisorBackupService: Sendable {
 
     init(
         jobs: SupervisorJobs, storage: SupervisorBackupStorage, log: SupervisorLog,
-        status: SupervisorStatusEndpoint,
+        status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         directory: URL, limits: Limits, output: any Writer, errors: any Writer,
@@ -38,7 +38,7 @@ struct SupervisorBackupService: Sendable {
         let remover = SupervisorBackupRemover(jobs: jobs, storage: storage)
         router = SupervisorRouter(
             logs: SupervisorLogEndpoint(log: log), jobs: SupervisorJobEndpoint(jobs: jobs),
-            downloads: SupervisorBackupDownloadEndpoint(storage: storage), status: status,
+            downloads: SupervisorBackupDownloadEndpoint(storage: storage), status: status, apps: apps,
             listings: SupervisorBackupListingEndpoint(storage: storage),
             createBackup: SupervisorBackupCreateEndpoint { options in
                 try await backups.startBackup(

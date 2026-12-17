@@ -142,12 +142,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func status(for state: CoreState?) -> String {
         switch state {
-        case .stopped: "Stopped"
-        case .starting: "Starting"
-        case .running: "Running"
-        case .stopping: "Stopping"
-        case .failed: "Failed"
-        case nil: "Unavailable"
+        case .stopped: return "Stopped"
+        case .starting(let detail):
+            let phase = detail.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
+            return ["Preparing", "Downloading", "Initializing", "Waiting", "Restoring"].contains(phase)
+                ? phase : "Starting"
+        case .running: return "Running"
+        case .stopping: return "Stopping"
+        case .failed: return "Failed"
+        case nil: return "Unavailable"
         }
     }
 

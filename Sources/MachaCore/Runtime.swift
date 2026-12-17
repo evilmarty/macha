@@ -210,8 +210,7 @@ public actor MachaRuntime: SupervisorRuntime {
                 let store = try ImageStore(path: directory.appendingPathComponent("images"))
                 report(.progress("Preparing the guest runtime"))
                 let initfs = try await GuestArtifacts.initFilesystem(store: store, directory: directory)
-                report(.progress("Preparing Home Assistant Core"))
-                let image = try await installedImage(store: store, reference: Self.supervisedImageReference)
+                let image = try await installedImage(store: store, reference: Self.supervisedImageReference, report: report)
                 let snapshots = try SnapshotManager(path: directory.appendingPathComponent("snapshots"),
                                                     capacityInBytes: 16 * 1024 * 1024 * 1024)
                 _ = try await snapshots.unpack(image)
@@ -542,8 +541,7 @@ public actor MachaRuntime: SupervisorRuntime {
             report(.progress("Preparing the guest runtime"))
             let initfs = try await GuestArtifacts.initFilesystem(store: store, directory: directory)
             try Task.checkCancellation()
-            report(.progress("Preparing Home Assistant Core"))
-            let image = try await installedImage(store: store)
+            let image = try await installedImage(store: store, report: report)
             guard let imageConfig = try await image.config(for: .current).config else {
                 throw RuntimeError.imageConfiguration
             }
@@ -738,9 +736,13 @@ public actor MachaRuntime: SupervisorRuntime {
         if !failures.isEmpty { throw RuntimeError.cleanup(failures.joined(separator: " ")) }
     }
 
-    private func installedImage(store: ImageStore, reference: String = MachaRuntime.imageReference) async throws -> Image {
+    func installedImage(
+        store: ImageStore, reference: String = MachaRuntime.imageReference,
+        report: @escaping @Sendable (RuntimeEvent) -> Void
+    ) async throws -> Image {
         let record = directory.appendingPathComponent("installed-image.json")
         if FileManager.default.fileExists(atPath: record.path) {
+            report(.progress("Preparing Home Assistant Core"))
             let installed = try JSONDecoder().decode(InstalledImage.self, from: Data(contentsOf: record))
             let image = try await store.get(reference: installed.reference)
             guard installed.reference == reference, image.digest == installed.digest else {
@@ -752,7 +754,9 @@ public actor MachaRuntime: SupervisorRuntime {
             }
             return image
         }
+        report(.progress("Downloading Home Assistant Core"))
         let image = try await store.pull(reference: reference, platform: .current)
+        report(.progress("Preparing Home Assistant Core"))
         if reference == Self.supervisedImageReference,
            try await image.descriptor(for: .current).digest != ArchiveHelper.supportedImageDigest {
             throw RuntimeError.imageChanged

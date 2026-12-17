@@ -1,6 +1,21 @@
+import Containerization
 import Foundation
 import XCTest
 @testable import MachaCore
+
+private final class RecordedProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+
+    func record(_ event: RuntimeEvent) {
+        guard case .progress(let message) = event else { return }
+        lock.withLock { values.append(message) }
+    }
+
+    func messages() -> [String] {
+        lock.withLock { values }
+    }
+}
 
 private struct TestFailure: LocalizedError {
     var errorDescription: String? { "test failure" }
@@ -57,6 +72,28 @@ final class SupervisorTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTFail("Timed out waiting for state")
+    }
+
+    func testCoreImageDownloadReportsProgressOnlyWithoutInstalledRecord() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let runtime = try MachaRuntime(directory: directory)
+        let store = try ImageStore(path: directory.appendingPathComponent("images"))
+        let progress = RecordedProgress()
+
+        do {
+            _ = try await runtime.installedImage(store: store, reference: "", report: progress.record)
+            XCTFail("An invalid image reference must fail")
+        } catch {}
+        XCTAssertEqual(progress.messages(), ["Downloading Home Assistant Core"])
+
+        try Data("{".utf8).write(to: directory.appendingPathComponent("installed-image.json"))
+        let cachedProgress = RecordedProgress()
+        do {
+            _ = try await runtime.installedImage(store: store, reference: "", report: cachedProgress.record)
+            XCTFail("An invalid installation record must fail")
+        } catch {}
+        XCTAssertEqual(cachedProgress.messages(), ["Preparing Home Assistant Core"])
     }
 
     func testStartRestartAndStopAreSerialized() async throws {

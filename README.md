@@ -48,8 +48,11 @@ Allow macha local network access when macOS asks. If access was denied, enable
 it in System Settings > Privacy & Security > Local Network before restarting Core.
 
 Core starts when macha opens. The menu's **Open in browser** command opens the
-preferred address. The **Core** submenu shows its status and offers Start/Stop,
-Restart, and Logs, which opens Core's `home-assistant.log` in Console.app.
+preferred address. The **Core** submenu shows **Downloading** while fetching the
+Core image and reflects other startup and restore stages, including
+**Preparing**, **Initializing**, **Starting**, **Waiting**, and **Restoring**.
+It offers Start/Stop, Restart, and Logs, which opens Core's `home-assistant.log`
+in Console.app.
 Logs is disabled until the file is available; errors can also be inspected there.
 Normal quit attempts a graceful stop; forced termination, crashes and power loss
 cannot guarantee one.

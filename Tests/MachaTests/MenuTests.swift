@@ -3,6 +3,16 @@ import XCTest
 @testable import Macha
 @testable import MachaCore
 
+private actor DownloadingRuntime: SupervisorRuntime {
+    func start(report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String] {
+        report(.progress("Downloading Home Assistant Core"))
+        try await Task.sleep(for: .seconds(60))
+        return ["http://127.0.0.1:8123"]
+    }
+
+    func stop() async throws {}
+}
+
 @MainActor
 private final class MenuTrackingProbe {
     let delegate: AppDelegate
@@ -155,8 +165,16 @@ final class MenuTests: XCTestCase {
         let delegate = AppDelegate()
         let cases: [(CoreState, String, String, Bool)] = [
             (.stopped, "Stopped", "Start", true),
-            (.starting("Preparing Core"), "Starting", "Stop", false),
-            (.starting("Waiting for Core to respond"), "Starting", "Stop", false),
+            (.starting("Preparing Core"), "Preparing", "Stop", false),
+            (.starting("Preparing the Linux kernel"), "Preparing", "Stop", false),
+            (.starting("Preparing the guest runtime"), "Preparing", "Stop", false),
+            (.starting("Downloading Home Assistant Core"), "Downloading", "Stop", false),
+            (.starting("Preparing Home Assistant Core"), "Preparing", "Stop", false),
+            (.starting("Initializing Supervisor backup settings"), "Initializing", "Stop", false),
+            (.starting("Starting Core"), "Starting", "Stop", false),
+            (.starting("Waiting for Core to respond"), "Waiting", "Stop", false),
+            (.starting("Restoring Home Assistant"), "Restoring", "Stop", false),
+            (.starting("Unknown progress"), "Starting", "Stop", false),
             (.stopping, "Stopping", "Start", false)
         ]
         for (state, badge, action, enabled) in cases {
@@ -184,6 +202,25 @@ final class MenuTests: XCTestCase {
             let badge = try XCTUnwrap(menu.items[2].badge?.stringValue)
             XCTAssertEqual(badge.split(whereSeparator: \.isWhitespace).count, 1)
         }
+    }
+
+    func testDownloadingCoreShowsDownloadingInsteadOfRunning() async throws {
+        let delegate = AppDelegate()
+        defer { NSStatusBar.system.removeStatusItem(delegate.item) }
+        let supervisor = Supervisor(runtime: DownloadingRuntime())
+        supervisor.onChange = { state in
+            delegate.updateMenu(state: state, launchError: nil, logsAvailable: false)
+        }
+        supervisor.start()
+        for _ in 0..<200 {
+            if supervisor.state == .starting("Downloading Home Assistant Core") { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(supervisor.state, .starting("Downloading Home Assistant Core"))
+        let menu = try XCTUnwrap(delegate.item.menu)
+        XCTAssertEqual(menu.items[2].badge?.stringValue, "Downloading")
+        XCTAssertFalse(menu.items[0].isEnabled)
+        try await supervisor.shutdown()
     }
 
     func testFailureKeepsErrorActionAndUnavailableLogsAreDisabled() throws {

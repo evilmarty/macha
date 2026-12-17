@@ -13,12 +13,14 @@ private actor FakeRuntime: SupervisorRuntime {
     var blockStart = false
     var failOnCancellation = false
     var delayStop = false
+    var stopRefusal: SupervisorLifecycleError?
     var report: (@Sendable (RuntimeEvent) -> Void)?
 
     func setFailStart() { failStart = true }
     func setBlockStart() { blockStart = true }
     func setFailOnCancellation() { blockStart = true; failOnCancellation = true }
     func setDelayStop() { delayStop = true }
+    func setStopRefusal(_ error: SupervisorLifecycleError) { stopRefusal = error }
     func counts() -> (Int, Int) { (starts, stops) }
     func failUnexpectedly() { report?(.failed("unexpected exit")) }
     func reportDiscoveryWarning() { report?(.discoveryWarning("Discovery unavailable")) }
@@ -43,6 +45,7 @@ private actor FakeRuntime: SupervisorRuntime {
     func stop() async throws {
         stops += 1
         if delayStop { try await Task.sleep(for: .milliseconds(300)) }
+        if let stopRefusal { throw stopRefusal }
     }
 }
 
@@ -86,6 +89,28 @@ final class SupervisorTests: XCTestCase {
         try await waitUntil { if case .running = second.state { true } else { false } }
         await runtime.failUnexpectedly()
         try await waitUntil { second.state == .failed("unexpected exit") }
+    }
+
+    func testLifecycleAndDiscoveryEventsAreRecorded() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = try SupervisorLog(directory: directory)
+        let runtime = FakeRuntime()
+        let supervisor = Supervisor(runtime: runtime, log: log)
+        var warning: String?
+        supervisor.onDiscoveryWarning = { warning = $0 }
+        supervisor.start()
+        try await waitUntil { if case .running = supervisor.state { true } else { false } }
+        await runtime.reportDiscoveryWarning()
+        try await waitUntil { warning != nil }
+        await runtime.failUnexpectedly()
+        try await waitUntil { supervisor.state == .failed("unexpected exit") }
+
+        let contents = try log.read()
+        XCTAssertTrue(contents.contains("Core starting: Preparing Core"))
+        XCTAssertTrue(contents.contains("Core running"))
+        XCTAssertTrue(contents.contains("Discovery warning: Discovery unavailable"))
+        XCTAssertTrue(contents.contains("Core failed: unexpected exit"))
     }
 
     func testEndpointChangesUpdateRunningState() async throws {
@@ -150,5 +175,46 @@ final class SupervisorTests: XCTestCase {
         } catch {
             XCTAssertEqual(supervisor.state, .failed("Core did not stop within 30 seconds."))
         }
+    }
+
+    func testBusyStopRestartAndQuitKeepRunningState() async throws {
+        let runtime = FakeRuntime()
+        let supervisor = Supervisor(runtime: runtime)
+        var errors: [String] = []
+        supervisor.onActionError = { errors.append($0) }
+        supervisor.start()
+        try await waitUntil { if case .running = supervisor.state { true } else { false } }
+        await runtime.setStopRefusal(.busy)
+        supervisor.stop()
+        try await waitUntil { errors.count == 1 }
+        XCTAssertEqual(supervisor.state, .running(["http://127.0.0.1:8123"]))
+        supervisor.restart()
+        try await waitUntil { errors.count == 2 }
+        XCTAssertEqual(supervisor.state, .running(["http://127.0.0.1:8123"]))
+        do {
+            try await supervisor.shutdown()
+            XCTFail("Quit should be rejected while a job is running")
+        } catch is SupervisorLifecycleError {}
+        XCTAssertEqual(supervisor.state, .running(["http://127.0.0.1:8123"]))
+        await runtime.reportEndpoints(["http://127.0.0.1:18924"])
+        try await waitUntil { supervisor.state == .running(["http://127.0.0.1:18924"]) }
+        let counts = await runtime.counts()
+        XCTAssertEqual(counts.0, 1)
+    }
+
+    func testBusyQuitDuringStopRestoresRunningState() async throws {
+        let runtime = FakeRuntime()
+        let supervisor = Supervisor(runtime: runtime)
+        supervisor.start()
+        try await waitUntil { if case .running = supervisor.state { true } else { false } }
+        await runtime.setDelayStop()
+        await runtime.setStopRefusal(.busy)
+        supervisor.stop()
+        XCTAssertEqual(supervisor.state, .stopping)
+        do {
+            try await supervisor.shutdown()
+            XCTFail("Quit should be rejected while a job is running")
+        } catch is SupervisorLifecycleError {}
+        XCTAssertEqual(supervisor.state, .running(["http://127.0.0.1:8123"]))
     }
 }

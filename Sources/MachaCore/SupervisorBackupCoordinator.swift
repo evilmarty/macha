@@ -1,0 +1,127 @@
+import Containerization
+import Foundation
+
+actor SupervisorBackupCoordinator {
+    typealias Backup = @Sendable (SupervisorJob) async throws -> String
+    typealias Notify = @Sendable (SupervisorJob) async throws -> Void
+    typealias CleanFailure = @Sendable (SupervisorJob, any Error) async throws -> Void
+
+    private let jobs: SupervisorJobs
+    private let notify: Notify
+    private var notificationsInFlight: Set<UUID> = []
+
+    init(jobs: SupervisorJobs, notify: @escaping Notify) {
+        self.jobs = jobs
+        self.notify = notify
+    }
+
+    // The operation must create and publish the archive before returning its
+    // slug. Any error leaves the durable job pending for reconciliation.
+    func startBackup(
+        _ operation: @escaping Backup,
+        cleanFailure: @escaping CleanFailure = { _, error in throw error }
+    ) async throws -> SupervisorJob {
+        let job = try await jobs.start(.backup)
+        Task { await execute(job, operation: operation, cleanFailure: cleanFailure) }
+        return job
+    }
+
+    // The caller must serialize Core lifecycle changes with the backup and
+    // retain the supplied runtime resources until the job is reconciled.
+    func startBackup(
+        options: SupervisorBackupRequest, storage: SupervisorBackupStorage,
+        core: @escaping @Sendable () async throws -> LinuxContainer,
+        image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
+        runs: URL, config: URL, maxEntries: Int, maxBytes: Int64,
+        maxArchiveBytes: UInt64, output: any Writer, errors: any Writer
+    ) async throws -> SupervisorJob {
+        let slug = String(UUID().uuidString.lowercased().prefix(8))
+        let archiveRequest = try options.archiveInput(slug: slug, date: Date())
+        let validationRequest = try SupervisorRestorePipeline.validationInput(
+            password: options.password, maxEntries: maxEntries, maxBytes: maxBytes
+        )
+        return try await startBackup(
+            slug: slug, storage: storage, location: options.locations[0], core: core,
+            image: image, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
+            config: config, archiveRequest: archiveRequest, validationRequest: validationRequest,
+            maxArchiveBytes: maxArchiveBytes, output: output, errors: errors
+        )
+    }
+
+    func startBackup(
+        slug: String, storage: SupervisorBackupStorage, location: SupervisorBackupLocation = .local,
+        core: @escaping @Sendable () async throws -> LinuxContainer,
+        image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
+        runs: URL, config: URL, archiveRequest: Data,
+        validationRequest: Data, maxArchiveBytes: UInt64, output: any Writer, errors: any Writer
+    ) async throws -> SupervisorJob {
+        try await startBackup({ job in
+            let currentCore = try await core()
+            _ = try await storage.createWorkspace(job: job.id, slug: slug, location: location)
+            try await SupervisorBackupPipeline.create(
+                job: job, slug: slug, storage: storage, location: location, core: currentCore, image: image,
+                snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
+                config: config, archiveRequest: archiveRequest,
+                validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes,
+                output: output, errors: errors
+            )
+            return slug
+        }, cleanFailure: { job, error in
+            try await Self.cleanFailedBackup(job: job, error: error, storage: storage)
+        })
+    }
+
+    static func cleanFailedBackup(job: SupervisorJob, error: any Error,
+                                  storage: SupervisorBackupStorage) async throws {
+        if error is SupervisorBackupHookFailure { throw error }
+        if case IsolatedBackupHelperError.cleanup = error { throw error }
+        if case SupervisorBackupStorageError.uncertainPublication = error { throw error }
+        try await storage.discardWorkspaceIfPresent(job: job.id)
+    }
+
+    // Invoke when Core is reachable, including after app or Core restarts.
+    func retryNotifications() async throws {
+        for job in try await jobs.pendingNotifications() where job.kind == .backup {
+            try await deliver(job)
+        }
+    }
+
+    private func execute(_ job: SupervisorJob, operation: Backup, cleanFailure: CleanFailure) async {
+        let completed: SupervisorJob
+        do {
+            let slug = try await operation(job)
+            completed = try await jobs.succeed(job.id, reference: slug)
+        } catch {
+            let original = error
+            do {
+                try await cleanFailure(job, original)
+                let failed = try await jobs.fail(job.id, message: "Backup creation failed.")
+                do {
+                    try await deliver(failed)
+                } catch {
+                    NSLog("macha: backup job %@ failure notification remains pending", job.id.uuidString)
+                }
+            } catch {
+                do {
+                    try await jobs.requireRecovery(job.id)
+                } catch {
+                    NSLog("macha: unable to mark backup job %@ for recovery", job.id.uuidString)
+                }
+                NSLog("macha: backup job %@ requires recovery", job.id.uuidString)
+            }
+            return
+        }
+        do {
+            try await deliver(completed)
+        } catch {
+            NSLog("macha: backup job %@ completion notification remains pending", job.id.uuidString)
+        }
+    }
+
+    private func deliver(_ job: SupervisorJob) async throws {
+        guard notificationsInFlight.insert(job.id).inserted else { return }
+        defer { notificationsInFlight.remove(job.id) }
+        try await notify(job)
+        try await jobs.acknowledgeNotification(job.id)
+    }
+}

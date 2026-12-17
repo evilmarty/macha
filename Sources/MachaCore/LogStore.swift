@@ -2,8 +2,13 @@ import Containerization
 import Foundation
 
 public final class LogStore: Writer, @unchecked Sendable {
+    enum Kind: String {
+        case core, supervisor
+    }
+
     private let lock = NSLock()
     private let directory: URL
+    private let kind: Kind
     public let coreLogURL: URL?
     private let maxBytes: UInt64
     private let generations: Int
@@ -19,9 +24,11 @@ public final class LogStore: Writer, @unchecked Sendable {
     init(directory: URL, coreLog: URL? = nil, maxBytes: UInt64 = 1_048_576, generations: Int = 3,
          output: @escaping @Sendable (String) -> Void,
          fileOutput: @escaping @Sendable (String) -> Void,
-         fileError: @escaping @Sendable (Error) -> Void, followFile: Bool) throws {
+         fileError: @escaping @Sendable (Error) -> Void, followFile: Bool,
+         kind: Kind = .core) throws {
         precondition(maxBytes > 0 && maxBytes <= UInt64(Int.max) && generations > 0)
         self.directory = directory
+        self.kind = kind
         self.coreLogURL = coreLog
         self.maxBytes = maxBytes
         self.generations = generations
@@ -32,7 +39,7 @@ public final class LogStore: Writer, @unchecked Sendable {
     }
 
     private func path(_ generation: Int) -> URL {
-        directory.appendingPathComponent(generation == 0 ? "core.log" : "core.\(generation).log")
+        directory.appendingPathComponent(generation == 0 ? "\(kind.rawValue).log" : "\(kind.rawValue).\(generation).log")
     }
 
     public func write(_ data: Data) throws {
@@ -42,7 +49,8 @@ public final class LogStore: Writer, @unchecked Sendable {
         while !remaining.isEmpty {
             let current = path(0)
             if !FileManager.default.fileExists(atPath: current.path) {
-                guard FileManager.default.createFile(atPath: current.path, contents: nil) else {
+                let attributes: [FileAttributeKey: Any]? = kind == .supervisor ? [.posixPermissions: 0o600] : nil
+                guard FileManager.default.createFile(atPath: current.path, contents: nil, attributes: attributes) else {
                     throw CocoaError(.fileWriteUnknown)
                 }
             }
@@ -84,6 +92,10 @@ public final class LogStore: Writer, @unchecked Sendable {
     }
 
     public func read() throws -> String {
+        String(decoding: try readData(), as: UTF8.self)
+    }
+
+    func readData() throws -> Data {
         lock.lock()
         defer { lock.unlock() }
         var result = Data()
@@ -109,6 +121,6 @@ public final class LogStore: Writer, @unchecked Sendable {
                 throw error
             }
         }
-        return String(decoding: result, as: UTF8.self)
+        return result
     }
 }

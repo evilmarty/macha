@@ -1,0 +1,54 @@
+import Foundation
+import XCTest
+@testable import MachaCore
+
+@MainActor
+final class SupervisorBackupCreateEndpointTests: XCTestCase {
+    func testReturnsRunningJobAndPassesOptions() async throws {
+        actor Received {
+            var request: SupervisorBackupRequest?
+            func record(_ request: SupervisorBackupRequest) { self.request = request }
+        }
+        let received = Received()
+        let job = SupervisorJob(id: UUID(), kind: .backup, created: Date(), version: 1,
+                                state: .running, reference: nil, error: nil)
+        let endpoint = SupervisorBackupCreateEndpoint { options in
+            await received.record(options)
+            return job
+        }
+        let body = Data("""
+        {"name":"Fixture","password":"fixture-password","compressed":true,"background":true,
+         "homeassistant":true,"folders":["ssl"],"location":[".local"]}
+        """.utf8)
+        let response = await endpoint.response(to: request(body))
+        XCTAssertEqual(response.status, 200)
+        guard case .data(let data) = response.body else { return XCTFail("Expected JSON response") }
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let result = try XCTUnwrap(object["data"] as? [String: Any])
+        XCTAssertEqual(result["job_id"] as? String, job.id.uuidString.lowercased())
+        XCTAssertTrue(result["slug"] is NSNull)
+        let options = await received.request
+        XCTAssertEqual(options?.password, "fixture-password")
+        XCTAssertEqual(options?.locations, [.local])
+    }
+
+    func testRejectsUnsupportedScopesAndBusyJobs() async {
+        let endpoint = SupervisorBackupCreateEndpoint { _ in throw SupervisorJobError.busy }
+        let unsupported = Data("""
+        {"name":"Fixture","compressed":true,"background":true,
+         "homeassistant":true,"folders":["ssl","media"],"location":[".local"]}
+        """.utf8)
+        let rejected = await endpoint.response(to: request(unsupported))
+        XCTAssertEqual(rejected.status, 400)
+        let valid = Data("""
+        {"name":"Fixture","compressed":true,"background":true,
+         "homeassistant":true,"folders":["ssl"],"location":[".local"]}
+        """.utf8)
+        let busy = await endpoint.response(to: request(valid))
+        XCTAssertEqual(busy.status, 409)
+    }
+
+    private func request(_ body: Data) -> SupervisorHTTPRequest {
+        SupervisorHTTPRequest(method: "POST", target: "/backups/new/partial", range: nil, body: body)
+    }
+}

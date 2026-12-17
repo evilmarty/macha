@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                       appropriateFor: nil, create: true)
             let runtime = try MachaRuntime(directory: support.appendingPathComponent("macha"))
             logs = runtime.logs
-            let supervisor = Supervisor(runtime: runtime)
+            let supervisor = Supervisor(runtime: runtime, log: runtime.supervisorLog)
             self.supervisor = supervisor
             supervisor.onChange = { [weak self] state in
                 if case .failed(let message) = state { NSLog("macha: %@", message) }
@@ -62,6 +62,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 alert.informativeText = "\(message)\n\nCore remains available. Restart Core to retry discovery."
                 alert.alertStyle = .warning
                 NSApplication.shared.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
+            supervisor.onActionError = { message in
+                let alert = NSAlert()
+                alert.messageText = "Core could not be controlled"
+                alert.informativeText = message
+                alert.alertStyle = .warning
                 alert.runModal()
             }
             updateMenu()
@@ -82,6 +89,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } catch {
                 let alert = NSAlert()
                 alert.messageText = "Core could not be stopped cleanly"
+                if error is SupervisorLifecycleError {
+                    alert.informativeText = error.localizedDescription
+                    alert.alertStyle = .warning
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
+                }
                 alert.informativeText = "\(error.localizedDescription)\n\nQuit anyway?"
                 alert.alertStyle = .warning
                 alert.addButton(withTitle: "Quit Anyway")

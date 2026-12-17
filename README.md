@@ -56,7 +56,16 @@ Data belongs to macha under `~/Library/Application Support/macha/`. The `config`
 directory is Core's persistent `/config`; temporary VM root files are separate.
 The three most recent captured stdout/stderr files retain up to 1 MiB each.
 Core's own `home-assistant.log` is managed separately by Home Assistant.
+The three most recent Supervisor lifecycle logs under `logs/supervisor*.log`
+also retain up to 1 MiB each. They are not yet available through Home Assistant.
 Logs may contain sensitive information.
+
+The bundled backup archive helper is not connected to Core or enabled for
+backups. Supervisor integration and backup support remain unavailable. Native
+Home Assistant restores may discard extended attributes and symbolic links;
+the inactive archive helper currently accepts only relative links to existing
+files within its source and rejects other links. Like Supervisor, its backup
+pipeline reads live configuration without a point-in-time filesystem snapshot.
 
 New container output and Home Assistant file log entries also appear in
 Console.app. Select this Mac and filter by subsystem `app.macha.supervisor`;

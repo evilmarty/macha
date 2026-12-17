@@ -16,6 +16,18 @@ public protocol SupervisorRuntime: Sendable {
     func stop() async throws
 }
 
+public enum SupervisorLifecycleError: LocalizedError {
+    case busy
+    case recoveryRequired
+
+    public var errorDescription: String? {
+        switch self {
+        case .busy: "A backup or restore is running. Wait for it to finish and try again."
+        case .recoveryRequired: "An interrupted backup or restore requires recovery before Core can be controlled."
+        }
+    }
+}
+
 enum RuntimeError: LocalizedError {
     case alreadyRunning
     case anotherInstance
@@ -79,6 +91,7 @@ public actor MachaRuntime: SupervisorRuntime {
     private let lockFD: Int32
     private let session: URLSession
     public nonisolated let logs: LogStore
+    public nonisolated let supervisorLog: SupervisorLog
     private var active: ActiveInstance?
     private var watcher: Task<Void, Never>?
     private var portWatcher: Task<Void, Never>?
@@ -103,6 +116,7 @@ public actor MachaRuntime: SupervisorRuntime {
         do {
             logs = try LogStore(directory: directory.appendingPathComponent("logs"),
                                 coreLog: directory.appendingPathComponent("config/home-assistant.log"))
+            supervisorLog = try SupervisorLog(directory: directory.appendingPathComponent("logs"))
             lockFD = fd
             let settings = URLSessionConfiguration.ephemeral
             settings.timeoutIntervalForRequest = 2
@@ -122,6 +136,18 @@ public actor MachaRuntime: SupervisorRuntime {
     }
 
     public func start(report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String] {
+        try await start(report: report, completingRestore: nil)
+    }
+
+    // The restore coordinator calls this only after the restore guest has
+    // stopped and the candidate has been committed.
+    func startRestoredCore(job: SupervisorJob, report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String] {
+        try await start(report: report, completingRestore: job)
+    }
+
+    private func start(
+        report: @escaping @Sendable (RuntimeEvent) -> Void, completingRestore job: SupervisorJob?
+    ) async throws -> [String] {
         if let cleanupFailure { throw RuntimeError.cleanup(cleanupFailure) }
         guard active == nil, launchID == nil, cleanupTask == nil else { throw RuntimeError.alreadyRunning }
         let generation = UUID()
@@ -132,6 +158,7 @@ public actor MachaRuntime: SupervisorRuntime {
         startupExited = false
         defer { isStarting = false }
         do {
+            try SupervisorRestoreJournal.requireClearForStartup(directory: directory, completingRestore: job)
             let configDir = directory.appendingPathComponent("config")
             let runs = directory.appendingPathComponent("runs")
             for path in [configDir, runs] {
@@ -168,6 +195,9 @@ public actor MachaRuntime: SupervisorRuntime {
             let addresses = try localAddresses()
             var config = LinuxContainer.Configuration()
             config.process = LinuxProcessConfiguration(from: imageConfig)
+            config.process.environmentVariables = Self.restoreEnvironment(
+                config.process.environmentVariables, job: job
+            )
             config.process.stdout = logs
             config.process.stderr = logs
             config.interfaces = [interface]
@@ -234,6 +264,13 @@ public actor MachaRuntime: SupervisorRuntime {
 
     public func stop() async throws {
         try await stop(graceful: true)
+    }
+
+    static func restoreEnvironment(_ environment: [String], job: SupervisorJob?) -> [String] {
+        guard let job else { return environment }
+        let id = job.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        return environment.filter { !$0.hasPrefix("SUPERVISOR_RESTORE_JOB_ID=") }
+            + ["SUPERVISOR_RESTORE_JOB_ID=\(id)"]
     }
 
     private func stop(graceful: Bool) async throws {

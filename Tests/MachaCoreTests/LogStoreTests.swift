@@ -139,6 +139,74 @@ final class LogStoreTests: XCTestCase {
         XCTAssertEqual(try store.read(), "56789abcdefghij")
     }
 
+    func testSupervisorLogIsPrivateSeparateAndPersistsAcrossRotation() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let core = try LogStore(directory: directory)
+        try core.write(Data("Core output\n".utf8))
+        let supervisor = try SupervisorLog(directory: directory, maxBytes: 64, generations: 2)
+        try supervisor.record(String(repeating: "a", count: 100))
+        try supervisor.record("latest event")
+
+        let reopened = try SupervisorLog(directory: directory, maxBytes: 64, generations: 2)
+        let content = try reopened.read()
+        XCTAssertLessThanOrEqual(content.utf8.count, 128)
+        XCTAssertTrue(content.hasSuffix("latest event\n"))
+        XCTAssertFalse(content.contains("Core output"))
+        XCTAssertEqual(try core.read(), "Core output\n")
+        let attributes = try FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("supervisor.log").path)
+        let permissions = try XCTUnwrap(attributes[.posixPermissions] as? NSNumber)
+        XCTAssertEqual(permissions.intValue & 0o777, 0o600)
+    }
+
+    func testSupervisorFollowIncludesSnapshotAndSubsequentWrites() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = try SupervisorLog(directory: directory)
+        try log.record("before")
+        let stream = try log.follow()
+        try log.record("after")
+        var iterator = stream.makeAsyncIterator()
+        let first = try await iterator.next()
+        let second = try await iterator.next()
+        XCTAssertTrue(String(decoding: try XCTUnwrap(first), as: UTF8.self).contains("before"))
+        XCTAssertTrue(String(decoding: try XCTUnwrap(second), as: UTF8.self).contains("after"))
+    }
+
+    func testSlowSupervisorLogFollowerFailsInsteadOfLosingEntries() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = try SupervisorLog(directory: directory)
+        let stream = try log.follow()
+        for index in 0..<129 { try log.record("entry \(index)") }
+        var iterator = stream.makeAsyncIterator()
+        do {
+            while try await iterator.next() != nil {}
+            XCTFail("An overflowing follower must fail")
+        } catch SupervisorLogError.slowConsumer {
+        }
+    }
+
+    func testSupervisorLogCursorPagesAndExpiresAfterRotation() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = try SupervisorLog(directory: directory, maxBytes: 120, generations: 2)
+        for index in 0..<4 { try log.record("entry \(index)") }
+        let latest = try log.query(range: nil, lines: 2, follow: false)
+        let cursor = try XCTUnwrap(latest.cursor)
+        XCTAssertTrue(String(decoding: latest.data, as: UTF8.self).contains("entry 2"))
+        let previous = try log.query(range: "entries=\(cursor):-2:2", lines: nil, follow: false)
+        let text = String(decoding: previous.data, as: UTF8.self)
+        XCTAssertTrue(text.contains("entry 0"))
+        XCTAssertFalse(text.contains("entry 2"))
+        let resume = try log.query(range: "entries=\(cursor):1:2", lines: nil, follow: false)
+        XCTAssertTrue(String(decoding: resume.data, as: UTF8.self).contains("entry 3"))
+        for index in 4..<20 { try log.record("entry \(index)") }
+        XCTAssertThrowsError(try log.query(range: "entries=\(cursor):0:2", lines: nil, follow: false)) {
+            guard case SupervisorLogError.staleCursor = $0 else { return XCTFail("Expected stale cursor") }
+        }
+    }
+
     func testReadsOnlyRecentHomeAssistantFileLog() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

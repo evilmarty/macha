@@ -32,25 +32,52 @@ private final class ShutdownGate: @unchecked Sendable {
 @MainActor
 public final class Supervisor {
     public private(set) var state: CoreState = .stopped {
-        didSet { onChange?(state) }
+        didSet {
+            if case .running = state { lastRunningState = state }
+            if oldValue != state { recordState() }
+            onChange?(state)
+        }
     }
     public var onChange: (@MainActor (CoreState) -> Void)?
     public var onDiscoveryWarning: (@MainActor (String) -> Void)?
+    public var onActionError: (@MainActor (String) -> Void)?
     private let runtime: any SupervisorRuntime
+    private let log: SupervisorLog?
+    private var lastRunningState: CoreState?
     private var operation: Task<Void, Never>?
     private var generation = UUID()
     private var quitting = false
     private var operationFailure: Error?
     private let shutdownTimeout: Duration
 
-    public init(runtime: any SupervisorRuntime) {
+    public init(runtime: any SupervisorRuntime, log: SupervisorLog? = nil) {
         self.runtime = runtime
+        self.log = log
         shutdownTimeout = .seconds(30)
     }
 
     init(runtime: any SupervisorRuntime, shutdownTimeout: Duration) {
         self.runtime = runtime
+        self.log = nil
         self.shutdownTimeout = shutdownTimeout
+    }
+
+    private func record(_ message: String) {
+        do {
+            try log?.record(message)
+        } catch {
+            NSLog("macha: unable to write Supervisor log: %@", error.localizedDescription)
+        }
+    }
+
+    private func recordState() {
+        switch state {
+        case .stopped: record("Core stopped")
+        case .starting(let detail): record("Core starting: \(detail)")
+        case .running: record("Core running")
+        case .stopping: record("Core stopping")
+        case .failed(let detail): record("Core failed: \(detail)")
+        }
     }
 
     public func start() {
@@ -69,6 +96,7 @@ public final class Supervisor {
 
     public func stop() {
         guard !quitting, operation == nil, case .running = state else { return }
+        let previous = state
         state = .stopping
         operation = Task {
             do {
@@ -76,6 +104,10 @@ public final class Supervisor {
                 state = .stopped
             } catch {
                 if quitting { operationFailure = error }
+                else if error is SupervisorLifecycleError {
+                    if case .stopping = state { state = previous }
+                    onActionError?(error.localizedDescription)
+                }
                 else { state = .failed(error.localizedDescription) }
             }
             operation = nil
@@ -84,6 +116,7 @@ public final class Supervisor {
 
     public func restart() {
         guard !quitting, operation == nil, case .running = state else { return }
+        let previous = state
         state = .stopping
         operation = Task {
             do {
@@ -93,6 +126,10 @@ public final class Supervisor {
                 await performStart()
             } catch {
                 if quitting, !(error is CancellationError) { operationFailure = error }
+                else if !quitting, error is SupervisorLifecycleError {
+                    if case .stopping = state { state = previous }
+                    onActionError?(error.localizedDescription)
+                }
                 else if !quitting { state = .failed(error.localizedDescription) }
             }
             operation = nil
@@ -100,6 +137,8 @@ public final class Supervisor {
     }
 
     public func shutdown() async throws {
+        let previousState = state
+        let previousGeneration = generation
         quitting = true
         let deadline = ContinuousClock.now.advanced(by: shutdownTimeout)
         do {
@@ -115,9 +154,17 @@ public final class Supervisor {
             if let operationFailure { throw operationFailure }
             state = .stopped
         } catch {
-            generation = UUID()
             quitting = false
-            state = .failed(error.localizedDescription)
+            if error is SupervisorLifecycleError,
+               let running = if case .running = previousState { previousState }
+                   else if case .stopping = previousState { lastRunningState }
+                   else { nil } {
+                generation = previousGeneration
+                state = running
+            } else {
+                generation = UUID()
+                state = .failed(error.localizedDescription)
+            }
             throw error
         }
     }
@@ -158,6 +205,7 @@ public final class Supervisor {
                         self.generation = UUID()
                         self.state = .failed(message)
                     case .discoveryWarning(let message):
+                        self.record("Discovery warning: \(message)")
                         self.onDiscoveryWarning?(message)
                     }
                 }

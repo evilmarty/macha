@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var logs: LogStore?
     private var launchError: String?
     private var displayedError: String?
+    private var badgeNeedsRelayout = false
     init(logs: LogStore? = nil,
          openLog: @escaping (URL, String, @escaping @MainActor @Sendable (Error?) -> Void) -> Void,
          reportConsoleError: @escaping (Error) -> Void) {
@@ -124,6 +125,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.items[2].isEnabled = coreLogAvailable
     }
 
+    func menuDidClose(_ menu: NSMenu) {
+        if menu === item.menu { badgeNeedsRelayout = false }
+    }
+
+    func menu(_ menu: NSMenu, willHighlight highlightedItem: NSMenuItem?) {
+        guard menu === item.menu, badgeNeedsRelayout, highlightedItem !== menu.items[2] else { return }
+        DispatchQueue.main.async { [weak self, weak menu] in
+            guard let self, let menu, menu === self.item.menu else { return }
+            self.relayoutBadge(in: menu)
+        }
+    }
+
+    private func relayoutBadge(in menu: NSMenu) {
+        guard badgeNeedsRelayout, menu.highlightedItem !== menu.items[2] else { return }
+        badgeNeedsRelayout = false
+        let core = menu.items[2]
+        // AppKit doesn't resize an existing badge while its menu is tracking.
+        menu.removeItem(at: 2)
+        menu.insertItem(core, at: 2)
+    }
+
     func updateMenu(state: CoreState?, launchError: String?, logsAvailable: Bool) {
         if let menu = item.menu {
             updateMenu(menu, state: state, launchError: launchError, logsAvailable: logsAvailable)
@@ -157,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func makeMenu(state: CoreState?, launchError: String?, logsAvailable: Bool) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menu.delegate = self
         menu.addItem(command("Open in browser", #selector(openAddress(_:))))
         menu.addItem(.separator())
 
@@ -187,7 +210,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let core = menu.items[2]
-        core.badge = NSMenuItemBadge(string: status(for: state))
+        let badge = status(for: state)
+        if core.badge?.stringValue != badge {
+            core.badge = NSMenuItemBadge(string: badge)
+            badgeNeedsRelayout = true
+            relayoutBadge(in: menu)
+        }
         let submenu = core.submenu!
         let startStop = submenu.items[0]
         switch state {

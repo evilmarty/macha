@@ -43,6 +43,90 @@ private final class MenuTrackingProbe {
 }
 
 @MainActor
+private final class BadgeSizingProbe {
+    let delegate: AppDelegate
+    let menu: NSMenu
+    var initialWidth: CGFloat?
+    var highlightedWidth: CGFloat?
+    var updatedWidth: CGFloat?
+    var reopenedWidth: CGFloat?
+    var coreWasHighlighted = false
+    var submenuWasVisible = false
+    var submenuRemainedVisible = false
+
+    init(delegate: AppDelegate, menu: NSMenu) {
+        self.delegate = delegate
+        self.menu = menu
+    }
+
+    private func badgeWidth(in view: NSView, text: String) -> CGFloat? {
+        func containsText(_ view: NSView) -> Bool {
+            if let field = view as? NSTextField, field.stringValue == text { return true }
+            return view.subviews.contains(where: containsText)
+        }
+        if view is NSBox, containsText(view) { return view.frame.width }
+        return view.subviews.lazy.compactMap { self.badgeWidth(in: $0, text: text) }.first
+    }
+
+    private func displayedBadgeWidth(_ text: String) -> CGFloat? {
+        NSApplication.shared.windows.lazy.filter(\.isVisible).compactMap(\.contentView)
+            .compactMap { self.badgeWidth(in: $0, text: text) }.first
+    }
+
+    private func view(in view: NSView, containing text: String) -> NSView? {
+        if let field = view as? NSTextField, field.stringValue == text { return field }
+        return view.subviews.lazy.compactMap { self.view(in: $0, containing: text) }.first
+    }
+
+    private func visibleView(containing text: String) -> (NSWindow, NSView)? {
+        for window in NSApplication.shared.windows where window.isVisible {
+            if let content = window.contentView, let view = view(in: content, containing: text) {
+                return (window, view)
+            }
+        }
+        return nil
+    }
+
+    func hover(_ text: String) {
+        guard let (window, view) = visibleView(containing: text),
+              let event = NSEvent.mouseEvent(with: .mouseMoved,
+                  location: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil),
+                  modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                  windowNumber: window.windowNumber, context: nil,
+                  eventNumber: 1, clickCount: 0, pressure: 0) else { return }
+        NSApplication.shared.postEvent(event, atStart: false)
+    }
+
+    func update() {
+        initialWidth = displayedBadgeWidth("Initializing")
+        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
+                            launchError: nil, logsAvailable: true)
+    }
+
+    func updateWhileHighlighted() {
+        coreWasHighlighted = menu.highlightedItem === menu.items[2]
+        submenuWasVisible = visibleView(containing: "Restart") != nil
+        update()
+    }
+
+    func leaveCore() {
+        highlightedWidth = displayedBadgeWidth("Running")
+        submenuRemainedVisible = visibleView(containing: "Restart") != nil
+        hover("Open in browser")
+    }
+
+    func finish() {
+        updatedWidth = displayedBadgeWidth("Running")
+        menu.cancelTracking()
+    }
+
+    func finishReopened() {
+        reopenedWidth = displayedBadgeWidth("Running")
+        menu.cancelTracking()
+    }
+}
+
+@MainActor
 final class MenuTests: XCTestCase {
     func testLogsActionOpensCoreFileAndTracksAvailability() throws {
         _ = NSApplication.shared
@@ -108,6 +192,70 @@ final class MenuTests: XCTestCase {
         XCTAssertTrue(probe.didUpdate, "The state update did not run while the menu was open")
         XCTAssertEqual(probe.displayedBadge, "Running")
         XCTAssertTrue(probe.openEnabled)
+    }
+
+    func testBadgeResizesWhileMenuIsTracking() throws {
+        _ = NSApplication.shared
+        let delegate = AppDelegate()
+        defer { NSStatusBar.system.removeStatusItem(delegate.item) }
+        delegate.updateMenu(state: .starting("Initializing Supervisor backup settings"),
+                            launchError: nil, logsAvailable: true)
+        let menu = try XCTUnwrap(delegate.item.menu)
+        let probe = BadgeSizingProbe(delegate: delegate, menu: menu)
+
+        let update = Timer(timeInterval: 0.1, repeats: false) { _ in
+            MainActor.assumeIsolated { probe.update() }
+        }
+        let finish = Timer(timeInterval: 0.3, repeats: false) { _ in
+            MainActor.assumeIsolated { probe.finish() }
+        }
+        RunLoop.main.add(update, forMode: .eventTracking)
+        RunLoop.main.add(finish, forMode: .eventTracking)
+        defer { update.invalidate(); finish.invalidate() }
+        menu.popUp(positioning: nil, at: NSPoint(x: 50, y: 50), in: nil)
+
+        let reopened = Timer(timeInterval: 0.1, repeats: false) { _ in
+            MainActor.assumeIsolated { probe.finishReopened() }
+        }
+        RunLoop.main.add(reopened, forMode: .eventTracking)
+        defer { reopened.invalidate() }
+        menu.popUp(positioning: nil, at: NSPoint(x: 50, y: 50), in: nil)
+
+        XCTAssertLessThan(try XCTUnwrap(probe.updatedWidth), try XCTUnwrap(probe.initialWidth))
+        XCTAssertEqual(try XCTUnwrap(probe.updatedWidth), try XCTUnwrap(probe.reopenedWidth), accuracy: 0.1)
+        XCTAssertEqual(menu.items[2].badge?.stringValue, "Running")
+        XCTAssertTrue(menu.items[0].isEnabled)
+    }
+
+    func testBadgeRelayoutWaitsUntilCoreSubmenuIsNoLongerHighlighted() throws {
+        _ = NSApplication.shared
+        let delegate = AppDelegate()
+        defer { NSStatusBar.system.removeStatusItem(delegate.item) }
+        delegate.updateMenu(state: .starting("Initializing Supervisor backup settings"),
+                            launchError: nil, logsAvailable: true)
+        let menu = try XCTUnwrap(delegate.item.menu)
+        let probe = BadgeSizingProbe(delegate: delegate, menu: menu)
+        let hover = Timer(timeInterval: 0.1, repeats: false) { _ in
+            MainActor.assumeIsolated { probe.hover("Initializing") }
+        }
+        let update = Timer(timeInterval: 1.0, repeats: false) { _ in
+            MainActor.assumeIsolated { probe.updateWhileHighlighted() }
+        }
+        let leave = Timer(timeInterval: 1.3, repeats: false) { _ in
+            MainActor.assumeIsolated { probe.leaveCore() }
+        }
+        let finish = Timer(timeInterval: 1.7, repeats: false) { _ in
+            MainActor.assumeIsolated { probe.finish() }
+        }
+        for timer in [hover, update, leave, finish] { RunLoop.main.add(timer, forMode: .eventTracking) }
+        defer { for timer in [hover, update, leave, finish] { timer.invalidate() } }
+        menu.popUp(positioning: nil, at: NSPoint(x: 50, y: 50), in: nil)
+
+        XCTAssertTrue(probe.coreWasHighlighted)
+        XCTAssertTrue(probe.submenuWasVisible)
+        XCTAssertTrue(probe.submenuRemainedVisible)
+        XCTAssertEqual(try XCTUnwrap(probe.highlightedWidth), try XCTUnwrap(probe.initialWidth))
+        XCTAssertLessThan(try XCTUnwrap(probe.updatedWidth), try XCTUnwrap(probe.initialWidth))
     }
 
     func testMenuUpdatesControlsAndErrorInPlace() throws {

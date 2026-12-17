@@ -128,7 +128,8 @@ enum SupervisorRestorePipeline {
             throw Error.unexpectedBackup
         }
         guard try seal(archive, maximumBytes: maxArchiveBytes) == before else { throw Error.changedArchive }
-        return ValidatedArchive(job: job.id, imageDigest: image.digest, directory: archive,
+        let imageDigest = try await image.descriptor(for: .current).digest
+        return ValidatedArchive(job: job.id, imageDigest: imageDigest, directory: archive,
                                 password: password, maxArchiveBytes: maxArchiveBytes,
                                 databasePresent: result.databasePresent, sslPresent: result.sslPresent, seal: before)
     }
@@ -141,8 +142,9 @@ enum SupervisorRestorePipeline {
         image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount, runs: URL,
         output: any Writer, errors: any Writer
     ) async throws {
+        let imageDigest = try await image.descriptor(for: .current).digest
         guard job.id == validated.job, job.kind == .restore, job.state == .running,
-              image.digest == validated.imageDigest else { throw Error.invalidJob }
+              imageDigest == validated.imageDigest else { throw Error.invalidJob }
         try validated.checkScope(restoreDatabase: restoreDatabase, restoreSSL: restoreSSL)
         guard try seal(validated.directory, maximumBytes: validated.maxArchiveBytes) == validated.seal else {
             throw Error.changedArchive

@@ -79,6 +79,25 @@ actor SupervisorBackupCoordinator {
         try await storage.discardWorkspaceIfPresent(job: job.id)
     }
 
+    // Core and all helper guests must be stopped before reconciling hooks and
+    // deciding whether an interrupted archive was published.
+    func recoverInterrupted(storage: SupervisorBackupStorage, guestsStopped: Bool) async throws {
+        guard let job = try await jobs.interrupted(), job.kind == .backup else {
+            throw SupervisorJobError.invalidTransition
+        }
+        guard guestsStopped else { throw SupervisorJobError.recoveryRequired }
+        switch try await storage.recoverIfPresent(job: job.id) {
+        case .unpublished?:
+            try await storage.discardWorkspace(job: job.id)
+            _ = try await jobs.failAfterRecovery(job.id, message: "Interrupted backup was discarded.")
+        case .published(let slug)?:
+            try await storage.validateRecoveredPublication(job: job.id, slug: slug)
+            _ = try await jobs.succeedAfterRecovery(job.id, reference: slug)
+        case nil:
+            _ = try await jobs.failAfterRecovery(job.id, message: "Interrupted backup did not start.")
+        }
+    }
+
     // Invoke when Core is reachable, including after app or Core restarts.
     func retryNotifications() async throws {
         for job in try await jobs.pendingNotifications() where job.kind == .backup {

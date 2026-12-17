@@ -2,7 +2,8 @@
 
 macha is a macOS menu-bar supervisor for one Home Assistant Core instance. It
 uses Apple's `containerization` library directly; it does not require the
-`container` CLI. Add-ons and the Home Assistant Supervisor API are not included.
+`container` CLI. New installations include the Supervisor API needed for
+Home Assistant backups and Supervisor logs. Add-ons are not supported.
 
 ## Requirements and build
 
@@ -35,9 +36,11 @@ On first launch, macha downloads a pinned Kata Containers 4.3.1 ARM64 kernel
 archive, verifies its SHA-256 digest, and extracts the guest kernel. Kata's
 [kernel build sources](https://github.com/kata-containers/kata-containers/tree/4.3.1/tools/packaging/kernel)
 and the [Linux kernel sources](https://www.kernel.org/) are public. It also
-retrieves `ghcr.io/apple/containerization/vminit:0.60.1` and the official
-`ghcr.io/home-assistant/home-assistant:stable` image. The resolved Core image is
-kept for subsequent starts; restarting does not update it.
+retrieves `ghcr.io/apple/containerization/vminit:0.60.1` and the official Home
+Assistant Core image. New installations use a pinned Core 2026.12.2 image for
+Supervisor compatibility. Existing installations continue using their existing
+Core image and do not automatically migrate to Supervisor. Restarting does not
+update the image.
 
 ## Operation
 
@@ -57,15 +60,20 @@ directory is Core's persistent `/config`; temporary VM root files are separate.
 The three most recent captured stdout/stderr files retain up to 1 MiB each.
 Core's own `home-assistant.log` is managed separately by Home Assistant.
 The three most recent Supervisor lifecycle logs under `logs/supervisor*.log`
-also retain up to 1 MiB each. They are not yet available through Home Assistant.
-Logs may contain sensitive information.
+also retain up to 1 MiB each and are available through Home Assistant on new
+installations. Logs may contain sensitive information.
 
-The bundled backup archive helper is not connected to Core or enabled for
-backups. Supervisor integration and backup support remain unavailable. Native
-Home Assistant restores may discard extended attributes and symbolic links;
-the inactive archive helper currently accepts only relative links to existing
-files within its source and rejects other links. Like Supervisor, its backup
-pipeline reads live configuration without a point-in-time filesystem snapshot.
+New installations can create, download, upload, and restore Home Assistant
+backups. Backups read live configuration between Home Assistant's backup hooks;
+they are not point-in-time filesystem snapshots. Restoring stops and restarts
+Core. Native Home Assistant restores may discard extended attributes and
+symbolic links; backups accept only relative links to existing files within
+their source and reject other links. Temporary cloud-transfer copies expire
+after 48 hours.
+
+If a Supervisor operation is interrupted, macha may require a Mac restart and
+manual intervention before retrying. Do not remove the configuration or safety
+records to bypass recovery.
 
 New container output and Home Assistant file log entries also appear in
 Console.app. Select this Mac and filter by subsystem `app.macha.supervisor`;

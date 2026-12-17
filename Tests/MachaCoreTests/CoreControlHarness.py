@@ -42,6 +42,9 @@ class WebSocket:
 
 
 async def check():
+    ready = WebSocket([])
+    await module["wait_running"](ready)
+    assert [item["type"] for item in ready.requests] == ["get_config"]
     fresh = WebSocket([])
     await module["initialize_backup"](fresh)
     assert fresh.selection == ["hassio.local"]

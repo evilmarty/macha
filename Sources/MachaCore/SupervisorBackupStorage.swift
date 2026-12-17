@@ -217,6 +217,34 @@ actor SupervisorBackupStorage {
         return .published(manifest.slug)
     }
 
+    // A job can be interrupted before its workspace is created. Do not
+    // classify a missing workspace as harmless if its archive still exists.
+    func recoverIfPresent(job: UUID) throws -> Recovery? {
+        var entry = stat()
+        if fstatat(workFD, Self.jobName(job), &entry, AT_SYMLINK_NOFOLLOW) == 0 {
+            guard entry.st_mode & S_IFMT == S_IFDIR else { throw SupervisorBackupStorageError.invalidManifest }
+            return try recover(job: job)
+        }
+        guard errno == ENOENT else { throw Self.posixError() }
+        let suffix = "-\(job.uuidString.lowercased()).tar"
+        for directory in [localFD, cloudFD] {
+            guard try !Self.names(in: directory).contains(where: { $0.hasSuffix(suffix) }) else {
+                throw SupervisorBackupStorageError.invalidManifest
+            }
+        }
+        return nil
+    }
+
+    func validateRecoveredPublication(job: UUID, slug: String) throws {
+        let workspace = try Self.openChild(Self.jobName(job), parent: workFD)
+        defer { close(workspace) }
+        let manifest = try Self.readManifest(directory: workspace)
+        guard manifest.version == 1, manifest.job == job, manifest.slug == slug else {
+            throw SupervisorBackupStorageError.invalidManifest
+        }
+        _ = try metadata(slug: slug, location: manifest.location ?? .local)
+    }
+
     // The caller must validate the staged archive before publication.
     func stageUpload(job: UUID, slug: String, location: SupervisorBackupLocation,
                      upload: SupervisorUploadFile, maxArchiveBytes: UInt64) async throws {
@@ -463,6 +491,27 @@ actor SupervisorBackupStorage {
 
     func localSlugs() throws -> [String] {
         try slugs(location: .local)
+    }
+
+    // The caller must hold the lifecycle permit so no backup job or transfer
+    // can race retention. Local backups are never subject to this policy.
+    func expireCloudBackups(olderThan cutoff: Date) throws {
+        for slug in try slugs(location: .cloud) {
+            let name = try archiveName(slug: slug, directory: cloudFD)
+            let fd = try Self.openArchive(name, directory: cloudFD)
+            var info = stat()
+            let result = fstat(fd, &info)
+            let failure = result == 0 ? nil : Self.posixError()
+            close(fd)
+            if let failure { throw failure }
+            let newest = max(
+                Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000,
+                Double(info.st_birthtimespec.tv_sec) + Double(info.st_birthtimespec.tv_nsec) / 1_000_000_000
+            )
+            guard Date(timeIntervalSince1970: newest) < cutoff else { continue }
+            _ = try metadata(slug: slug, location: .cloud)
+            try delete(slug: slug, locations: [.cloud])
+        }
     }
 
     func slugs(location: SupervisorBackupLocation) throws -> [String] {

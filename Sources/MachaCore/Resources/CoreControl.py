@@ -15,6 +15,19 @@ SOCKET = "/tmp/macha-core.sock"
 MAX_REQUEST_SIZE = 64 * 1024
 
 
+async def wait_running(websocket):
+    command_id = 0
+    while True:
+        command_id += 1
+        await websocket.send_json({"id": command_id, "type": "get_config"})
+        result = await websocket.receive_json()
+        if result.get("id") != command_id or not result.get("success"):
+            raise RuntimeError("Core rejected get_config")
+        if result["result"]["state"] == "RUNNING":
+            return
+        await asyncio.sleep(1)
+
+
 async def initialize_backup(websocket):
     command_id = 0
 
@@ -52,13 +65,13 @@ async def initialize_backup(websocket):
 async def execute(request):
     connector = aiohttp.UnixConnector(path=SOCKET)
     async with aiohttp.ClientSession(connector=connector) as session:
-        async with asyncio.timeout(60):
+        async with asyncio.timeout(180 if request["operation"] in ("initialize_backup", "wait_running") else 60):
             while True:
                 try:
                     websocket = await session.ws_connect("http://localhost/api/websocket")
                     break
                 except UnixClientConnectorError as error:
-                    if (request["operation"] != "initialize_backup"
+                    if (request["operation"] not in ("initialize_backup", "wait_running")
                             or error.os_error.errno not in (errno.ENOENT, errno.ECONNREFUSED)):
                         raise
                     await asyncio.sleep(1)
@@ -69,6 +82,9 @@ async def execute(request):
                 operation = request["operation"]
                 if operation == "initialize_backup":
                     await initialize_backup(websocket)
+                    return
+                if operation == "wait_running":
+                    await wait_running(websocket)
                     return
                 if operation == "event":
                     command = {"id": 1, "type": "supervisor/event", "data": request["data"]}
@@ -90,7 +106,7 @@ def main():
     request = json.loads(raw)
     if not isinstance(request, dict):
         raise ValueError("Invalid Core command")
-    if request.get("operation") in ("start", "end", "initialize_backup"):
+    if request.get("operation") in ("start", "end", "initialize_backup", "wait_running"):
         valid = set(request) == {"operation"}
     elif request.get("operation") == "event":
         valid = set(request) == {"operation", "data"} and isinstance(request["data"], dict)

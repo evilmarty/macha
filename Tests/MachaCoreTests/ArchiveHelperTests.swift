@@ -11,7 +11,7 @@ final class ArchiveHelperTests: XCTestCase {
 
     func testRequestIsSentOnlyThroughStdinAndBounded() async throws {
         let request = Data("{\"password\":\"synthetic-only\"}".utf8)
-        let digest = "sha256:fdc10425f3ec021a04455cbe72817aa1a8f83402c80daba61833e2cb5eab0e7a"
+        let digest = "sha256:4003b64579a9a0a585f141ae49a4213d92fa808af47813c8ea7f40bffeba824f"
         let configuration = try ArchiveHelper.process(imageDigest: digest, request: request,
                                                        output: Discard(), errors: Discard())
         XCTAssertFalse(configuration.arguments.joined().contains("synthetic-only"))

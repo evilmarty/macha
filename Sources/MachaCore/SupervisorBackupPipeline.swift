@@ -23,12 +23,13 @@ enum SupervisorBackupPipeline {
         request: Data, output: any Writer, errors: any Writer
     ) async throws {
         try IsolatedBackupHelper.validateMounts(.archive, runs: runs, workspace: workspace, source: config)
-        _ = try ArchiveHelper.process(imageDigest: image.digest, request: request,
+        let imageDigest = try await image.descriptor(for: .current).digest
+        _ = try ArchiveHelper.process(imageDigest: imageDigest, request: request,
                                       output: output, errors: errors)
         try await SupervisorBackupHooks.perform(
             start: {
                 try await CoreSupervisorControl.run(
-                    in: core, imageDigest: image.digest,
+                    in: core, imageDigest: imageDigest,
                     request: Data(#"{"operation":"start"}"#.utf8), output: output, errors: errors
                 )
             },
@@ -41,7 +42,7 @@ enum SupervisorBackupPipeline {
             },
             end: {
                 try await CoreSupervisorControl.run(
-                    in: core, imageDigest: image.digest,
+                    in: core, imageDigest: imageDigest,
                     request: Data(#"{"operation":"end"}"#.utf8), output: output, errors: errors
                 )
             }

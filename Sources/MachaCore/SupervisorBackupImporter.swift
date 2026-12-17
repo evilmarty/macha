@@ -71,12 +71,15 @@ struct SupervisorBackupImporter: Sendable {
             throw SupervisorJobError.invalidTransition
         }
         guard guestsStopped else { throw SupervisorJobError.recoveryRequired }
-        switch try await storage.recover(job: job.id) {
-        case .unpublished:
+        switch try await storage.recoverIfPresent(job: job.id) {
+        case .unpublished?:
             try await storage.discardWorkspace(job: job.id)
             _ = try await jobs.failAfterRecovery(job.id, message: "Interrupted backup import was discarded.")
-        case .published(let slug):
+        case .published(let slug)?:
+            try await storage.validateRecoveredPublication(job: job.id, slug: slug)
             _ = try await jobs.succeedAfterRecovery(job.id, reference: slug)
+        case nil:
+            _ = try await jobs.failAfterRecovery(job.id, message: "Interrupted backup import did not start.")
         }
     }
 }

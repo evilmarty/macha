@@ -16,7 +16,7 @@ enum CoreSupervisorControlError: LocalizedError {
 enum CoreSupervisorControl {
     static func run(
         in container: LinuxContainer, imageDigest: String, request: Data,
-        output: any Writer, errors: any Writer
+        output: any Writer, errors: any Writer, timeoutSeconds: Int64 = 90
     ) async throws {
         try Task.checkCancellation()
         let configuration = try ArchiveHelper.coreControlProcess(
@@ -31,7 +31,7 @@ enum CoreSupervisorControl {
             try Task.checkCancellation()
             startAttempted = true
             try await process.start()
-            let status = try await process.wait(timeoutInSeconds: 90)
+            let status = try await process.wait(timeoutInSeconds: timeoutSeconds)
             completed = true
             guard status.exitCode == 0 else { throw CoreSupervisorControlError.failed(status.exitCode) }
             try Task.checkCancellation()

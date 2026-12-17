@@ -4,6 +4,54 @@ import XCTest
 
 @MainActor
 final class SupervisorBackupStorageTests: XCTestCase {
+    func testCloudRetentionPreservesRecentAndLocalBackups() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try SupervisorBackupStorage(directory: directory)
+        let document = Data("""
+        {"slug":"4321abcd","name":"fixture","date":"2026-01-01T00:00:00+00:00",
+         "type":"partial","compressed":true,"protected":false,"folders":["ssl"],
+         "homeassistant":{"version":"2026.12.2","exclude_database":false}}
+        """.utf8)
+        let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: document)
+        for location in [SupervisorBackupLocation.local, .cloud] {
+            let job = UUID()
+            let workspace = try await store.createWorkspace(job: job, slug: "4321abcd", location: location)
+            let output = workspace.appendingPathComponent("output")
+            let archive = output.appendingPathComponent("archive.tar")
+            try Data("fixture".utf8).write(to: archive)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
+            let seal = try SupervisorRestorePipeline.seal(output, maximumBytes: 1000)
+            let inspection = SupervisorBackupMetadataInspector.Result(metadata: metadata, document: document, seal: seal)
+            try await store.publishInspected(job: job, provisional: "4321abcd", location: location,
+                                             inspection: inspection, maxArchiveBytes: 1000)
+        }
+        try await store.expireCloudBackups(olderThan: Date.distantPast)
+        let recent = try await store.slugs(location: .cloud)
+        XCTAssertEqual(recent, ["4321abcd"])
+        try await store.expireCloudBackups(olderThan: Date.distantFuture)
+        let cloud = try await store.slugs(location: .cloud)
+        let local = try await store.slugs(location: .local)
+        XCTAssertTrue(cloud.isEmpty)
+        XCTAssertEqual(local, ["4321abcd"])
+    }
+
+    func testMissingWorkspaceDoesNotHidePublishedArchive() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try SupervisorBackupStorage(directory: directory)
+        let job = UUID()
+        let none = try await store.recoverIfPresent(job: job)
+        XCTAssertNil(none)
+        let archive = directory.appendingPathComponent("local/abcd1234-\(job.uuidString.lowercased()).tar")
+        try Data("orphan".utf8).write(to: archive)
+        do {
+            _ = try await store.recoverIfPresent(job: job)
+            XCTFail("Accepted an archive without its workspace")
+        } catch SupervisorBackupStorageError.invalidManifest {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archive.path))
+    }
+
     func testInspectedPublicationPersistsMetadataAndRejectsChangedArchive() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

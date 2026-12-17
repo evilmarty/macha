@@ -162,6 +162,53 @@ final class SupervisorBackupCoordinatorTests: XCTestCase {
         XCTAssertEqual(pending.map(\.id), [restore.id])
     }
 
+    func testInterruptedBackupRequiresStoppedGuestsAndDiscardsUnpublishedWork() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let jobsDir = directory.appendingPathComponent("jobs")
+        let backups = directory.appendingPathComponent("backups")
+        for path in [jobsDir, backups] {
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
+        let jobs = try SupervisorJobs(directory: jobsDir)
+        let storage = try SupervisorBackupStorage(directory: backups)
+        let coordinator = SupervisorBackupCoordinator(jobs: jobs) { _ in }
+        let job = try await jobs.start(.backup)
+        let workspace = try await storage.createWorkspace(job: job.id, slug: "12345678")
+        try await jobs.requireRecovery(job.id)
+        do {
+            try await coordinator.recoverInterrupted(storage: storage, guestsStopped: false)
+            XCTFail("Recovered without stopped guests")
+        } catch SupervisorJobError.recoveryRequired {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: workspace.path))
+        try await coordinator.recoverInterrupted(storage: storage, guestsStopped: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workspace.path))
+        let failed = try await jobs.get(job.id)
+        XCTAssertEqual(failed?.state, .failed)
+        let next = try await jobs.start(.backup)
+        _ = try await jobs.fail(next.id, message: "done")
+    }
+
+    func testInterruptedBackupWithoutWorkspaceCanBeFailed() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let jobsDir = directory.appendingPathComponent("jobs")
+        let backups = directory.appendingPathComponent("backups")
+        for path in [jobsDir, backups] {
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
+        let jobs = try SupervisorJobs(directory: jobsDir)
+        let storage = try SupervisorBackupStorage(directory: backups)
+        let coordinator = SupervisorBackupCoordinator(jobs: jobs) { _ in }
+        let job = try await jobs.start(.backup)
+        try await jobs.requireRecovery(job.id)
+        try await coordinator.recoverInterrupted(storage: storage, guestsStopped: true)
+        let result = try await jobs.get(job.id)
+        XCTAssertEqual(result?.state, .failed)
+    }
+
     private func waitUntil(_ condition: () async throws -> Bool) async throws {
         for _ in 0..<200 {
             if try await condition() { return }

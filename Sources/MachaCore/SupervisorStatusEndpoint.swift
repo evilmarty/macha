@@ -49,7 +49,8 @@ actor SupervisorStatusEndpoint {
             return updateCoreOptions(request)
         }
         guard request.method == "GET" else { return .error(405, "Method not allowed") }
-        guard request.range == nil, request.body.isEmpty, request.upload == nil else {
+        let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
+        guard request.range == nil, (request.body.isEmpty || emptyObject), request.upload == nil else {
             return .error(400, "Invalid Supervisor status request")
         }
         do {

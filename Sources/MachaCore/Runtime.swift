@@ -87,14 +87,21 @@ private struct ActiveInstance {
 
 public actor MachaRuntime: SupervisorRuntime {
     public static let imageReference = "ghcr.io/home-assistant/home-assistant:stable"
+    private static let supervisorEnabled = true
+    private static let supervisedImageReference =
+        "ghcr.io/home-assistant/home-assistant@\(ArchiveHelper.supportedImageDigest)"
     private let directory: URL
     private let lockFD: Int32
     private let session: URLSession
+    private let supervisedActivation: Bool
+    private let hostPortOverride: UInt16?
     public nonisolated let logs: LogStore
     public nonisolated let supervisorLog: SupervisorLog
     private var active: ActiveInstance?
     private var watcher: Task<Void, Never>?
     private var portWatcher: Task<Void, Never>?
+    private var notificationWatcher: Task<Void, Never>?
+    private var retentionWatcher: Task<Void, Never>?
     private var launchID: UUID?
     private var cleanupTask: Task<Void, Error>?
     private var cleanupFailure: String?
@@ -102,9 +109,20 @@ public actor MachaRuntime: SupervisorRuntime {
     private var isStarting = false
     private var startupFailure: String?
     private var startupExited = false
+    private var supervisorSession: SupervisorRuntimeSession?
+    private var guestFence: SupervisorGuestFence?
+    private var guestBoot: UUID?
+    private var supervisorNetwork: (guest: String, gateway: String, subnet: String)?
 
     public init(directory: URL) throws {
+        try self.init(directory: directory, supervisedActivation: Self.supervisorEnabled, hostPortOverride: nil)
+    }
+
+    init(directory: URL, supervisedActivation: Bool, hostPortOverride: UInt16?) throws {
+        guard hostPortOverride != 0 else { throw RuntimeError.startup("The test listener port must be nonzero.") }
         self.directory = directory
+        self.supervisedActivation = supervisedActivation
+        self.hostPortOverride = hostPortOverride
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent("macha.lock").path, O_CREAT | O_RDWR, 0o600)
@@ -136,13 +154,363 @@ public actor MachaRuntime: SupervisorRuntime {
     }
 
     public func start(report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String] {
-        try await start(report: report, completingRestore: nil)
+        guard active == nil, launchID == nil, cleanupTask == nil else { throw RuntimeError.alreadyRunning }
+        guard supervisedActivation else {
+            return try await start(report: report, completingRestore: nil)
+        }
+        let decision = try SupervisorSetup.prepare(directory: directory)
+        if decision == .existing {
+            return try await start(report: report, completingRestore: nil)
+        }
+        return try await startSupervised(report: report, decision: decision, completingRestore: nil)
     }
 
     // The restore coordinator calls this only after the restore guest has
     // stopped and the candidate has been committed.
     func startRestoredCore(job: SupervisorJob, report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String] {
-        try await start(report: report, completingRestore: job)
+        try await startSupervised(report: report, decision: .ready, completingRestore: job)
+    }
+
+    private func startSupervised(
+        report: @escaping @Sendable (RuntimeEvent) -> Void, decision: SupervisorSetup.Decision,
+        completingRestore requestedRestore: SupervisorJob?
+    ) async throws -> [String] {
+        if let cleanupFailure { throw RuntimeError.cleanup(cleanupFailure) }
+        guard active == nil, launchID == nil, cleanupTask == nil else { throw RuntimeError.alreadyRunning }
+        let generation = UUID()
+        launchID = generation
+        reportEvent = report
+        isStarting = true
+        startupFailure = nil
+        startupExited = false
+        defer { isStarting = false }
+        var permit: UUID?
+        var restore = requestedRestore
+        var createdSession = false
+        do {
+            if supervisorSession == nil {
+                let boot = try SupervisorGuestFence.currentBoot()
+                let fence = SupervisorGuestFence(directory: directory, boot: boot)
+                let fenceState = try fence.inspect()
+                if fenceState == .sameBoot { throw SupervisorGuestFenceError.rebootRequired }
+                if decision == .initialize {
+                    try SupervisorSetup.prepareConfiguration(directory: directory)
+                }
+                let runs = directory.appendingPathComponent("runs", isDirectory: true)
+                let jobsDirectory = directory.appendingPathComponent("jobs", isDirectory: true)
+                let backupDirectory = directory.appendingPathComponent("backups", isDirectory: true)
+                for path in [runs, jobsDirectory, backupDirectory] {
+                    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true,
+                                                            attributes: [.posixPermissions: 0o700])
+                }
+                let jobs = try SupervisorJobs(directory: jobsDirectory)
+                let storage = try SupervisorBackupStorage(directory: backupDirectory)
+                report(.progress("Preparing the Linux kernel"))
+                let kernel = try await GuestArtifacts.kernel(in: directory)
+                let store = try ImageStore(path: directory.appendingPathComponent("images"))
+                report(.progress("Preparing the guest runtime"))
+                let initfs = try await GuestArtifacts.initFilesystem(store: store, directory: directory)
+                report(.progress("Preparing Home Assistant Core"))
+                let image = try await installedImage(store: store, reference: Self.supervisedImageReference)
+                let snapshots = try SnapshotManager(path: directory.appendingPathComponent("snapshots"),
+                                                    capacityInBytes: 16 * 1024 * 1024 * 1024)
+                _ = try await snapshots.unpack(image)
+                try Task.checkCancellation()
+                let status = SupervisorStatusEndpoint(timezone: TimeZone.current.identifier) { [weak self] in
+                    guard let self else { throw RuntimeError.exitedDuringStartup }
+                    return try await self.supervisorFacts(image: image)
+                }
+                let session = try await SupervisorRuntimeSession.start(
+                    directory: directory, jobs: jobs, storage: storage, log: supervisorLog, status: status,
+                    core: { [weak self] in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        return try await self.currentCore()
+                    },
+                    image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
+                    limits: .init(archiveBytes: 32 * 1024 * 1024 * 1024,
+                                  expandedBytes: 64 * 1024 * 1024 * 1024, entries: 1_000_000),
+                    output: logs, errors: logs,
+                    notify: { [weak self] job in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        try await self.notifyCore(job, image: image)
+                    },
+                    stopCore: { [weak self] job in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        try await self.stopForRestore(job)
+                    },
+                    restartCore: { [weak self] job in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        try await self.restartForRestore(job)
+                    },
+                    finalizeRestore: { [weak self] job in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        try await self.finalizeRestore(job)
+                    },
+                    restoreNeedsAttention: { [weak self] _, _ in
+                        await self?.restoreNeedsAttention()
+                    }
+                )
+                supervisorSession = session
+                createdSession = true
+                let outcome = try await session.service.reconcileAfterGuestsStopped(directory: directory)
+                if case .resumeRestoredCore(let job) = outcome { restore = job }
+                if case .previousBoot(let previousBoot) = fenceState {
+                    try fence.clear(expectedBoot: previousBoot)
+                }
+                try fence.begin()
+                guestFence = fence
+                guestBoot = boot
+                try removeStaleRoots(in: runs)
+            }
+            guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
+            if let restore, requestedRestore != nil {
+                try await session.jobs.authorizeRestoreLifecycle(restore.id)
+            } else if restore == nil {
+                permit = try await session.jobs.beginLifecycleChange()
+            }
+            try SupervisorRestoreJournal.requireClearForStartup(directory: directory, completingRestore: restore)
+            if decision == .initialize {
+                guard restore == nil else { throw SupervisorRestoreJournalError.recoveryRequired }
+                report(.progress("Initializing Supervisor backup settings"))
+                _ = try await launchSupervisedGuest(session, generation: generation, initializing: true, restore: nil)
+                guard let container = active?.container else { throw RuntimeError.exitedDuringStartup }
+                try await CoreSupervisorControl.run(
+                    in: container, imageDigest: ArchiveHelper.supportedImageDigest,
+                    request: Data(#"{"operation":"initialize_backup"}"#.utf8),
+                    output: logs, errors: logs, timeoutSeconds: 210
+                )
+                try await stopActive(graceful: true, requireSuccessfulExit: true)
+                try SupervisorSetup.finish(directory: directory)
+            }
+            report(.progress("Starting Core"))
+            let (guest, gateway, addresses) = try await launchSupervisedGuest(
+                session, generation: generation, initializing: false, restore: restore
+            )
+            watcher = Task { [weak self, container = active!.container] in
+                do {
+                    let status = try await container.wait()
+                    guard !Task.isCancelled else { return }
+                    await self?.unexpectedExit(generation, message: "Core exited with status \(status.exitCode).")
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    await self?.unexpectedExit(generation, message: "Core monitoring failed: \(error.localizedDescription)")
+                }
+            }
+            report(.progress("Waiting for Core to respond"))
+            let port = try await waitForActivePort(guest: guest, generation: generation)
+            let endpoints = try await endpointSelection(addresses: addresses, vmGateway: gateway,
+                                                        port: port, generation: generation)
+            try await startForwarder(port: port, guest: guest, addresses: endpoints.listenerAddresses,
+                                     generation: generation)
+            try await waitForHTTP(port: port, generation: generation)
+            try checkStartup(generation)
+            if restore != nil {
+                try await CoreSupervisorControl.run(
+                    in: currentCore(), imageDigest: ArchiveHelper.supportedImageDigest,
+                    request: Data(#"{"operation":"wait_running"}"#.utf8),
+                    output: logs, errors: logs, timeoutSeconds: 210
+                )
+                try checkStartup(generation)
+            }
+            if let restore, requestedRestore == nil {
+                try await session.service.finishResumedRestore(restore, directory: directory)
+            }
+            if let permit {
+                try await session.jobs.endLifecycleChange(permit)
+            }
+            portWatcher = Task { [weak self] in
+                await self?.monitorPort(port, guest: guest, addresses: addresses,
+                                        vmGateway: gateway, generation: generation)
+            }
+            notificationWatcher = Task { [weak self] in
+                await self?.retrySupervisorNotifications(session, generation: generation)
+            }
+            retentionWatcher = Task { [weak self] in
+                await self?.expireSupervisorBackups(session, generation: generation)
+            }
+            if requestedRestore != nil { report(.endpoints(endpoints.urls)) }
+            return endpoints.urls
+        } catch {
+            let original = error
+            do {
+                try await stopActive(graceful: !startupExited)
+                launchID = nil
+                if let permit, let session = supervisorSession {
+                    try await session.jobs.endLifecycleChange(permit)
+                }
+                if createdSession, restore == nil, let session = supervisorSession {
+                    try await session.stop()
+                    supervisorSession = nil
+                    if let fence = guestFence, let boot = guestBoot {
+                        try fence.clear(expectedBoot: boot)
+                    }
+                    guestFence = nil
+                    guestBoot = nil
+                }
+            } catch {
+                throw RuntimeError.cleanup("\(original.localizedDescription) Cleanup also failed: \(error.localizedDescription)")
+            }
+            if original is CancellationError || Task.isCancelled { throw CancellationError() }
+            throw original
+        }
+    }
+
+    private func launchSupervisedGuest(
+        _ session: SupervisorRuntimeSession, generation: UUID, initializing: Bool, restore: SupervisorJob?
+    ) async throws -> (guest: String, gateway: String, addresses: [String]) {
+        guard let imageConfig = try await session.image.config(for: .current).config else {
+            throw RuntimeError.imageConfiguration
+        }
+        let runs = directory.appendingPathComponent("runs", isDirectory: true)
+        let rootPath = runs.appendingPathComponent("\(UUID().uuidString).ext4")
+        let rootfs = try await session.snapshots.clone(session.image, to: rootPath)
+        var network: VmnetNetwork?
+        var networkID: String?
+        do {
+            var guestNetwork = try VmnetNetwork()
+            let id = "macha-\(UUID().uuidString.lowercased())"
+            guard let interface = try guestNetwork.createInterface(id) else { throw RuntimeError.missingInterface }
+            network = guestNetwork
+            networkID = id
+            let guest = interface.ipv4Address.address.description
+            let gateway = guestNetwork.ipv4Gateway.description
+            let addresses = try hostPortOverride == nil ? localAddresses() : ["127.0.0.1"]
+            supervisorNetwork = (guest, gateway, String(describing: guestNetwork.subnet))
+            var config = LinuxContainer.Configuration()
+            config.process = LinuxProcessConfiguration(from: imageConfig)
+            config.process.environmentVariables = Self.restoreEnvironment(config.process.environmentVariables, job: restore)
+            try SupervisedCoreConfiguration.apply(to: &config, hostSocket: session.socket,
+                                                  gateway: gateway, imageDigest: ArchiveHelper.supportedImageDigest,
+                                                  initializing: initializing)
+            config.process.stdout = logs
+            config.process.stderr = logs
+            config.interfaces = [interface]
+            config.mounts.append(.share(source: directory.appendingPathComponent("config").path, destination: "/config"))
+            config.mounts.append(.share(source: directory.appendingPathComponent("config/.macha-ssl").path, destination: "/ssl"))
+            if let gateway = interface.ipv4Gateway { config.dns = DNS(nameservers: [gateway.description]) }
+            let vmm = VZVirtualMachineManager(kernel: session.kernel, initialFilesystem: session.initfs)
+            let container = try LinuxContainer(id, rootfs: rootfs, vmm: vmm,
+                vm: VMResources(cpus: 4, memoryInBytes: 1024 * 1024 * 1024 + VMResources.guestMemoryOverhead),
+                configuration: config)
+            active = ActiveInstance(id: id, rootfs: rootPath, container: container, network: guestNetwork)
+            network = nil
+            networkID = nil
+            active?.created = true
+            try await container.create()
+            try checkStartup(generation)
+            if !initializing && hostPortOverride == nil {
+                do {
+                    let relay = try MDNSRelay(gateway: gateway, guest: guest) { [weak self] message in
+                        Task { await self?.discoveryRelayFailed(generation, message: message) }
+                    }
+                    active?.discoveryRelay = relay
+                } catch {
+                    reportEvent?(.discoveryWarning("Network discovery is unavailable: \(error.localizedDescription)"))
+                }
+            }
+            try await container.start()
+            active?.started = true
+            try checkStartup(generation)
+            return (guest, gateway, addresses)
+        } catch {
+            if var network, let networkID {
+                try network.releaseInterface(networkID)
+            }
+            if active == nil {
+                try FileManager.default.removeItem(at: rootPath)
+            }
+            throw error
+        }
+    }
+
+    private func currentCore() throws -> LinuxContainer {
+        guard let instance = active, instance.started else { throw RuntimeError.exitedDuringStartup }
+        return instance.container
+    }
+
+    private func supervisorFacts(image: Image) throws -> SupervisorStatusEndpoint.Facts {
+        guard let network = supervisorNetwork else { throw RuntimeError.exitedDuringStartup }
+        let filesystem = try FileManager.default.attributesOfFileSystem(forPath: directory.path)
+        guard let total = (filesystem[.systemSize] as? NSNumber)?.doubleValue,
+              let free = (filesystem[.systemFreeSize] as? NSNumber)?.doubleValue else {
+            throw RuntimeError.startup("Unable to read storage capacity.")
+        }
+        let gib = Double(1024 * 1024 * 1024)
+        return .init(supervisorVersion: "0.1.0", coreVersion: "2026.12.2", image: image.digest,
+                     guestAddress: network.guest, gateway: network.gateway, subnet: network.subnet,
+                     hostname: Host.current().localizedName ?? "macha", operatingSystem: "macOS",
+                     architecture: "aarch64", port: 8123, ssl: false, diskFree: free / gib,
+                     diskTotal: total / gib, diskUsed: (total - free) / gib,
+                     healthy: cleanupFailure == nil, internetAvailable: false)
+    }
+
+    private func notifyCore(_ job: SupervisorJob, image: Image) async throws {
+        let digest = try await image.descriptor(for: .current).digest
+        try await CoreSupervisorControl.run(in: currentCore(), imageDigest: digest,
+                                            request: SupervisorJobEndpoint.event(for: job),
+                                            output: logs, errors: logs)
+    }
+
+    private func retrySupervisorNotifications(_ session: SupervisorRuntimeSession, generation: UUID) async {
+        var reportedFailure = false
+        while !Task.isCancelled, launchID == generation {
+            do {
+                try await session.service.retryNotifications()
+                reportedFailure = false
+            } catch {
+                if !reportedFailure {
+                    do { try supervisorLog.record("Supervisor job notifications will be retried.") }
+                    catch { NSLog("macha: unable to write Supervisor notification warning") }
+                    reportedFailure = true
+                }
+            }
+            do { try await Task.sleep(for: .seconds(5)) }
+            catch { return }
+        }
+    }
+
+    private func expireSupervisorBackups(_ session: SupervisorRuntimeSession, generation: UUID) async {
+        while !Task.isCancelled, launchID == generation {
+            do {
+                let permit = try await session.jobs.beginLifecycleChange()
+                do {
+                    try await session.storage.expireCloudBackups(olderThan: Date().addingTimeInterval(-48 * 60 * 60))
+                    try await session.jobs.endLifecycleChange(permit)
+                } catch {
+                    do { try await session.jobs.endLifecycleChange(permit) }
+                    catch { NSLog("macha: unable to release backup retention permit") }
+                    throw error
+                }
+            } catch SupervisorJobError.busy {
+                // Retry when the current operation has finished.
+            } catch {
+                do { try supervisorLog.record("Temporary backup cleanup failed: \(error.localizedDescription)") }
+                catch { NSLog("macha: unable to write backup retention warning") }
+            }
+            do { try await Task.sleep(for: .seconds(3600)) }
+            catch { return }
+        }
+    }
+
+    private func stopForRestore(_ job: SupervisorJob) async throws {
+        guard let session = supervisorSession else { throw SupervisorJobError.invalidTransition }
+        try await session.jobs.authorizeRestoreLifecycle(job.id)
+        reportEvent?(.progress("Restoring Home Assistant"))
+        try await stopActive(graceful: true)
+        launchID = nil
+    }
+
+    private func restartForRestore(_ job: SupervisorJob) async throws {
+        guard let report = reportEvent else { throw SupervisorJobError.invalidTransition }
+        _ = try await startRestoredCore(job: job, report: report)
+    }
+
+    private func finalizeRestore(_ job: SupervisorJob) throws {
+        try SupervisorRestoreJournal(directory: directory).finalize(job: job)
+    }
+
+    private func restoreNeedsAttention() {
+        reportEvent?(.failed("Restore requires manual recovery. Restart the Mac before retrying."))
     }
 
     private func start(
@@ -263,7 +631,33 @@ public actor MachaRuntime: SupervisorRuntime {
     }
 
     public func stop() async throws {
-        try await stop(graceful: true)
+        guard let session = supervisorSession else {
+            try await stop(graceful: true)
+            return
+        }
+        let permit: UUID
+        do {
+            permit = try await session.jobs.beginLifecycleChange()
+        } catch SupervisorJobError.busy {
+            throw SupervisorLifecycleError.busy
+        } catch SupervisorJobError.recoveryRequired {
+            throw SupervisorLifecycleError.recoveryRequired
+        }
+        do {
+            try await stop(graceful: true)
+            try await session.stop()
+            if let fence = guestFence, let boot = guestBoot {
+                try fence.clear(expectedBoot: boot)
+            }
+            supervisorSession = nil
+            guestFence = nil
+            guestBoot = nil
+            try await session.jobs.endLifecycleChange(permit)
+        } catch {
+            do { try await session.jobs.endLifecycleChange(permit) }
+            catch { throw RuntimeError.cleanup("\(error.localizedDescription) Lifecycle permit cleanup failed.") }
+            throw error
+        }
     }
 
     static func restoreEnvironment(_ environment: [String], job: SupervisorJob?) -> [String] {
@@ -274,20 +668,30 @@ public actor MachaRuntime: SupervisorRuntime {
     }
 
     private func stop(graceful: Bool) async throws {
+        launchID = nil
+        reportEvent = nil
+        try await stopActive(graceful: graceful)
+    }
+
+    private func stopActive(graceful: Bool, requireSuccessfulExit: Bool = false) async throws {
         if let cleanupTask {
             try await cleanupTask.value
             return
         }
         if let cleanupFailure { throw RuntimeError.cleanup(cleanupFailure) }
-        launchID = nil
-        reportEvent = nil
         watcher?.cancel()
         watcher = nil
         portWatcher?.cancel()
         portWatcher = nil
+        notificationWatcher?.cancel()
+        notificationWatcher = nil
+        retentionWatcher?.cancel()
+        retentionWatcher = nil
         guard let instance = active else { return }
         active = nil
-        let task = Task { try await Self.cleanup(instance, graceful: graceful) }
+        let task = Task {
+            try await Self.cleanup(instance, graceful: graceful, requireSuccessfulExit: requireSuccessfulExit)
+        }
         cleanupTask = task
         do {
             try await task.value
@@ -299,7 +703,9 @@ public actor MachaRuntime: SupervisorRuntime {
         }
     }
 
-    private static func cleanup(_ original: ActiveInstance, graceful: Bool) async throws {
+    private static func cleanup(
+        _ original: ActiveInstance, graceful: Bool, requireSuccessfulExit: Bool = false
+    ) async throws {
         var instance = original
         var failures: [String] = []
         do { try await instance.forwarder?.stop() }
@@ -309,7 +715,10 @@ public actor MachaRuntime: SupervisorRuntime {
             if instance.started && graceful {
                 do {
                     try await instance.container.kill(.term)
-                    _ = try await instance.container.wait(timeoutInSeconds: 20)
+                    let result = try await instance.container.wait(timeoutInSeconds: requireSuccessfulExit ? 90 : 20)
+                    if requireSuccessfulExit && result.exitCode != 0 {
+                        failures.append("Core exited with status \(result.exitCode) during initialization.")
+                    }
                 } catch {
                     failures.append("Graceful Core shutdown failed: \(error.localizedDescription)")
                 }
@@ -329,18 +738,26 @@ public actor MachaRuntime: SupervisorRuntime {
         if !failures.isEmpty { throw RuntimeError.cleanup(failures.joined(separator: " ")) }
     }
 
-    private func installedImage(store: ImageStore) async throws -> Image {
+    private func installedImage(store: ImageStore, reference: String = MachaRuntime.imageReference) async throws -> Image {
         let record = directory.appendingPathComponent("installed-image.json")
         if FileManager.default.fileExists(atPath: record.path) {
             let installed = try JSONDecoder().decode(InstalledImage.self, from: Data(contentsOf: record))
             let image = try await store.get(reference: installed.reference)
-            guard installed.reference == Self.imageReference, image.digest == installed.digest else {
+            guard installed.reference == reference, image.digest == installed.digest else {
+                throw RuntimeError.imageChanged
+            }
+            if reference == Self.supervisedImageReference,
+               try await image.descriptor(for: .current).digest != ArchiveHelper.supportedImageDigest {
                 throw RuntimeError.imageChanged
             }
             return image
         }
-        let image = try await store.pull(reference: Self.imageReference, platform: .current)
-        let installed = InstalledImage(reference: Self.imageReference, digest: image.digest)
+        let image = try await store.pull(reference: reference, platform: .current)
+        if reference == Self.supervisedImageReference,
+           try await image.descriptor(for: .current).digest != ArchiveHelper.supportedImageDigest {
+            throw RuntimeError.imageChanged
+        }
+        let installed = InstalledImage(reference: reference, digest: image.digest)
         try JSONEncoder().encode(installed).write(to: record, options: .atomic)
         return image
     }
@@ -394,9 +811,9 @@ public actor MachaRuntime: SupervisorRuntime {
 
     private func startForwarder(port: UInt16, guest: String, addresses: [String], generation: UUID) async throws {
         try checkStartup(generation)
-        let forwarder = PortForwarder(addresses: addresses, port: NWEndpoint.Port(rawValue: port)!)
+        let forwarder = PortForwarder(addresses: addresses, port: NWEndpoint.Port(rawValue: hostPortOverride ?? port)!)
         active?.forwarder = forwarder
-        try await forwarder.start(guest: guest) { [weak self] message in
+        try await forwarder.start(guest: guest, guestPort: NWEndpoint.Port(rawValue: port)) { [weak self] message in
             Task { await self?.forwarderFailed(generation, message: message) }
         }
         try checkStartup(generation)
@@ -404,6 +821,10 @@ public actor MachaRuntime: SupervisorRuntime {
 
     private func endpointSelection(addresses: [String], vmGateway: String, port: UInt16,
                                    generation: UUID) async throws -> CoreEndpoints.Selection {
+        if let hostPortOverride {
+            try checkStartup(generation)
+            return .init(listenerAddresses: ["127.0.0.1"], urls: ["http://127.0.0.1:\(hostPortOverride)"])
+        }
         let available = try localAddresses(including: vmGateway)
         let gateway = available.contains(vmGateway) ? vmGateway : nil
         let result = await Task.detached {
@@ -458,7 +879,7 @@ public actor MachaRuntime: SupervisorRuntime {
 
     private func waitForHTTP(port: UInt16, generation: UUID) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(180))
-        let url = URL(string: "http://127.0.0.1:\(port)/")!
+        let url = URL(string: "http://127.0.0.1:\(hostPortOverride ?? port)/")!
         var detail = "No HTTP response."
         while ContinuousClock.now < deadline {
             try checkStartup(generation)

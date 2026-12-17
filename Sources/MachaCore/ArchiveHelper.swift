@@ -2,7 +2,7 @@ import Containerization
 import Foundation
 
 enum ArchiveHelper {
-    static let supportedImageDigest = "sha256:fdc10425f3ec021a04455cbe72817aa1a8f83402c80daba61833e2cb5eab0e7a"
+    static let supportedImageDigest = "sha256:4003b64579a9a0a585f141ae49a4213d92fa808af47813c8ea7f40bffeba824f"
 
     private struct Input: ReaderStream {
         let data: Data

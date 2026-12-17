@@ -44,19 +44,20 @@ enum IsolatedBackupHelper {
             guard disjoint(sslPath, workspacePath), disjoint(sslPath, sourcePath),
                   disjoint(sslPath, runsPath) else { throw IsolatedBackupHelperError.invalidMounts }
         }
+        let imageDigest = try await image.descriptor(for: .current).digest
         let process: LinuxProcessConfiguration
         switch operation {
         case .archive:
-            process = try ArchiveHelper.process(imageDigest: image.digest, request: request,
+            process = try ArchiveHelper.process(imageDigest: imageDigest, request: request,
                                                 output: output, errors: errors)
         case .validate:
-            process = try ArchiveHelper.restoreValidationProcess(imageDigest: image.digest, request: request,
+            process = try ArchiveHelper.restoreValidationProcess(imageDigest: imageDigest, request: request,
                                                                  output: output, errors: errors)
         case .metadata:
             guard request.isEmpty else { throw IsolatedBackupHelperError.invalidMounts }
-            process = try ArchiveHelper.metadataProcess(imageDigest: image.digest, output: output, errors: errors)
+            process = try ArchiveHelper.metadataProcess(imageDigest: imageDigest, output: output, errors: errors)
         case .restore:
-            process = try ArchiveHelper.restoreProcess(imageDigest: image.digest, request: request,
+            process = try ArchiveHelper.restoreProcess(imageDigest: imageDigest, request: request,
                                                         output: output, errors: errors)
         }
         let restoreMount: (Mount, String)?

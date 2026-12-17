@@ -141,6 +141,24 @@ final class SupervisorJobsTests: XCTestCase {
         XCTAssertEqual(loaded, completed)
     }
 
+    func testRecoveredRestoreHoldsLifecycleUntilFinalization() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let jobs = try SupervisorJobs(directory: directory)
+        let job = try await jobs.start(.restore)
+        try await jobs.requireRecovery(job.id)
+        _ = try await jobs.succeedRestoreAfterRecoveryForFinalization(job.id)
+        let reported = try await jobs.reported(job.id)
+        XCTAssertEqual(reported?.state, .running)
+        do {
+            _ = try await jobs.beginLifecycleChange()
+            XCTFail("Lifecycle started before restore finalization")
+        } catch SupervisorJobError.busy {}
+        try await jobs.completeRestoreFinalization(job.id)
+        let permit = try await jobs.beginLifecycleChange()
+        try await jobs.endLifecycleChange(permit)
+    }
+
     func testCompletionNotificationsSurviveRestartUntilAcknowledged() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

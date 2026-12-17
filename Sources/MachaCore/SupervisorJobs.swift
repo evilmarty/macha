@@ -283,6 +283,13 @@ actor SupervisorJobs {
         return try finish(id, state: .succeeded, reference: nil, error: nil, recovering: true)
     }
 
+    func succeedRestoreAfterRecoveryForFinalization(_ id: UUID) throws -> SupervisorJob {
+        try ensureAvailable()
+        guard jobs[id]?.kind == .restore else { throw SupervisorJobError.invalidTransition }
+        return try finish(id, state: .succeeded, reference: nil, error: nil,
+                          recovering: true, holdSlot: true)
+    }
+
     private func finish(_ id: UUID, state: SupervisorJob.State, reference: String?,
                         error: String?, recovering: Bool, holdSlot: Bool = false) throws -> SupervisorJob {
         try ensureAvailable()

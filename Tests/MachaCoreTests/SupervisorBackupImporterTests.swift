@@ -119,6 +119,21 @@ final class SupervisorBackupImporterTests: XCTestCase {
         } catch SupervisorJobError.recoveryRequired {}
     }
 
+    func testInterruptedImportBeforeWorkspaceCreationCanBeFailed() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let jobs = try SupervisorJobs(directory: child("jobs", in: directory))
+        let storage = try SupervisorBackupStorage(directory: child("backups", in: directory))
+        let importer = SupervisorBackupImporter(jobs: jobs, storage: storage, maxArchiveBytes: 1000) { _ in
+            throw SupervisorBackupStorageError.invalidArchive
+        }
+        let job = try await jobs.start(.importBackup)
+        try await jobs.requireRecovery(job.id)
+        try await importer.recoverInterrupted(guestsStopped: true)
+        let result = try await jobs.get(job.id)
+        XCTAssertEqual(result?.state, .failed)
+    }
+
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,

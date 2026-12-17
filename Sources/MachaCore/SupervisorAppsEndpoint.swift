@@ -322,12 +322,38 @@ actor SupervisorAppsEndpoint {
                       Self.validSlug(appName) else {
                     throw SupervisorAppsError.invalidRepositoryData
                 }
+
                 let slug = "\(repository.slug)_\(appName)"
                 result.append(App(slug: slug, repository: repository.slug, config: config,
                                   root: configFile.deletingLastPathComponent()))
             }
         }
         return result.sorted { $0.slug < $1.slug }
+    }
+
+    func definition(for slug: String) async throws -> SupervisorAppDefinition {
+        guard let app = try await loadApps().first(where: { $0.slug == slug }) else {
+            throw SupervisorAppRegistryError.notFound
+        }
+        return try SupervisorAppDefinition(slug: app.slug, configuration: app.config)
+    }
+
+    func selfInfo(for record: SupervisorAppRecord) async -> SupervisorHTTPResponse {
+        do {
+            guard let app = try await loadApps().first(where: { $0.slug == record.slug }),
+                  let options = try JSONSerialization.jsonObject(with: record.options) as? [String: Any] else {
+                return .error(404, "App not found")
+            }
+            var details = app.uninstalledDetails
+            details["installed"] = true
+            details["state"] = "started"
+            details["version"] = record.version
+            details["options"] = options
+            return try json(["result": "ok", "data": details])
+        } catch {
+            NSLog("macha: unable to load app information: %@", error.localizedDescription)
+            return .error(500, "Unable to load app information")
+        }
     }
 
     private func save(_ repositories: [Repository]) throws {

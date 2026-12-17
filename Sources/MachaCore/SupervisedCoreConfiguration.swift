@@ -7,7 +7,7 @@ enum SupervisedCoreConfiguration {
 
     // The host socket must be private and remain available for the VM lifetime.
     static func apply(
-        to config: inout LinuxContainer.Configuration, hostSocket: URL,
+        to config: inout LinuxContainer.Configuration, hostSocket: URL, coreHostSocket: URL,
         gateway: String, imageDigest: String, initializing: Bool
     ) throws {
         guard imageDigest == ArchiveHelper.supportedImageDigest else { throw ArchiveHelper.Error.unsupportedImage }
@@ -27,6 +27,10 @@ enum SupervisedCoreConfiguration {
         config.sockets.append(UnixSocketConfiguration(
             source: hostSocket, destination: URL(fileURLWithPath: supervisorSocket),
             permissions: .init(rawValue: 0o600), direction: .into
+        ))
+        config.sockets.append(UnixSocketConfiguration(
+            source: URL(fileURLWithPath: coreSocket), destination: coreHostSocket,
+            permissions: .init(rawValue: 0o600), direction: .outOf
         ))
         if initializing {
             config.process.capabilities.inheritable.removeAll { $0 == .netAdmin }

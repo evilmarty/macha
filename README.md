@@ -3,8 +3,9 @@
 macha is a macOS menu-bar supervisor for one Home Assistant Core instance. It
 uses Apple's `containerization` library directly; it does not require the
 `container` CLI. New installations include the Supervisor API needed for
-Home Assistant backups, Supervisor logs, and app catalog discovery. Installing
-and running apps is not supported yet.
+Home Assistant backups, Supervisor logs, and app catalog discovery. An isolated
+app runtime is present internally, but installing and running apps from Home
+Assistant is not supported yet.
 
 ## Requirements and build
 
@@ -74,6 +75,10 @@ Core. Native Home Assistant restores may discard extended attributes and
 symbolic links; backups accept only relative links to existing files within
 their source and reject other links. Temporary cloud-transfer copies expire
 after 48 hours.
+
+The internal app runtime uses a separate VM and a 1 GiB persistent data volume
+per app. It rejects unsupported requirements such as host networking and device
+access. App data is not yet included in backups.
 
 If a Supervisor operation is interrupted, macha may require a Mac restart and
 manual intervention before retrying. Do not remove the configuration or safety

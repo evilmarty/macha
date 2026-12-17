@@ -1,0 +1,317 @@
+import Containerization
+import ContainerizationError
+import ContainerizationExtras
+import Darwin
+import Foundation
+import Network
+
+struct SupervisorAppVMFactory: Sendable {
+    let store: ImageStore
+    let snapshots: SnapshotManager
+    let kernel: Kernel
+    let initfs: Mount
+    let runs: URL
+    let output: any Writer
+    let errors: any Writer
+    let handler: SupervisorHTTPTransport.Handler
+    let coreHandler: SupervisorHTTPTransport.Handler
+    let coreSocket: URL?
+    let selfInfo: @Sendable (SupervisorAppRecord) async -> SupervisorHTTPResponse
+    let report: @Sendable (String) -> Void
+
+    func resolve(_ definition: SupervisorAppDefinition) async throws -> String {
+        let image: Image
+        if let existing = try await store.getOrNil(reference: definition.image) {
+            image = existing
+        } else {
+            image = try await store.pull(reference: definition.image, platform: .current)
+        }
+        guard let config = try await image.config(for: .current).config,
+              !LinuxProcessConfiguration(from: config).arguments.isEmpty else {
+            throw RuntimeError.imageConfiguration
+        }
+        _ = try await snapshots.unpack(image)
+        try Task.checkCancellation()
+        return image.digest
+    }
+
+    func launch(_ record: SupervisorAppRecord, data: URL) async throws -> any SupervisorAppGuest {
+        let guest = SupervisorAppVM()
+        do {
+            try await guest.prepare(record, data: data, factory: self)
+            return guest
+        } catch {
+            let original = error
+            let cleanup = await Task.detached {
+                do {
+                    try await guest.stop(graceful: false)
+                    return nil as String?
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+            if let cleanup {
+                throw SupervisorAppRuntimeError.cleanup("\(original.localizedDescription); \(cleanup)")
+            }
+            throw original
+        }
+    }
+}
+
+private actor SupervisorAppVM: SupervisorAppGuest {
+    private var container: LinuxContainer?
+    private var network: VmnetNetwork?
+    private var networkID: String?
+    private var gateway: SupervisorAppGateway?
+    private var reservation: SupervisorAppGateway?
+    private var root: URL?
+    private var guestAddress: String?
+    private var forwarders: [PortForwarder] = []
+    private var forwardingFailure: String?
+    private var report: (@Sendable (String) -> Void)?
+    private var created = false
+    private var started = false
+    private var stopping = false
+
+    func prepare(_ record: SupervisorAppRecord, data: URL, factory: SupervisorAppVMFactory) async throws {
+        report = factory.report
+        let image: Image
+        if let existing = try await factory.store.getOrNil(reference: record.image) {
+            image = existing
+        } else {
+            image = try await factory.store.pull(reference: record.image, platform: .current)
+        }
+        guard image.digest == record.imageDigest else { throw RuntimeError.imageChanged }
+        guard let imageConfig = try await image.config(for: .current).config else {
+            throw RuntimeError.imageConfiguration
+        }
+        var process = LinuxProcessConfiguration(from: imageConfig)
+        guard !process.arguments.isEmpty else { throw RuntimeError.imageConfiguration }
+        _ = try await factory.snapshots.unpack(image)
+        try Task.checkCancellation()
+        let rootPath = factory.runs.appendingPathComponent("\(UUID().uuidString).ext4")
+        root = rootPath
+        let rootfs = try await factory.snapshots.clone(image, to: rootPath)
+        try Task.checkCancellation()
+        var guestNetwork = try VmnetNetwork()
+        let id = "macha-app-\(UUID().uuidString.lowercased())"
+        guard let interface = try guestNetwork.createInterface(id) else { throw RuntimeError.missingInterface }
+        network = guestNetwork
+        networkID = id
+        let address = interface.ipv4Address.address.description
+        guestAddress = address
+        let host = guestNetwork.ipv4Gateway.description
+        let token = try SupervisorAppGateway.makeToken()
+        let reserved = try await SupervisorAppGateway.start(
+            host: "127.0.0.1", port: 0, guest: address, token: token, slug: record.slug,
+            supervisorAPI: record.supervisorAPI, homeAssistantAPI: record.homeAssistantAPI,
+            coreSocket: factory.coreSocket,
+            coreHandler: factory.coreHandler, selfInfoHandler: { _ in await factory.selfInfo(record) },
+            handler: factory.handler
+        )
+        reservation = reserved
+        guard let port = await reserved.port else { throw SupervisorHTTPTransportError.invalidAddress }
+        let keys = ["SUPERVISOR", "SUPERVISOR_TOKEN", "HASSIO_TOKEN"]
+        let overridden = keys + Array(record.environment.keys)
+        process.environmentVariables.removeAll { item in overridden.contains { item.hasPrefix($0 + "=") } }
+        process.environmentVariables += record.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+        process.environmentVariables += [
+            "SUPERVISOR=\(host):\(port)", "SUPERVISOR_TOKEN=\(token)", "HASSIO_TOKEN=\(token)"
+        ]
+        process.stdout = factory.output
+        process.stderr = factory.errors
+        var config = LinuxContainer.Configuration()
+        config.process = process
+        config.useInit = record.useInit
+        config.hostname = record.slug.replacingOccurrences(of: "_", with: "-")
+        config.interfaces = [interface]
+        let volume = try SupervisorAppData.volume(in: data)
+        config.mounts.append(.block(format: "ext4", source: volume.path, destination: "/data", options: []))
+        if let dns = interface.ipv4Gateway { config.dns = DNS(nameservers: [dns.description]) }
+        let vmm = VZVirtualMachineManager(kernel: factory.kernel, initialFilesystem: factory.initfs)
+        let container = try LinuxContainer(
+            id, rootfs: rootfs, vmm: vmm,
+            vm: VMResources(cpus: 2, memoryInBytes: 512 * 1024 * 1024 + VMResources.guestMemoryOverhead),
+            configuration: config
+        )
+        self.container = container
+        created = true
+        try await container.create()
+        try Task.checkCancellation()
+        try await container.withVirtualMachineInstance { vm in
+            guard let disk = vm.mounts[id]?.first(where: { $0.destination == "/data" }) else {
+                throw RuntimeError.startup("App data disk was not attached")
+            }
+            let agent = try await vm.dialAgent()
+            do {
+                guard let vminit = agent as? Vminitd else {
+                    throw RuntimeError.startup("App data initialization requires the VM agent")
+                }
+                let mountpoint = "/run/macha-app-data"
+                try await agent.mkdir(path: mountpoint, all: true, perms: 0o700)
+                try await agent.mount(.init(type: disk.type, source: disk.source,
+                                            destination: mountpoint, options: []))
+                do {
+                    let options = try await vminit.stat(root: mountpoint, path: "options.json")
+                    guard options.mode & UInt32(S_IFMT) == UInt32(S_IFREG) else {
+                        throw RuntimeError.startup("App options path is not a regular file")
+                    }
+                } catch let error as ContainerizationError where error.code == .notFound {
+                    // A missing options file is recreated below.
+                }
+                let port: UInt32 = 0x3000_0000
+                let listener = try vm.listen(port)
+                do {
+                    try await withThrowingTaskGroup(of: Void.self) { group in
+                        group.addTask {
+                            do {
+                                try await vminit.copy(direction: .copyIn, root: mountpoint,
+                                                       path: "options.json", vsockPort: port, mode: 0o600)
+                            } catch {
+                                let original = error
+                                do { try listener.finish() }
+                                catch { throw RuntimeError.cleanup("\(original.localizedDescription); \(error.localizedDescription)") }
+                                throw original
+                            }
+                        }
+                        group.addTask {
+                            guard let connection = await listener.first(where: { _ in true }) else {
+                                throw RuntimeError.startup("App options transfer was interrupted")
+                            }
+                            do {
+                                try connection.write(contentsOf: record.options)
+                                try connection.close()
+                            } catch {
+                                let original = error
+                                do { try connection.close() }
+                                catch { throw RuntimeError.cleanup("\(original.localizedDescription); \(error.localizedDescription)") }
+                                throw original
+                            }
+                        }
+                        try await group.waitForAll()
+                    }
+                    try listener.finish()
+                } catch {
+                    let original = error
+                    do { try listener.finish() }
+                    catch { throw RuntimeError.cleanup("\(original.localizedDescription); \(error.localizedDescription)") }
+                    throw original
+                }
+                try await agent.sync()
+                try await agent.umount(path: mountpoint, flags: 0)
+                try await agent.close()
+            } catch {
+                let original = error
+                do { try await agent.close() }
+                catch { throw RuntimeError.cleanup("\(original.localizedDescription); \(error.localizedDescription)") }
+                throw original
+            }
+        }
+        gateway = try await SupervisorAppGateway.start(
+            host: host, port: port, guest: address, token: token, slug: record.slug,
+            supervisorAPI: record.supervisorAPI, homeAssistantAPI: record.homeAssistantAPI,
+            coreSocket: factory.coreSocket,
+            coreHandler: factory.coreHandler, selfInfoHandler: { _ in await factory.selfInfo(record) },
+            handler: factory.handler
+        )
+        try await reserved.stop()
+        reservation = nil
+        try await container.start()
+        started = true
+        let addresses = record.ports.isEmpty ? [] : try localAddresses()
+        for port in record.ports {
+            guard let hostPort = NWEndpoint.Port(rawValue: port.host),
+                  let guestPort = NWEndpoint.Port(rawValue: port.guest) else {
+                throw SupervisorAppRegistryError.invalidRecord
+            }
+            let forwarder = PortForwarder(addresses: addresses, port: hostPort)
+            forwarders.append(forwarder)
+            try await forwarder.start(guest: address, guestPort: guestPort) { [weak self] message in
+                Task { await self?.forwardingFailed(message) }
+            }
+            if let forwardingFailure { throw RuntimeError.startup(forwardingFailure) }
+        }
+        try Task.checkCancellation()
+    }
+
+    func wait() async throws -> Int32 {
+        guard let container, started else { throw SupervisorAppRuntimeError.notRunning }
+        let result = try await container.wait().exitCode
+        if let forwardingFailure { throw RuntimeError.startup(forwardingFailure) }
+        return result
+    }
+
+    func address() throws -> String {
+        guard started, let guestAddress else { throw SupervisorAppRuntimeError.notRunning }
+        return guestAddress
+    }
+
+    func stop(graceful: Bool) async throws {
+        guard !stopping else { throw SupervisorAppRuntimeError.busy }
+        stopping = true
+        defer { stopping = false }
+        var failures: [String] = []
+        if let reservation {
+            do {
+                try await reservation.stop()
+                self.reservation = nil
+            } catch { failures.append("API reservation: \(error.localizedDescription)") }
+        }
+        for forwarder in forwarders {
+            do { try await forwarder.stop() }
+            catch { failures.append("Port forwarding: \(error.localizedDescription)") }
+        }
+        if failures.isEmpty { forwarders.removeAll() }
+        if let gateway {
+            do {
+                try await gateway.stop()
+                self.gateway = nil
+            } catch { failures.append("API listener: \(error.localizedDescription)") }
+        }
+        if let container, created {
+            if started && graceful {
+                do {
+                    try await container.kill(.term)
+                    _ = try await container.wait(timeoutInSeconds: 20)
+                } catch { failures.append("Graceful shutdown: \(error.localizedDescription)") }
+            }
+            do {
+                try await container.stop()
+                self.container = nil
+                created = false
+                started = false
+            } catch { failures.append("Guest: \(error.localizedDescription)") }
+        }
+        if container == nil, var network, let networkID {
+            do {
+                try network.releaseInterface(networkID)
+                self.network = nil
+                self.networkID = nil
+                guestAddress = nil
+            } catch { failures.append("Network: \(error.localizedDescription)") }
+        }
+        if container == nil, let root {
+            do {
+                if FileManager.default.fileExists(atPath: root.path) {
+                    try FileManager.default.removeItem(at: root)
+                }
+                self.root = nil
+            } catch { failures.append("Temporary filesystem: \(error.localizedDescription)") }
+        }
+        if !failures.isEmpty { throw SupervisorAppRuntimeError.cleanup(failures.joined(separator: "; ")) }
+    }
+
+    private func forwardingFailed(_ message: String) async {
+        guard started, !stopping, forwardingFailure == nil else { return }
+        forwardingFailure = message
+        report?("App port forwarding failed: \(message)")
+        guard let container else { return }
+        do {
+            try await container.kill(.kill)
+        } catch {
+            report?("App could not be stopped after port forwarding failed: \(error.localizedDescription)")
+            do { try await container.stop() }
+            catch { report?("App VM cleanup also failed: \(error.localizedDescription)") }
+        }
+    }
+}

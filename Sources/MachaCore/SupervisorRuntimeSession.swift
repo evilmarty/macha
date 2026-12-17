@@ -8,36 +8,43 @@ actor SupervisorRuntimeSession {
     let jobs: SupervisorJobs
     let storage: SupervisorBackupStorage
     let service: SupervisorBackupService
+    let appRuntime: SupervisorAppRuntime
     let socket: URL
+    let coreSocket: URL
     let image: Image
     let snapshots: SnapshotManager
     let kernel: Kernel
     let initfs: Mount
     private let socketDirectory: URL
     private let transport: SupervisorHTTPTransport
+    private let coreProxy: SupervisorCoreAPIProxy
     private var stopped = false
 
     private init(jobs: SupervisorJobs, storage: SupervisorBackupStorage,
-                 service: SupervisorBackupService, image: Image, snapshots: SnapshotManager,
+                 service: SupervisorBackupService, appRuntime: SupervisorAppRuntime,
+                 image: Image, snapshots: SnapshotManager,
                  kernel: Kernel, initfs: Mount, socketDirectory: URL,
-                 transport: SupervisorHTTPTransport) {
+                 transport: SupervisorHTTPTransport, coreProxy: SupervisorCoreAPIProxy) {
         self.jobs = jobs
         self.storage = storage
         self.service = service
+        self.appRuntime = appRuntime
         self.image = image
         self.snapshots = snapshots
         self.kernel = kernel
         self.initfs = initfs
         self.socketDirectory = socketDirectory
         socket = socketDirectory.appendingPathComponent("supervisor.sock")
+        coreSocket = socketDirectory.appendingPathComponent("core.sock")
         self.transport = transport
+        self.coreProxy = coreProxy
     }
 
     static func start(
         directory: URL, jobs: SupervisorJobs, storage: SupervisorBackupStorage,
         log: SupervisorLog, status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
         core: @escaping @Sendable () async throws -> LinuxContainer,
-        image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
+        store: ImageStore, image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         limits: SupervisorBackupService.Limits, output: any Writer, errors: any Writer,
         notify: @escaping @Sendable (SupervisorJob) async throws -> Void,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
@@ -63,26 +70,57 @@ actor SupervisorRuntimeSession {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         let socketDirectory = URL(fileURLWithPath: String(cString: path), isDirectory: true)
+        let coreProxy = SupervisorCoreAPIProxy(socket: socketDirectory.appendingPathComponent("core.sock"))
         do {
+            let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("apps/runtime"))
+            let appData = try SupervisorAppData(directory: directory.appendingPathComponent("apps/data"))
+            let factory = SupervisorAppVMFactory(
+                store: store, snapshots: snapshots, kernel: kernel, initfs: initfs,
+                runs: directory.appendingPathComponent("runs"), output: output, errors: errors,
+                handler: { request in await service.router.response(to: request) },
+                coreHandler: { request in await coreProxy.response(to: request) },
+                coreSocket: socketDirectory.appendingPathComponent("core.sock"),
+                selfInfo: { record in await apps.selfInfo(for: record) },
+                report: { message in
+                    do { try log.record(message) }
+                    catch { NSLog("macha: unable to write app networking warning") }
+                }
+            )
+            let appRuntime = SupervisorAppRuntime(
+                registry: registry, data: appData, launch: { record, data in
+                    try await factory.launch(record, data: data)
+                }, resolve: { definition in
+                    try await factory.resolve(definition)
+                }, report: { message in
+                    do { try log.record(message) }
+                    catch { NSLog("macha: unable to write app runtime warning") }
+                }
+            )
             let transport = try await SupervisorHTTPTransport.startPrivateSocket(
                 directory: socketDirectory,
                 uploads: .init(directory: uploads, maximumArchiveBytes: maximumArchiveBytes)
             ) { request in
                 await service.router.response(to: request)
             }
-            return SupervisorRuntimeSession(jobs: jobs, storage: storage, service: service,
+            return SupervisorRuntimeSession(jobs: jobs, storage: storage, service: service, appRuntime: appRuntime,
                                             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                                            socketDirectory: socketDirectory, transport: transport)
+                                            socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy)
         } catch {
             let original = error
-            do { try removeSocketDirectory(socketDirectory) }
-            catch { throw RuntimeError.cleanup("\(original.localizedDescription) Socket cleanup failed: \(error.localizedDescription)") }
+            do {
+                try await coreProxy.stop()
+                try removeSocketDirectory(socketDirectory)
+            } catch {
+                throw RuntimeError.cleanup("\(original.localizedDescription) Socket cleanup failed: \(error.localizedDescription)")
+            }
             throw original
         }
     }
 
     func stop() async throws {
         guard !stopped else { return }
+        try await appRuntime.suspend()
+        try await coreProxy.stop()
         try await transport.stop()
         try Self.removeSocketDirectory(socketDirectory)
         stopped = true
@@ -96,16 +134,18 @@ actor SupervisorRuntimeSession {
         guard fstat(root, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o077 == 0 else {
             throw SupervisorHTTPTransportError.invalidSocketDirectory
         }
-        var socket = stat()
-        if fstatat(root, "supervisor.sock", &socket, AT_SYMLINK_NOFOLLOW) == 0 {
-            guard socket.st_mode & S_IFMT == S_IFSOCK, socket.st_uid == getuid() else {
-                throw SupervisorHTTPTransportError.invalidSocketDirectory
-            }
-            guard unlinkat(root, "supervisor.sock", 0) == 0 else {
+        for name in ["supervisor.sock", "core.sock"] {
+            var socket = stat()
+            if fstatat(root, name, &socket, AT_SYMLINK_NOFOLLOW) == 0 {
+                guard socket.st_mode & S_IFMT == S_IFSOCK, socket.st_uid == getuid() else {
+                    throw SupervisorHTTPTransportError.invalidSocketDirectory
+                }
+                guard unlinkat(root, name, 0) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            } else if errno != ENOENT {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
-        } else if errno != ENOENT {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         guard rmdir(directory.path) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

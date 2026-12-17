@@ -1,0 +1,279 @@
+import Darwin
+import Foundation
+
+struct SupervisorAppPort: Codable, Equatable, Sendable {
+    let host: UInt16
+    let guest: UInt16
+}
+
+struct SupervisorAppRecord: Codable, Equatable, Sendable {
+    enum State: String, Codable, Sendable {
+        case stopped, starting, running, stopping, interrupted
+    }
+
+    let slug: String
+    let image: String
+    let imageDigest: String
+    let version: String
+    let options: Data
+    let supervisorAPI: Bool
+    let homeAssistantAPI: Bool
+    let environment: [String: String]
+    let ports: [SupervisorAppPort]
+    let useInit: Bool
+    var state: State
+
+    init(slug: String, image: String, imageDigest: String, version: String, options: Data,
+         supervisorAPI: Bool = false, homeAssistantAPI: Bool = false,
+         environment: [String: String] = [:], ports: [SupervisorAppPort] = [],
+         useInit: Bool = true, state: State) {
+        self.slug = slug
+        self.image = image
+        self.imageDigest = imageDigest
+        self.version = version
+        self.options = options
+        self.supervisorAPI = supervisorAPI
+        self.homeAssistantAPI = homeAssistantAPI
+        self.environment = environment
+        self.ports = ports
+        self.useInit = useInit
+        self.state = state
+    }
+
+    static func validSlug(_ value: String) -> Bool {
+        let slug = value.utf8
+        return !slug.isEmpty && slug.count <= 128 && value != "." && value != ".." &&
+            slug.allSatisfy {
+                (48...57).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 || $0 == 46
+            }
+    }
+}
+
+enum SupervisorAppRegistryError: LocalizedError {
+    case invalidDirectory
+    case invalidRecord
+    case duplicate
+    case notFound
+    case invalidTransition
+    case inUse
+    case storageUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidDirectory: "The app state directory is not private or is invalid."
+        case .invalidRecord: "The app state is invalid and requires manual attention."
+        case .duplicate: "The app is already registered."
+        case .notFound: "The app is not registered."
+        case .invalidTransition: "The app cannot make that state transition."
+        case .inUse: "The app state directory is already open."
+        case .storageUnavailable: "App state storage failed; reopen it before continuing."
+        }
+    }
+}
+
+actor SupervisorAppRegistry {
+    private struct Snapshot: Codable {
+        let version: Int
+        let apps: [SupervisorAppRecord]
+    }
+
+    private static let stateName = "installed.json"
+    private static let maximumBytes = 16 * 1024 * 1024
+    private let directoryFD: Int32
+    private var apps: [String: SupervisorAppRecord]
+    private var storageFailed = false
+
+    // The parent Supervisor must hold its exclusive lock while this registry is open.
+    init(directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw Self.posixError() }
+        do {
+            var info = stat()
+            guard fstat(fd, &info) == 0 else { throw Self.posixError() }
+            guard info.st_uid == getuid(), info.st_mode & 0o077 == 0 else {
+                throw SupervisorAppRegistryError.invalidDirectory
+            }
+            guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+                if errno == EWOULDBLOCK { throw SupervisorAppRegistryError.inUse }
+                throw Self.posixError()
+            }
+            let loaded = try Self.read(fd)
+            directoryFD = fd
+            apps = loaded
+        } catch {
+            close(fd)
+            throw error
+        }
+    }
+
+    deinit { close(directoryFD) }
+
+    func all() throws -> [SupervisorAppRecord] {
+        try ensureAvailable()
+        return apps.values.sorted { $0.slug < $1.slug }
+    }
+
+    func get(_ slug: String) throws -> SupervisorAppRecord? {
+        try ensureAvailable()
+        return apps[slug]
+    }
+
+    func register(_ record: SupervisorAppRecord) throws {
+        try ensureAvailable()
+        guard Self.valid(record), record.state == .stopped else { throw SupervisorAppRegistryError.invalidRecord }
+        guard apps[record.slug] == nil else { throw SupervisorAppRegistryError.duplicate }
+        var next = apps
+        next[record.slug] = record
+        try save(next)
+    }
+
+    func setState(_ state: SupervisorAppRecord.State, for slug: String) throws {
+        try ensureAvailable()
+        guard var record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
+        if record.state == state { return }
+        switch (record.state, state) {
+        case (.stopped, .starting), (.interrupted, .starting), (.interrupted, .stopped),
+             (.starting, .running), (.starting, .interrupted),
+             (.running, .stopping), (.running, .interrupted),
+             (.stopping, .stopped), (.stopping, .interrupted):
+            break
+        default:
+            throw SupervisorAppRegistryError.invalidTransition
+        }
+        record.state = state
+        var next = apps
+        next[slug] = record
+        try save(next)
+    }
+
+    func setOptions(_ options: Data, for slug: String) throws {
+        try ensureAvailable()
+        guard let record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
+        guard record.state == .stopped || record.state == .interrupted else {
+            throw SupervisorAppRegistryError.invalidTransition
+        }
+        let updated = SupervisorAppRecord(slug: record.slug, image: record.image, imageDigest: record.imageDigest,
+                                          version: record.version, options: options,
+                                          supervisorAPI: record.supervisorAPI, homeAssistantAPI: record.homeAssistantAPI,
+                                          environment: record.environment, ports: record.ports,
+                                          useInit: record.useInit, state: record.state)
+        guard Self.valid(updated) else { throw SupervisorAppRegistryError.invalidRecord }
+        var next = apps
+        next[slug] = updated
+        try save(next)
+    }
+
+    // Only call after the guest fence establishes that no previous guest can run.
+    func recoverAfterGuestsStopped() throws {
+        try ensureAvailable()
+        var next = apps
+        for (slug, var record) in apps where record.state != .stopped && record.state != .interrupted {
+            record.state = .interrupted
+            next[slug] = record
+        }
+        if next != apps { try save(next) }
+    }
+
+    private func ensureAvailable() throws {
+        if storageFailed { throw SupervisorAppRegistryError.storageUnavailable }
+    }
+
+    private func save(_ next: [String: SupervisorAppRecord]) throws {
+        let data = try JSONEncoder().encode(Snapshot(version: 1, apps: next.values.sorted { $0.slug < $1.slug }))
+        guard data.count <= Self.maximumBytes else { throw SupervisorAppRegistryError.invalidRecord }
+        let name = ".\(UUID().uuidString.lowercased()).tmp"
+        let fd = openat(directoryFD, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else {
+            storageFailed = true
+            throw Self.posixError()
+        }
+        var isOpen = true
+        do {
+            try data.withUnsafeBytes { bytes in
+                var offset = 0
+                while offset < bytes.count {
+                    let count = Darwin.write(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                    if count < 0 && errno == EINTR { continue }
+                    guard count > 0 else { throw count == 0 ? POSIXError(.EIO) : Self.posixError() }
+                    offset += count
+                }
+            }
+            guard fcntl(fd, F_FULLFSYNC) == 0 else { throw Self.posixError() }
+            let closeResult = close(fd)
+            isOpen = false
+            guard closeResult == 0 else { throw Self.posixError() }
+            guard renameat(directoryFD, name, directoryFD, Self.stateName) == 0,
+                  fsync(directoryFD) == 0 else { throw Self.posixError() }
+            apps = next
+        } catch {
+            storageFailed = true
+            if isOpen { close(fd) }
+            if unlinkat(directoryFD, name, 0) != 0 && errno != ENOENT { throw Self.posixError() }
+            throw error
+        }
+    }
+
+    private static func read(_ root: Int32) throws -> [String: SupervisorAppRecord] {
+        let fd = openat(root, stateName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if fd < 0 {
+            if errno == ENOENT { return [:] }
+            throw posixError()
+        }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { throw posixError() }
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+              info.st_mode & 0o077 == 0, info.st_nlink == 1,
+              info.st_size > 0, info.st_size <= maximumBytes else {
+            throw SupervisorAppRegistryError.invalidRecord
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            let count = Darwin.read(fd, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count >= 0 else { throw posixError() }
+            if count == 0 { break }
+            data.append(contentsOf: buffer.prefix(count))
+            guard data.count <= maximumBytes else { throw SupervisorAppRegistryError.invalidRecord }
+        }
+        guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data), snapshot.version == 1 else {
+            throw SupervisorAppRegistryError.invalidRecord
+        }
+        var result: [String: SupervisorAppRecord] = [:]
+        for app in snapshot.apps {
+            guard valid(app), result[app.slug] == nil else { throw SupervisorAppRegistryError.invalidRecord }
+            result[app.slug] = app
+        }
+        return result
+    }
+
+    static func valid(_ app: SupervisorAppRecord) -> Bool {
+        guard SupervisorAppRecord.validSlug(app.slug),
+              !app.image.isEmpty, app.image.utf8.count <= 1024,
+              app.imageDigest.hasPrefix("sha256:"), app.imageDigest.utf8.count == 71,
+              app.imageDigest.dropFirst(7).utf8.allSatisfy({
+                  (48...57).contains($0) || (97...102).contains($0)
+              }),
+              !app.version.isEmpty, app.version.utf8.count <= 256,
+              app.options.count <= 1_048_576,
+              (try? JSONSerialization.jsonObject(with: app.options)) is [String: Any],
+              app.environment.count <= 64,
+              app.environment.allSatisfy({ key, value in
+                  !key.isEmpty && key.utf8.count <= 128 &&
+                      !["SUPERVISOR", "SUPERVISOR_TOKEN", "HASSIO_TOKEN"].contains(key) &&
+                      key.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) ||
+                          (97...122).contains($0) || $0 == 95 } &&
+                      value.utf8.count <= 4096 && !value.utf8.contains(0)
+              }),
+              app.ports.count <= 64, app.ports.allSatisfy({ $0.host != 0 && $0.guest != 0 }),
+              Set(app.ports.map(\.host)).count == app.ports.count else { return false }
+        return true
+    }
+
+    private static func posixError() -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+}

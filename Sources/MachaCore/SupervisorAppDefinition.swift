@@ -1,0 +1,148 @@
+import CoreFoundation
+import Foundation
+
+enum SupervisorAppDefinitionError: LocalizedError {
+    case invalid(String)
+    case unsupported(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalid(let field): "The app has invalid \(field) metadata."
+        case .unsupported(let feature): "The app requires unsupported capability: \(feature)."
+        }
+    }
+}
+
+struct SupervisorAppDefinition: Sendable {
+    let slug: String
+    let image: String
+    let version: String
+    let options: Data
+    let supervisorAPI: Bool
+    let homeAssistantAPI: Bool
+    let environment: [String: String]
+    let ports: [SupervisorAppPort]
+    let useInit: Bool
+
+    init(slug: String, configuration: [String: Any]) throws {
+        guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppDefinitionError.invalid("slug") }
+        guard let architectures = configuration["arch"] as? [String] else {
+            throw SupervisorAppDefinitionError.invalid("architecture")
+        }
+        guard architectures.contains("aarch64") else {
+            throw SupervisorAppDefinitionError.unsupported("architecture")
+        }
+        guard let version = configuration["version"] as? String, !version.isEmpty,
+              version.utf8.count <= 128,
+              version.utf8.allSatisfy({
+                  (48...57).contains($0) || (65...90).contains($0) ||
+                      (97...122).contains($0) || $0 == 45 || $0 == 95 || $0 == 46
+              }) else {
+            throw SupervisorAppDefinitionError.invalid("version")
+        }
+        guard let template = configuration["image"] as? String, !template.isEmpty else {
+            throw SupervisorAppDefinitionError.unsupported("building images from source")
+        }
+        let imageName = template.replacingOccurrences(of: "{arch}", with: "aarch64")
+        guard !imageName.contains("{"), !imageName.contains("}"), !imageName.contains("@"),
+              let imageLast = imageName.split(separator: "/").last, !imageLast.contains(":"),
+              imageName.utf8.count <= 800,
+              imageName.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            throw SupervisorAppDefinitionError.invalid("image")
+        }
+        for field in ["host_network", "host_pid", "host_ipc", "host_uts", "host_dbus", "full_access",
+                      "docker_api", "auth_api", "ingress", "audio", "video", "gpio", "usb", "uart",
+                      "devicetree", "kernel_modules", "realtime", "udev", "tmpfs", "stdin", "journald"] {
+            if try Self.boolean(field, in: configuration, default: false) {
+                throw SupervisorAppDefinitionError.unsupported(field)
+            }
+        }
+        for field in ["devices", "privileged", "map", "services", "discovery", "machine"] {
+            if let value = configuration[field] {
+                guard let list = value as? [Any] else { throw SupervisorAppDefinitionError.invalid(field) }
+                if !list.isEmpty { throw SupervisorAppDefinitionError.unsupported(field) }
+            }
+        }
+        if let value = configuration["ulimits"] {
+            guard let limits = value as? [String: Any] else { throw SupervisorAppDefinitionError.invalid("ulimits") }
+            if !limits.isEmpty { throw SupervisorAppDefinitionError.unsupported("ulimits") }
+        }
+        if configuration["watchdog"] != nil { throw SupervisorAppDefinitionError.unsupported("watchdog") }
+        if let role = configuration["hassio_role"] {
+            guard let role = role as? String else { throw SupervisorAppDefinitionError.invalid("hassio_role") }
+            if role != "default" { throw SupervisorAppDefinitionError.unsupported("hassio_role \(role)") }
+        }
+        if try !Self.boolean("supervisor_api_tcp", in: configuration, default: true) {
+            throw SupervisorAppDefinitionError.unsupported("Supervisor API Unix socket")
+        }
+        if try !Self.boolean("homeassistant_api_proxy", in: configuration, default: true) {
+            throw SupervisorAppDefinitionError.unsupported("Home Assistant API Unix socket")
+        }
+        if let minimum = configuration["homeassistant"] {
+            guard let minimum = minimum as? String, !minimum.isEmpty,
+                  minimum.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }) else {
+                throw SupervisorAppDefinitionError.unsupported("Home Assistant version requirement")
+            }
+            guard minimum.compare(MachaRuntime.supervisedCoreVersion, options: .numeric) != .orderedDescending else {
+                throw SupervisorAppDefinitionError.unsupported("Home Assistant \(minimum)")
+            }
+        }
+        let rawOptions = configuration["options"] ?? [:] as [String: Any]
+        guard rawOptions is [String: Any], JSONSerialization.isValidJSONObject(rawOptions) else {
+            throw SupervisorAppDefinitionError.invalid("options")
+        }
+        let environment: [String: String]
+        if let value = configuration["environment"] {
+            guard let parsed = value as? [String: String] else {
+                throw SupervisorAppDefinitionError.invalid("environment")
+            }
+            environment = parsed
+        } else {
+            environment = [:]
+        }
+        var ports: [SupervisorAppPort] = []
+        if let value = configuration["ports"] {
+            guard let mapping = value as? [String: Any] else { throw SupervisorAppDefinitionError.invalid("ports") }
+            for (name, value) in mapping.sorted(by: { $0.key < $1.key }) {
+                if value is NSNull { continue }
+                let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+                guard parts.count == 2, let guest = UInt16(parts[0]), guest > 0 else {
+                    throw SupervisorAppDefinitionError.invalid("ports")
+                }
+                guard parts[1] == "tcp" else { throw SupervisorAppDefinitionError.unsupported("UDP ports") }
+                guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                      number.doubleValue.rounded(.towardZero) == number.doubleValue,
+                      let host = UInt16(exactly: number.int64Value), host > 0 else {
+                    throw SupervisorAppDefinitionError.invalid("ports")
+                }
+                ports.append(SupervisorAppPort(host: host, guest: guest))
+            }
+        }
+        self.slug = slug
+        self.image = "\(imageName):\(version)"
+        self.version = version
+        options = try JSONSerialization.data(withJSONObject: rawOptions, options: [.sortedKeys])
+        supervisorAPI = try Self.boolean("hassio_api", in: configuration, default: false)
+        homeAssistantAPI = try Self.boolean("homeassistant_api", in: configuration, default: false)
+        self.environment = environment
+        self.ports = ports
+        useInit = try Self.boolean("init", in: configuration, default: true)
+        guard SupervisorAppRegistry.valid(record(imageDigest: "sha256:" + String(repeating: "0", count: 64))) else {
+            throw SupervisorAppDefinitionError.invalid("runtime configuration")
+        }
+    }
+
+    func record(imageDigest: String) -> SupervisorAppRecord {
+        SupervisorAppRecord(slug: slug, image: image, imageDigest: imageDigest, version: version, options: options,
+                            supervisorAPI: supervisorAPI, homeAssistantAPI: homeAssistantAPI,
+                            environment: environment, ports: ports, useInit: useInit, state: .stopped)
+    }
+
+    private static func boolean(_ key: String, in configuration: [String: Any], default fallback: Bool) throws -> Bool {
+        guard let value = configuration[key] else { return fallback }
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+            throw SupervisorAppDefinitionError.invalid(key)
+        }
+        return number.boolValue
+    }
+}

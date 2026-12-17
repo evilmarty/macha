@@ -86,6 +86,7 @@ private struct ActiveInstance {
 }
 
 public actor MachaRuntime: SupervisorRuntime {
+    static let supervisedCoreVersion = "2026.12.2"
     public static let imageReference = "ghcr.io/home-assistant/home-assistant:stable"
     private static let supervisorEnabled = true
     private static let supervisedImageReference =
@@ -229,7 +230,7 @@ public actor MachaRuntime: SupervisorRuntime {
                         guard let self else { throw RuntimeError.exitedDuringStartup }
                         return try await self.currentCore()
                     },
-                    image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
+                    store: store, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
                     limits: .init(archiveBytes: 32 * 1024 * 1024 * 1024,
                                   expandedBytes: 64 * 1024 * 1024 * 1024, entries: 1_000_000),
                     output: logs, errors: logs,
@@ -256,6 +257,7 @@ public actor MachaRuntime: SupervisorRuntime {
                 supervisorSession = session
                 createdSession = true
                 let outcome = try await session.service.reconcileAfterGuestsStopped(directory: directory)
+                try await session.appRuntime.registry.recoverAfterGuestsStopped()
                 if case .resumeRestoredCore(let job) = outcome { restore = job }
                 if case .previousBoot(let previousBoot) = fenceState {
                     try fence.clear(expectedBoot: previousBoot)
@@ -318,6 +320,7 @@ public actor MachaRuntime: SupervisorRuntime {
             if let restore, requestedRestore == nil {
                 try await session.service.finishResumedRestore(restore, directory: directory)
             }
+            try await session.appRuntime.activate()
             if let permit {
                 try await session.jobs.endLifecycleChange(permit)
             }
@@ -383,6 +386,7 @@ public actor MachaRuntime: SupervisorRuntime {
             config.process = LinuxProcessConfiguration(from: imageConfig)
             config.process.environmentVariables = Self.restoreEnvironment(config.process.environmentVariables, job: restore)
             try SupervisedCoreConfiguration.apply(to: &config, hostSocket: session.socket,
+                                                  coreHostSocket: session.coreSocket,
                                                   gateway: gateway, imageDigest: ArchiveHelper.supportedImageDigest,
                                                   initializing: initializing)
             config.process.stdout = logs
@@ -439,7 +443,7 @@ public actor MachaRuntime: SupervisorRuntime {
             throw RuntimeError.startup("Unable to read storage capacity.")
         }
         let gib = Double(1024 * 1024 * 1024)
-        return .init(supervisorVersion: "0.1.0", coreVersion: "2026.12.2", image: image.digest,
+        return .init(supervisorVersion: "0.1.0", coreVersion: Self.supervisedCoreVersion, image: image.digest,
                      guestAddress: network.guest, gateway: network.gateway, subnet: network.subnet,
                      hostname: Host.current().localizedName ?? "macha", operatingSystem: "macOS",
                      architecture: "aarch64", port: 8123, ssl: false, diskFree: free / gib,
@@ -499,6 +503,7 @@ public actor MachaRuntime: SupervisorRuntime {
         guard let session = supervisorSession else { throw SupervisorJobError.invalidTransition }
         try await session.jobs.authorizeRestoreLifecycle(job.id)
         reportEvent?(.progress("Restoring Home Assistant"))
+        try await session.appRuntime.suspend()
         try await stopActive(graceful: true)
         launchID = nil
     }
@@ -672,6 +677,7 @@ public actor MachaRuntime: SupervisorRuntime {
     private func stop(graceful: Bool) async throws {
         launchID = nil
         reportEvent = nil
+        try await supervisorSession?.appRuntime.suspend()
         try await stopActive(graceful: graceful)
     }
 

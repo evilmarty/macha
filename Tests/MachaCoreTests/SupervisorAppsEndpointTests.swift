@@ -111,6 +111,14 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(reload.status, 200)
         let detail = await endpoint.response(to: request("/store/addons/core_silabs_multiprotocol"))
         XCTAssertEqual(detail.status, 200)
+        let definition = try await endpoint.definition(for: "core_silabs_multiprotocol")
+        XCTAssertEqual(definition.image, "ghcr.io/example/app:1.0")
+        let record = definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
+        let ownInfo = await endpoint.selfInfo(for: record)
+        let ownDetails = try XCTUnwrap(try data(ownInfo)["data"] as? [String: Any])
+        XCTAssertEqual(ownDetails["installed"] as? Bool, true)
+        XCTAssertEqual(ownDetails["state"] as? String, "started")
+        XCTAssertEqual(ownDetails["version"] as? String, "1.0")
     }
 
     func testCustomRepositoryStillRequiresMetadata() async throws {

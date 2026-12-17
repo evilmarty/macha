@@ -1,0 +1,112 @@
+import Foundation
+import Security
+
+// Each guest gets a separate listener and token. Never expose the Core socket
+// or forward an app request directly to the trusted Supervisor router.
+actor SupervisorAppGateway {
+    private let transport: SupervisorHTTPTransport
+
+    private init(transport: SupervisorHTTPTransport) {
+        self.transport = transport
+    }
+
+    static func makeToken() throws -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        guard status == errSecSuccess else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func start(host: String, port: Int, guest: String, token: String,
+                      slug: String, supervisorAPI: Bool,
+                      homeAssistantAPI: Bool = false,
+                      coreSocket: URL? = nil,
+                      coreHandler: @escaping SupervisorHTTPTransport.Handler = { _ in
+                          .error(503, "Home Assistant API is unavailable")
+                      },
+                      selfInfoHandler: SupervisorHTTPTransport.Handler? = nil,
+                      handler: @escaping SupervisorHTTPTransport.Handler) async throws -> SupervisorAppGateway {
+        guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppRegistryError.invalidRecord }
+        let transport = try await SupervisorHTTPTransport.start(
+            host: host, port: port, guest: guest, token: token,
+            webSocket: homeAssistantAPI ? coreSocket.map {
+                SupervisorAppWebSocketConfiguration(guest: guest, token: token, socket: $0)
+            } : nil
+        ) { request in
+            guard let route = authorizedTarget(request, slug: slug, supervisorAPI: supervisorAPI,
+                                               homeAssistantAPI: homeAssistantAPI) else {
+                return .error(403, "App operation is not permitted")
+            }
+            if request.target == "/addons/self/info", let selfInfoHandler {
+                guard request.upgrade == nil else { return .error(400, "Invalid app request") }
+                return await selfInfoHandler(request)
+            }
+            let target: String
+            let destination: SupervisorHTTPTransport.Handler
+            switch route {
+            case .supervisor(let path):
+                guard request.upgrade == nil else { return .error(400, "Invalid app request") }
+                target = path
+                destination = handler
+            case .core(let path):
+                guard request.upgrade == nil else { return .error(501, "WebSocket proxy is unavailable") }
+                target = path
+                destination = coreHandler
+            }
+            let routed = SupervisorHTTPRequest(method: request.method, target: target, range: request.range,
+                                               body: request.body, upload: request.upload,
+                                               contentType: request.contentType, accept: request.accept,
+                                               forwardHeaders: request.forwardHeaders)
+            return await destination(routed)
+        }
+        return SupervisorAppGateway(transport: transport)
+    }
+
+    var port: Int? {
+        get async { await transport.port }
+    }
+
+    func stop() async throws {
+        try await transport.stop()
+    }
+
+    private enum Route {
+        case supervisor(String)
+        case core(String)
+    }
+
+    private static func authorizedTarget(_ request: SupervisorHTTPRequest, slug: String,
+                                         supervisorAPI: Bool, homeAssistantAPI: Bool) -> Route? {
+        guard request.range == nil, request.upload == nil,
+              let components = URLComponents(string: request.target),
+              components.scheme == nil, components.host == nil,
+              components.fragment == nil, components.percentEncodedPath == components.path else { return nil }
+        let path = components.path
+        for prefix in ["/core/api/", "/homeassistant/api/"] where path.hasPrefix(prefix) {
+            guard homeAssistantAPI,
+                  ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].contains(request.method) else { return nil }
+            let suffix = String(path.dropFirst(prefix.count))
+            let components = suffix.split(separator: "/", omittingEmptySubsequences: false)
+            guard !suffix.hasPrefix("/"), !suffix.contains("//"),
+                  !components.contains(where: { $0 == "." || $0 == ".." || $0.contains("\\") }),
+                  !suffix.lowercased().hasPrefix("hassio/"),
+                  !suffix.lowercased().hasPrefix("hassio_"),
+                  suffix.lowercased() != "hassio" else { return nil }
+            let query = URLComponents(string: request.target)?.percentEncodedQuery.map { "?" + $0 } ?? ""
+            return .core("/api/" + suffix + query)
+        }
+        guard request.method == "GET", components.query == nil else { return nil }
+        switch components.path {
+        case "/supervisor/ping":
+            return .supervisor(components.path)
+        case "/addons/self/info":
+            return .supervisor("/addons/\(slug)/info")
+        case "/info", "/core/info", "/supervisor/info":
+            return supervisorAPI ? .supervisor(components.path) : nil
+        default:
+            return nil
+        }
+    }
+}

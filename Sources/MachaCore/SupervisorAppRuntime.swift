@@ -1,0 +1,217 @@
+import Foundation
+
+protocol SupervisorAppGuest: Sendable {
+    func wait() async throws -> Int32
+    func stop(graceful: Bool) async throws
+    func address() async throws -> String
+}
+
+enum SupervisorAppRuntimeError: LocalizedError {
+    case unavailable
+    case busy
+    case alreadyRunning
+    case notRunning
+    case cleanup(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: "The app runtime is unavailable."
+        case .busy: "The app is already changing state."
+        case .alreadyRunning: "The app is already running."
+        case .notRunning: "The app is not running."
+        case .cleanup(let message): "App cleanup failed: \(message)"
+        }
+    }
+}
+
+actor SupervisorAppRuntime {
+    typealias Launch = @Sendable (SupervisorAppRecord, URL) async throws -> any SupervisorAppGuest
+    typealias Resolve = @Sendable (SupervisorAppDefinition) async throws -> String
+    typealias Report = @Sendable (String) -> Void
+
+    private struct Active {
+        let id: UUID
+        let guest: any SupervisorAppGuest
+        let watcher: Task<Void, Never>
+    }
+
+    let registry: SupervisorAppRegistry
+    private let data: SupervisorAppData
+    private let launch: Launch
+    private let resolve: Resolve
+    private let report: Report
+    private var active: [String: Active] = [:]
+    private var operations: Set<String> = []
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var accepting = false
+    private var suspending = false
+    private var cleanupFailure: String?
+
+    init(registry: SupervisorAppRegistry, data: SupervisorAppData,
+         launch: @escaping Launch,
+         resolve: @escaping Resolve = { _ in throw SupervisorAppRuntimeError.unavailable },
+         report: @escaping Report) {
+        self.registry = registry
+        self.data = data
+        self.launch = launch
+        self.resolve = resolve
+        self.report = report
+    }
+
+    // The Supervisor must hold a durable guest fence before enabling launches.
+    func activate() throws {
+        guard cleanupFailure == nil, !suspending else { throw SupervisorAppRuntimeError.unavailable }
+        accepting = true
+    }
+
+    func prepare(_ definition: SupervisorAppDefinition) async throws {
+        guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
+        let slug = definition.slug
+        guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        guard try await registry.get(slug) == nil else { throw SupervisorAppRegistryError.duplicate }
+        let digest = try await resolve(definition)
+        try Task.checkCancellation()
+        try await registry.register(definition.record(imageDigest: digest))
+    }
+
+    func start(_ slug: String) async throws {
+        guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
+        guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
+        guard active[slug] == nil else { throw SupervisorAppRuntimeError.alreadyRunning }
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        guard let record = try await registry.get(slug) else { throw SupervisorAppRegistryError.notFound }
+        guard record.state == .stopped || record.state == .interrupted else {
+            throw SupervisorAppRegistryError.invalidTransition
+        }
+        try await registry.setState(.starting, for: slug)
+        var guest: (any SupervisorAppGuest)?
+        do {
+            let directory = try data.prepare(record)
+            let started = try await launch(record, directory)
+            guest = started
+            try await registry.setState(.running, for: slug)
+            let id = UUID()
+            let watcher = Task { [weak self] in
+                let result: Result<Int32, any Error>
+                do { result = .success(try await started.wait()) }
+                catch { result = .failure(error) }
+                guard !Task.isCancelled else { return }
+                await self?.exited(slug, id: id, result: result)
+            }
+            active[slug] = Active(id: id, guest: started, watcher: watcher)
+        } catch {
+            let original = error
+            if let guest {
+                do { try await guest.stop(graceful: false) }
+                catch { cleanupFailure = error.localizedDescription }
+            } else if case SupervisorAppRuntimeError.cleanup(let message) = error {
+                cleanupFailure = message
+            }
+            do { try await registry.setState(.interrupted, for: slug) }
+            catch { cleanupFailure = error.localizedDescription }
+            if let cleanupFailure {
+                throw SupervisorAppRuntimeError.cleanup("\(original.localizedDescription); \(cleanupFailure)")
+            }
+            throw original
+        }
+    }
+
+    func configure(_ slug: String, options: Data) async throws {
+        guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
+        guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
+        guard active[slug] == nil else { throw SupervisorAppRuntimeError.alreadyRunning }
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        try await registry.setOptions(options, for: slug)
+    }
+
+    func stop(_ slug: String) async throws {
+        guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
+        try await stopActive(slug, graceful: true)
+    }
+
+    func address(_ slug: String) async throws -> String {
+        guard let instance = active[slug], !operations.contains(slug) else {
+            throw SupervisorAppRuntimeError.notRunning
+        }
+        return try await instance.guest.address()
+    }
+
+    // Reject new starts and wait for in-flight transitions before stopping guests.
+    func suspend() async throws {
+        guard !suspending else { throw SupervisorAppRuntimeError.busy }
+        suspending = true
+        defer { suspending = false }
+        accepting = false
+        if !operations.isEmpty {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        var failures: [String] = []
+        for slug in active.keys.sorted() {
+            do { try await stopActive(slug, graceful: true) }
+            catch { failures.append("\(slug): \(error.localizedDescription)") }
+        }
+        if let cleanupFailure { failures.append(cleanupFailure) }
+        if !failures.isEmpty { throw SupervisorAppRuntimeError.cleanup(failures.joined(separator: "; ")) }
+    }
+
+    private func stopActive(_ slug: String, graceful: Bool) async throws {
+        guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
+        guard let instance = active[slug] else { throw SupervisorAppRuntimeError.notRunning }
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        instance.watcher.cancel()
+        var failures: [String] = []
+        do { try await registry.setState(.stopping, for: slug) }
+        catch { failures.append(error.localizedDescription) }
+        do {
+            try await instance.guest.stop(graceful: graceful)
+            active.removeValue(forKey: slug)
+        } catch {
+            failures.append(error.localizedDescription)
+        }
+        if failures.isEmpty {
+            do { try await registry.setState(.stopped, for: slug) }
+            catch { failures.append(error.localizedDescription) }
+        } else {
+            do { try await registry.setState(.interrupted, for: slug) }
+            catch { failures.append(error.localizedDescription) }
+        }
+        if !failures.isEmpty {
+            cleanupFailure = failures.joined(separator: "; ")
+            throw SupervisorAppRuntimeError.cleanup(cleanupFailure!)
+        }
+    }
+
+    private func exited(_ slug: String, id: UUID, result: Result<Int32, any Error>) async {
+        guard let instance = active[slug], instance.id == id, !operations.contains(slug) else { return }
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        let reason: String
+        switch result {
+        case .success(let status): reason = "exited with status \(status)"
+        case .failure(let error): reason = "monitoring failed: \(error.localizedDescription)"
+        }
+        var failures: [String] = []
+        do {
+            try await instance.guest.stop(graceful: false)
+            active.removeValue(forKey: slug)
+        } catch { failures.append(error.localizedDescription) }
+        do { try await registry.setState(.interrupted, for: slug) }
+        catch { failures.append(error.localizedDescription) }
+        if !failures.isEmpty { cleanupFailure = failures.joined(separator: "; ") }
+        report("App \(slug) \(reason)." + (failures.isEmpty ? "" : " Cleanup failed: \(failures.joined(separator: "; "))"))
+    }
+
+    private func finishOperation(_ slug: String) {
+        operations.remove(slug)
+        if operations.isEmpty {
+            let pending = waiters
+            waiters.removeAll()
+            for waiter in pending { waiter.resume() }
+        }
+    }
+}

@@ -18,7 +18,7 @@ final class SupervisorRestoreCandidateTests: XCTestCase {
         try Data("untouched".utf8).write(to: outside)
 
         let candidate = try SupervisorRestoreCandidate.prepare(directory: fixture.root, job: fixture.job,
-                                                                preserveDatabase: true)
+                                                                preserveDatabase: true).appendingPathComponent("homeassistant")
         XCTAssertEqual(try contents(candidate, "home-assistant_v2.db"), "database")
         XCTAssertEqual(try contents(candidate, "home-assistant_v2.db-wal"), "wal")
         XCTAssertEqual(try contents(candidate, "backups/example.tar"), "backup")
@@ -37,7 +37,7 @@ final class SupervisorRestoreCandidateTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         try Data("database".utf8).write(to: fixture.config.appendingPathComponent("home-assistant_v2.db"))
         let candidate = try SupervisorRestoreCandidate.prepare(directory: fixture.root, job: fixture.job,
-                                                                preserveDatabase: false)
+                                                                preserveDatabase: false).appendingPathComponent("homeassistant")
         XCTAssertFalse(FileManager.default.fileExists(atPath: candidate.appendingPathComponent("home-assistant_v2.db").path))
         XCTAssertEqual(try contents(fixture.config, "home-assistant_v2.db"), "database")
     }
@@ -51,7 +51,7 @@ final class SupervisorRestoreCandidateTests: XCTestCase {
         try FileManager.default.createSymbolicLink(atPath: fixture.config.appendingPathComponent("backups").path,
                                                    withDestinationPath: "../external")
         let candidate = try SupervisorRestoreCandidate.prepare(directory: fixture.root, job: fixture.job,
-                                                                preserveDatabase: true)
+                                                                preserveDatabase: true).appendingPathComponent("homeassistant")
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(
             atPath: candidate.appendingPathComponent("backups").path), "../external")
         XCTAssertEqual(try String(contentsOf: external.appendingPathComponent("original.tar"),
@@ -92,7 +92,7 @@ final class SupervisorRestoreCandidateTests: XCTestCase {
         let fixture = try Fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let candidate = try SupervisorRestoreCandidate.prepare(directory: fixture.root, job: fixture.job,
-                                                                preserveDatabase: true)
+                                                                preserveDatabase: true).appendingPathComponent("homeassistant")
         try Data("keep".utf8).write(to: candidate.appendingPathComponent("sentinel"))
         XCTAssertThrowsError(try SupervisorRestoreCandidate.prepare(directory: fixture.root, job: fixture.job,
                                                                       preserveDatabase: true))
@@ -114,7 +114,7 @@ final class SupervisorRestoreCandidateTests: XCTestCase {
             root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             config = root.appendingPathComponent("config")
             parent = root.appendingPathComponent("restore-\(job.uuidString.lowercased())")
-            for directory in [root, config] {
+            for directory in [root, config, root.appendingPathComponent("ssl")] {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                         attributes: [.posixPermissions: 0o700])
             }

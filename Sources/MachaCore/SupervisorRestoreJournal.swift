@@ -25,6 +25,7 @@ struct SupervisorRestoreJournal {
         case none
         case building(UUID)
         case prepared(UUID)
+        case committing(UUID)
         case swapped(UUID)
         case aborting(UUID)
         case finalizing(UUID)
@@ -47,11 +48,14 @@ struct SupervisorRestoreJournal {
         let parent: Identity?
         let original: Identity
         let candidate: Identity?
-        let phase: Phase?
+        let originalSSL: Identity
+        let candidateSSL: Identity?
+        let workspace: Identity?
+        var phase: Phase?
     }
 
     private let directory: URL
-    private let journalName = "restore-journal.json"
+    private let journalName = "restore-journal.plist"
 
     init(directory: URL) {
         self.directory = directory
@@ -69,7 +73,7 @@ struct SupervisorRestoreJournal {
         guard root >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(root) }
         var entry = stat()
-        if fstatat(root, "restore-journal.json", &entry, AT_SYMLINK_NOFOLLOW) == 0 {
+        if fstatat(root, "restore-journal.plist", &entry, AT_SYMLINK_NOFOLLOW) == 0 {
             throw SupervisorRestoreJournalError.recoveryRequired
         }
         guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -86,10 +90,14 @@ struct SupervisorRestoreJournal {
         }
         let original = try openChild("config", parent: root)
         defer { close(original) }
+        let ssl = try openChild("ssl", parent: root)
+        defer { close(ssl) }
         try checkPrivate(original)
+        try checkPrivate(ssl)
         let rootIdentity = try identity(root)
         let originalIdentity = try identity(original)
-        guard originalIdentity.device == rootIdentity.device else {
+        let originalSSL = try identity(ssl)
+        guard originalIdentity.device == rootIdentity.device, originalSSL.device == rootIdentity.device else {
             throw SupervisorRestoreJournalError.invalidDirectory
         }
         var existing = stat()
@@ -98,7 +106,8 @@ struct SupervisorRestoreJournal {
         }
         guard errno == ENOENT else { throw posixError() }
         try writeRecord(Record(version: 1, job: job, parent: nil, original: originalIdentity,
-                               candidate: nil, phase: .building), root: root)
+                               candidate: nil, originalSSL: originalSSL, candidateSSL: nil,
+                               workspace: nil, phase: .building), root: root)
         guard mkdirat(root, parentName(job), 0o700) == 0 else { throw posixError() }
         let parent = try openChild(parentName(job), parent: root)
         defer { close(parent) }
@@ -110,7 +119,8 @@ struct SupervisorRestoreJournal {
         }
         guard fsync(parent) == 0, fsync(root) == 0 else { throw SupervisorRestoreJournalError.uncertainCommit }
         try writeRecord(Record(version: 1, job: job, parent: parentIdentity, original: originalIdentity,
-                               candidate: nil, phase: .building), root: root, replacing: true)
+                               candidate: nil, originalSSL: originalSSL, candidateSSL: nil,
+                               workspace: nil, phase: .building), root: root, replacing: true)
     }
 
     func checkBuilding(job: UUID, parent: Int32) throws {
@@ -150,13 +160,12 @@ struct SupervisorRestoreJournal {
         }
         let rootIdentity = try identity(root)
         let originalIdentity = try identity(original)
-        let candidateIdentity = try identity(candidate)
+        let workspaceIdentity = try identity(candidate)
         let parentIdentity = try identity(parent)
         guard rootIdentity.device == originalIdentity.device,
-              rootIdentity.device == candidateIdentity.device,
+              rootIdentity.device == workspaceIdentity.device,
               parentIdentity.device == rootIdentity.device,
-              originalIdentity == building.original,
-              originalIdentity != candidateIdentity else {
+              originalIdentity == building.original else {
             throw SupervisorRestoreJournalError.invalidDirectory
         }
         for name in [".HA_RESTORE", ".HA_RESTORE_RESULT"] {
@@ -166,39 +175,46 @@ struct SupervisorRestoreJournal {
             }
             guard errno == ENOENT else { throw posixError() }
         }
-        if try SupervisorConfigurationLayout.configuration(directory: directory).lastPathComponent == "homeassistant" {
-            let data = try openChild("homeassistant", parent: candidate)
-            defer { close(data) }
-            let ssl = try openChild(".macha-ssl", parent: candidate)
-            defer { close(ssl) }
-            try checkPrivate(data)
-            try checkPrivate(ssl)
-            guard Set(try names(candidate)) == Set(["homeassistant", ".macha-ssl"]) else {
+        let data = try openChild("homeassistant", parent: candidate)
+        defer { close(data) }
+        let ssl = try openChild(".macha-ssl", parent: candidate)
+        defer { close(ssl) }
+        try checkPrivate(data)
+        try checkPrivate(ssl)
+        let candidateIdentity = try identity(data)
+        let candidateSSL = try identity(ssl)
+        guard candidateIdentity.device == rootIdentity.device, candidateSSL.device == rootIdentity.device,
+              candidateIdentity != originalIdentity, candidateSSL != building.originalSSL else {
+            throw SupervisorRestoreJournalError.invalidDirectory
+        }
+        guard Set(try names(candidate)) == Set(["homeassistant", ".macha-ssl"]) else {
+            throw SupervisorRestoreJournalError.invalidDirectory
+        }
+        for name in [".HA_RESTORE", ".HA_RESTORE_RESULT"] {
+            var info = stat()
+            if fstatat(data, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
                 throw SupervisorRestoreJournalError.invalidDirectory
             }
-            for name in [".HA_RESTORE", ".HA_RESTORE_RESULT"] {
-                var info = stat()
-                if fstatat(data, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
-                    throw SupervisorRestoreJournalError.invalidDirectory
-                }
-                guard errno == ENOENT else { throw posixError() }
-            }
+            guard errno == ENOENT else { throw posixError() }
         }
         try syncTree(candidate, device: rootIdentity.device, depth: 0)
         guard fsync(parent) == 0, fsync(root) == 0 else { throw posixError() }
         let record = Record(version: 1, job: job, parent: parentIdentity,
-                            original: originalIdentity, candidate: candidateIdentity, phase: nil)
+                            original: originalIdentity, candidate: candidateIdentity, originalSSL: building.originalSSL,
+                            candidateSSL: candidateSSL, workspace: workspaceIdentity, phase: nil)
         try writeRecord(record, root: root, replacing: true)
     }
 
-    // A successful swap retains the original at restore-<job>/candidate.
-    // Failures after rename are deliberately resolved by inspecting identities.
+    // The journal remains present between swaps, preventing a mixed startup.
     func commit(job: UUID) throws {
         let root = try openDirectory(directory.path)
         defer { close(root) }
         try checkPrivate(root)
-        guard let record = try readRecord(root: root), record.job == job,
-              try state(record, root: root) == .prepared(job) else {
+        guard let record = try readRecord(root: root), record.job == job else {
+            throw SupervisorRestoreJournalError.recoveryRequired
+        }
+        let current = try state(record, root: root)
+        guard current == .prepared(job) || current == .committing(job) || current == .swapped(job) else {
             throw SupervisorRestoreJournalError.recoveryRequired
         }
         let parent = try openChild(parentName(job), parent: root)
@@ -206,10 +222,27 @@ struct SupervisorRestoreJournal {
         guard try identity(parent) == record.parent else {
             throw SupervisorRestoreJournalError.recoveryRequired
         }
-        guard renameatx_np(root, "config", parent, "candidate", UInt32(RENAME_SWAP)) == 0 else {
+        let workspace = try openChild("candidate", parent: parent)
+        defer { close(workspace) }
+        guard try identity(workspace) == record.workspace else {
+            throw SupervisorRestoreJournalError.recoveryRequired
+        }
+        if current == .prepared(job) {
+            guard renameatx_np(root, "config", workspace, "homeassistant", UInt32(RENAME_SWAP)) == 0 else {
+                throw posixError()
+            }
+        }
+        guard fsync(workspace) == 0, fsync(root) == 0 else {
+            throw SupervisorRestoreJournalError.uncertainCommit
+        }
+        if current == .swapped(job) { return }
+        guard try state(record, root: root) == .committing(job) else {
+            throw SupervisorRestoreJournalError.recoveryRequired
+        }
+        guard renameatx_np(root, "ssl", workspace, ".macha-ssl", UInt32(RENAME_SWAP)) == 0 else {
             throw posixError()
         }
-        guard fsync(parent) == 0, fsync(root) == 0 else {
+        guard fsync(workspace) == 0, fsync(root) == 0 else {
             throw SupervisorRestoreJournalError.uncertainCommit
         }
     }
@@ -240,8 +273,7 @@ struct SupervisorRestoreJournal {
         }
         let current = try state(record, root: root)
         if current == .swapped(job.id) {
-            record = Record(version: record.version, job: record.job, parent: record.parent,
-                            original: record.original, candidate: record.candidate, phase: .finalizing)
+            record.phase = .finalizing
             try writeRecord(record, root: root, replacing: true)
         } else if current != .finalizing(job.id) {
             throw SupervisorRestoreJournalError.recoveryRequired
@@ -265,8 +297,7 @@ struct SupervisorRestoreJournal {
         }
         let current = try state(record, root: root)
         if current == .prepared(job.id) {
-            record = Record(version: record.version, job: record.job, parent: record.parent,
-                            original: record.original, candidate: record.candidate, phase: .aborting)
+            record.phase = .aborting
             try writeRecord(record, root: root, replacing: true)
         } else if current != .building(job.id) && current != .aborting(job.id) {
             throw SupervisorRestoreJournalError.recoveryRequired
@@ -282,29 +313,34 @@ struct SupervisorRestoreJournal {
         }
         let original = try openChild("config", parent: root)
         defer { close(original) }
+        let liveSSL = try openChild("ssl", parent: root)
+        defer { close(liveSSL) }
+        try checkPrivate(original)
+        try checkPrivate(liveSSL)
         if record.phase == .building || record.phase == .aborting {
-            guard try identity(original) == record.original else {
+            guard try identity(original) == record.original, try identity(liveSSL) == record.originalSSL else {
                 throw SupervisorRestoreJournalError.recoveryRequired
             }
             if record.phase == .building {
-                guard record.candidate == nil else {
+                guard record.candidate == nil, record.candidateSSL == nil, record.workspace == nil else {
                     throw SupervisorRestoreJournalError.invalidJournal
                 }
             } else {
-                guard record.parent != nil, record.candidate != nil,
-                      record.original != record.candidate else {
+                guard record.parent != nil, record.candidate != nil, record.candidateSSL != nil, record.workspace != nil,
+                      record.original != record.candidate, record.originalSSL != record.candidateSSL else {
                     throw SupervisorRestoreJournalError.invalidJournal
                 }
             }
             try checkWorkspace(record, root: root, removingOriginal: false)
             return record.phase == .building ? .building(record.job) : .aborting(record.job)
         }
-        guard let candidateIdentity = record.candidate, record.parent != nil,
-              record.original != candidateIdentity else {
+        guard let candidateIdentity = record.candidate, let candidateSSL = record.candidateSSL,
+              record.workspace != nil, record.parent != nil,
+              record.original != candidateIdentity, record.originalSSL != candidateSSL else {
             throw SupervisorRestoreJournalError.invalidJournal
         }
         if record.phase == .finalizing {
-            guard try identity(original) == candidateIdentity else {
+            guard try identity(original) == candidateIdentity, try identity(liveSSL) == candidateSSL else {
                 throw SupervisorRestoreJournalError.recoveryRequired
             }
             try checkWorkspace(record, root: root, removingOriginal: true)
@@ -315,15 +351,30 @@ struct SupervisorRestoreJournal {
         let candidate = try openChild("candidate", parent: parent)
         defer { close(candidate) }
         try checkPrivate(parent)
-        guard try identity(parent) == record.parent else {
+        try checkPrivate(candidate)
+        guard try identity(parent) == record.parent, try identity(candidate) == record.workspace else {
             throw SupervisorRestoreJournalError.recoveryRequired
         }
+        let savedConfig = try openChild("homeassistant", parent: candidate)
+        defer { close(savedConfig) }
+        let savedSSL = try openChild(".macha-ssl", parent: candidate)
+        defer { close(savedSSL) }
+        try checkPrivate(savedConfig)
+        try checkPrivate(savedSSL)
         let liveIdentity = try identity(original)
-        let savedIdentity = try identity(candidate)
-        if liveIdentity == record.original && savedIdentity == candidateIdentity {
+        let savedIdentity = try identity(savedConfig)
+        let liveSSLIdentity = try identity(liveSSL)
+        let savedSSLIdentity = try identity(savedSSL)
+        if liveIdentity == record.original && savedIdentity == candidateIdentity &&
+            liveSSLIdentity == record.originalSSL && savedSSLIdentity == candidateSSL {
             return .prepared(record.job)
         }
-        if liveIdentity == candidateIdentity && savedIdentity == record.original {
+        if liveIdentity == candidateIdentity && savedIdentity == record.original &&
+            liveSSLIdentity == record.originalSSL && savedSSLIdentity == candidateSSL {
+            return .committing(record.job)
+        }
+        if liveIdentity == candidateIdentity && savedIdentity == record.original &&
+            liveSSLIdentity == candidateSSL && savedSSLIdentity == record.originalSSL {
             return .swapped(record.job)
         }
         throw SupervisorRestoreJournalError.recoveryRequired
@@ -354,14 +405,14 @@ struct SupervisorRestoreJournal {
             guard data.count <= 4096 else { throw SupervisorRestoreJournalError.invalidJournal }
         }
         do {
-            return try JSONDecoder().decode(Record.self, from: data)
+            return try PropertyListDecoder().decode(Record.self, from: data)
         } catch {
             throw SupervisorRestoreJournalError.invalidJournal
         }
     }
 
     private func writeRecord(_ record: Record, root: Int32, replacing: Bool = false) throws {
-        let data = try JSONEncoder().encode(record)
+        let data = try PropertyListEncoder().encode(record)
         let temporary = ".restore-\(UUID().uuidString.lowercased()).tmp"
         let fd = openat(root, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw posixError() }
@@ -415,10 +466,34 @@ struct SupervisorRestoreJournal {
             defer { close(candidate) }
             try checkPrivate(candidate)
             let actual = try identity(candidate)
-            let expected = removingOriginal ? record.original : record.candidate
             guard actual.device == record.original.device,
-                  expected == nil ? actual != record.original : actual == expected else {
+                  record.workspace == nil
+                    ? actual != record.original && actual != record.originalSSL
+                    : actual == record.workspace else {
                 throw SupervisorRestoreJournalError.recoveryRequired
+            }
+            if record.workspace != nil {
+                guard let newConfig = record.candidate, let newSSL = record.candidateSSL else {
+                    throw SupervisorRestoreJournalError.invalidJournal
+                }
+                guard Set(try names(candidate)).isSubset(of: Set(["homeassistant", ".macha-ssl"])) else {
+                    throw SupervisorRestoreJournalError.recoveryRequired
+                }
+                for (name, expected) in [
+                    ("homeassistant", removingOriginal ? record.original : newConfig),
+                    (".macha-ssl", removingOriginal ? record.originalSSL : newSSL)
+                ] {
+                    let fd = openat(candidate, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                    if fd < 0 {
+                        guard errno == ENOENT else { throw posixError() }
+                        continue
+                    }
+                    defer { close(fd) }
+                    try checkPrivate(fd)
+                    guard try identity(fd) == expected else {
+                        throw SupervisorRestoreJournalError.recoveryRequired
+                    }
+                }
             }
         }
     }
@@ -450,9 +525,10 @@ struct SupervisorRestoreJournal {
             defer { close(candidate) }
             try checkPrivate(candidate)
             let actual = try identity(candidate)
-            let expected = removingOriginal ? record.original : record.candidate
             guard actual.device == record.original.device,
-                  expected == nil ? actual != record.original : actual == expected else {
+                  record.workspace == nil
+                    ? actual != record.original && actual != record.originalSSL
+                    : actual == record.workspace else {
                 throw SupervisorRestoreJournalError.recoveryRequired
             }
             try removeContents(candidate, device: actual.device, depth: 0)

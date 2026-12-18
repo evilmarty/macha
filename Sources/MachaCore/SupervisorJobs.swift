@@ -91,8 +91,8 @@ actor SupervisorJobs {
                     pending = job
                     continue
                 }
-                guard name.hasSuffix(".json"),
-                      let id = UUID(uuidString: String(name.dropLast(5))),
+                guard name.hasSuffix(".plist"),
+                      let id = UUID(uuidString: String(name.dropLast(6))),
                       Self.filename(id) == name else {
                     throw SupervisorJobError.invalidRecord
                 }
@@ -358,7 +358,7 @@ actor SupervisorJobs {
     }
 
     private func write(_ job: SupervisorJob, to name: String) throws {
-        let data = try JSONEncoder().encode(job)
+        let data = try PropertyListEncoder().encode(job)
         guard data.count <= 16_384 else { throw SupervisorJobError.invalidRecord }
         let temporary = ".\(UUID().uuidString.lowercased()).tmp"
         let fd = openat(directoryFD, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -420,7 +420,7 @@ actor SupervisorJobs {
             data.append(contentsOf: buffer.prefix(count))
             guard data.count <= 16_384 else { throw SupervisorJobError.invalidRecord }
         }
-        return try JSONDecoder().decode(SupervisorJob.self, from: data)
+        return try PropertyListDecoder().decode(SupervisorJob.self, from: data)
     }
 
     private static func names(directoryFD: Int32) throws -> [String] {
@@ -464,7 +464,7 @@ actor SupervisorJobs {
     }
 
     private static func filename(_ id: UUID) -> String {
-        "\(id.uuidString.lowercased()).json"
+        "\(id.uuidString.lowercased()).plist"
     }
 
     private static func isTemporaryName(_ name: String) -> Bool {

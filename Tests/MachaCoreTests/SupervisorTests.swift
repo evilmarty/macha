@@ -87,7 +87,7 @@ final class SupervisorTests: XCTestCase {
         } catch {}
         XCTAssertEqual(progress.messages(), ["Downloading Home Assistant Core"])
 
-        try Data("{".utf8).write(to: directory.appendingPathComponent("installed-image.json"))
+        try Data("{".utf8).write(to: directory.appendingPathComponent("installed-image.plist"))
         let cachedProgress = RecordedProgress()
         do {
             _ = try await runtime.installedImage(store: store, reference: "", report: cachedProgress.record)

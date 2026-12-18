@@ -48,7 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                       appropriateFor: nil, create: true)
-            let runtime = try MachaRuntime(directory: support.appendingPathComponent("macha"))
+            let preferences = try MachaPreferences()
+            let runtime = try MachaRuntime(directory: support.appendingPathComponent("macha"), preferences: preferences)
             logs = runtime.logs
             let supervisor = Supervisor(runtime: runtime, log: runtime.supervisorLog)
             self.supervisor = supervisor
@@ -73,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 alert.runModal()
             }
             updateMenu()
-            supervisor.start()
+            if preferences.startCoreAutomatically { supervisor.start() }
         } catch {
             launchError = error.localizedDescription
             NSLog("macha: %@", error.localizedDescription)

@@ -29,7 +29,7 @@ enum SupervisorRestoreRecovery {
         let id: UUID
         switch state {
         case .none: return .ready
-        case .building(let job), .prepared(let job), .swapped(let job),
+        case .building(let job), .prepared(let job), .committing(let job), .swapped(let job),
              .aborting(let job), .finalizing(let job):
             id = job
         }
@@ -51,8 +51,15 @@ enum SupervisorRestoreRecovery {
                 _ = try await jobs.failAfterRecovery(job.id, message: "Restore was interrupted before commit.")
             }
             return .ready
+        case .committing:
+            guard job.state == .running else { throw SupervisorRestoreJournalError.recoveryRequired }
+            try journal.commit(job: job.id)
+            return .resumeRestoredCore(job)
         case .swapped:
-            if job.state == .running { return .resumeRestoredCore(job) }
+            if job.state == .running {
+                try journal.commit(job: job.id)
+                return .resumeRestoredCore(job)
+            }
             guard job.state == .succeeded else { throw SupervisorRestoreJournalError.recoveryRequired }
             try journal.finalize(job: job)
             try await jobs.completeRestoreFinalizationIfHeld(job.id)

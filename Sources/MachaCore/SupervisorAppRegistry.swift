@@ -125,7 +125,7 @@ actor SupervisorAppRegistry {
         let apps: [SupervisorAppRecord]
     }
 
-    private static let stateName = "installed.json"
+    private static let stateName = "installed.plist"
     private static let maximumBytes = 16 * 1024 * 1024
     private let directoryFD: Int32
     private var apps: [String: SupervisorAppRecord]
@@ -256,7 +256,7 @@ actor SupervisorAppRegistry {
     }
 
     private func save(_ next: [String: SupervisorAppRecord]) throws {
-        let data = try JSONEncoder().encode(Snapshot(version: 1, apps: next.values.sorted { $0.slug < $1.slug }))
+        let data = try PropertyListEncoder().encode(Snapshot(version: 1, apps: next.values.sorted { $0.slug < $1.slug }))
         guard data.count <= Self.maximumBytes else { throw SupervisorAppRegistryError.invalidRecord }
         let name = ".\(UUID().uuidString.lowercased()).tmp"
         let fd = openat(directoryFD, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -314,7 +314,7 @@ actor SupervisorAppRegistry {
             data.append(contentsOf: buffer.prefix(count))
             guard data.count <= maximumBytes else { throw SupervisorAppRegistryError.invalidRecord }
         }
-        guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data), snapshot.version == 1 else {
+        guard let snapshot = try? PropertyListDecoder().decode(Snapshot.self, from: data), snapshot.version == 1 else {
             throw SupervisorAppRegistryError.invalidRecord
         }
         var result: [String: SupervisorAppRecord] = [:]

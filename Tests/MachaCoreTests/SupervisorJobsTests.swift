@@ -89,7 +89,7 @@ final class SupervisorJobsTests: XCTestCase {
     func testRejectsCorruptOrNonprivateRecords() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let filename = "\(UUID().uuidString.lowercased()).json"
+        let filename = "\(UUID().uuidString.lowercased()).plist"
         let file = directory.appendingPathComponent(filename)
         try Data("invalid".utf8).write(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
@@ -107,7 +107,7 @@ final class SupervisorJobsTests: XCTestCase {
         _ = try await XCTUnwrap(store).succeed(running.id, reference: "12345678")
         store = nil
         let marker = directory.appendingPathComponent(".pending")
-        try JSONEncoder().encode(running).write(to: marker)
+        try PropertyListEncoder().encode(running).write(to: marker)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
         let reopened = try SupervisorJobs(directory: directory)
         let loaded = try await reopened.get(running.id)
@@ -202,10 +202,10 @@ final class SupervisorJobsTests: XCTestCase {
         var first: SupervisorJobs? = try SupervisorJobs(directory: directory)
         let job = try await XCTUnwrap(first).start(.backup)
         first = nil
-        let record = directory.appendingPathComponent("\(job.id.uuidString.lowercased()).json")
+        let record = directory.appendingPathComponent("\(job.id.uuidString.lowercased()).plist")
         try FileManager.default.removeItem(at: record)
         let pending = directory.appendingPathComponent(".pending")
-        try JSONEncoder().encode(job).write(to: pending)
+        try PropertyListEncoder().encode(job).write(to: pending)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: pending.path)
         let temporary = directory.appendingPathComponent(".\(UUID().uuidString.lowercased()).tmp")
         try Data("incomplete".utf8).write(to: temporary)

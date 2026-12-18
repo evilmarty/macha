@@ -56,23 +56,22 @@ final class SupervisorSetupTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: configuration), Data("changed".utf8))
     }
 
-    func testInterruptedInitializationCanResumeAfterLayoutMigration() throws {
+    func testInitializationCreatesSeparateConfigurationAndSSLDirectories() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
         try SupervisorSetup.prepareConfiguration(directory: directory)
-        try SupervisorConfigurationLayout.migrate(directory: directory)
         try SupervisorSetup.prepareConfiguration(directory: directory)
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: directory.appendingPathComponent("config/configuration.yaml").path))
-        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("config/homeassistant/configuration.yaml")),
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("ssl").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("config/.macha-ssl").path))
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("config/configuration.yaml")),
                        Data("default_config:\nhassio:\n".utf8))
     }
 
     func testInvalidAndSymlinkStateFailClosed() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let marker = directory.appendingPathComponent("supervisor-setup.json")
+        let marker = directory.appendingPathComponent("supervisor-setup.plist")
         try Data(#"{"version":2,"state":"ready"}"#.utf8).write(to: marker)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
         XCTAssertThrowsError(try SupervisorSetup.prepare(directory: directory))

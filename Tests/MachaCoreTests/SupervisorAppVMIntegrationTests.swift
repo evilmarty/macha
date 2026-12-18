@@ -71,7 +71,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         defer { if safeToRemove { try? FileManager.default.removeItem(at: directory) } }
         let assetDirectory = URL(fileURLWithPath: assets, isDirectory: true)
         for name in ["images", "snapshots", "vminit-0.60.1.ext4", "vmlinux-6.18.56-208-debug",
-                     "installed-image.json"] {
+                     "installed-image.plist"] {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/cp")
             process.arguments = ["-cR", assetDirectory.appendingPathComponent(name).path,
@@ -91,16 +91,23 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         try Data(selection.utf8).write(to: storage.appendingPathComponent("backup"))
         try SupervisorSetup.finish(directory: directory)
 
-        let runtime = try MachaRuntime(directory: directory, supervisedActivation: true, hostPortOverride: 18123)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = example ? try MachaPreferences(defaults: defaults) : nil
+        let runtime = try MachaRuntime(directory: directory, supervisedActivation: true, hostPortOverride: 18123,
+                                       preferences: preferences,
+                                       repositoryPreferences: example ? .suite(suite) : nil)
         safeToRemove = false
         do {
             _ = try await runtime.start(report: { _ in })
             XCTAssertTrue(FileManager.default.fileExists(
-                atPath: directory.appendingPathComponent("config/homeassistant/configuration.yaml").path))
+                atPath: directory.appendingPathComponent("config/configuration.yaml").path))
             XCTAssertFalse(FileManager.default.fileExists(
-                atPath: directory.appendingPathComponent("config/homeassistant/.macha-ssl").path))
+                atPath: directory.appendingPathComponent("config/.macha-ssl").path))
             if example {
                 try await Self.verifyExampleApp(directory: directory)
+                XCTAssertEqual(defaults.stringArray(forKey: "AppRepositories"), [])
                 try await Self.stopWhenAvailable(runtime)
                 safeToRemove = true
                 return
@@ -304,9 +311,9 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         setRemote.waitUntilExit()
         guard setRemote.terminationStatus == 0 else { throw RuntimeError.startup("Git fixture remote failed") }
         try Data("default_config:\n".utf8).write(
-            to: directory.appendingPathComponent("config/homeassistant/configuration.yaml"))
+            to: directory.appendingPathComponent("config/configuration.yaml"))
         try FileManager.default.moveItem(at: clone.appendingPathComponent(".git"),
-                                         to: directory.appendingPathComponent("config/homeassistant/.git"))
+                                         to: directory.appendingPathComponent("config/.git"))
 
         let options: [String: Any] = [
             "repository": "/share/repository", "git_branch": "main", "git_remote": "origin",
@@ -416,7 +423,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 throw RuntimeError.startup("Git Pull did not complete \(event)")
             }
         }
-        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("config/homeassistant/configuration.yaml")),
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("config/configuration.yaml")),
                        Data("default_config:\n# changed\n".utf8))
     }
 
@@ -669,12 +676,14 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backupFile.path)
         try await backupStore.publish(job: backupJob, slug: "abcd1234")
         let archiveName = "abcd1234-\(backupJob.uuidString.lowercased()).tar"
-        let ssl = directory.appendingPathComponent("config/.macha-ssl")
+        let ssl = directory.appendingPathComponent("ssl")
         try FileManager.default.createDirectory(at: ssl, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("config"),
+                                                withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         try Data("configuration".utf8).write(to: directory.appendingPathComponent("config/configuration.yaml"))
         try Data("private".utf8).write(to: ssl.appendingPathComponent("certificate.pem"))
-        try SupervisorConfigurationLayout.migrate(directory: directory)
         try Data("fixture".utf8).write(to: media.appendingPathComponent("input"))
         let root = runs.appendingPathComponent("\(UUID().uuidString).ext4")
         let rootfs = try await snapshots.clone(image, to: root)
@@ -727,7 +736,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: publicConfigs.appendingPathComponent("result"), encoding: .utf8), "public\n")
         XCTAssertEqual(try String(contentsOf: publicConfigs.appendingPathComponent("core_example/result"),
                                   encoding: .utf8), "own\n")
-        XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("config/homeassistant/result"),
+        XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("config/result"),
                                   encoding: .utf8), "success\n")
         XCTAssertFalse(FileManager.default.fileExists(atPath: media.appendingPathComponent("forbidden").path))
         let backupSlugs = try await backupStore.slugs(location: .local)

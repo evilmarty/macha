@@ -43,6 +43,7 @@ actor SupervisorRuntimeSession {
     static func start(
         directory: URL, jobs: SupervisorJobs, storage: SupervisorBackupStorage,
         log: SupervisorLog, status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
+        logMaxBytes: UInt64 = 1_048_576, logGenerations: Int = 3,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         store: ImageStore, image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         limits: SupervisorBackupService.Limits, output: any Writer, errors: any Writer,
@@ -79,7 +80,8 @@ actor SupervisorRuntimeSession {
         do {
             let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("apps/runtime"))
             let appData = try SupervisorAppData(directory: directory.appendingPathComponent("apps/data"))
-            let appLogs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+            let appLogs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"),
+                                                maxBytes: logMaxBytes, generations: logGenerations)
             let appJobs = SupervisorAppJobs(jobs: jobs, notify: notify, report: { message in
                 do { try log.record(message) }
                 catch { NSLog("macha: unable to write app job log") }

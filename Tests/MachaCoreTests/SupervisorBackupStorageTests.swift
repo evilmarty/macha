@@ -268,7 +268,7 @@ final class SupervisorBackupStorageTests: XCTestCase {
         try await store.publish(job: job, slug: "abcd1234")
         let published = directory.appendingPathComponent("local/abcd1234-\(job.uuidString.lowercased()).tar")
         XCTAssertEqual(try Data(contentsOf: published), Data("first".utf8))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: workspace.appendingPathComponent("manifest.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: workspace.appendingPathComponent("manifest.plist").path))
         let recovered = try await store.recover(job: job)
         XCTAssertEqual(recovered, .published("abcd1234"))
 

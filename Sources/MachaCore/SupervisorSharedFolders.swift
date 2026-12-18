@@ -23,11 +23,7 @@ enum SupervisorSharedFolders {
             throw SupervisorAppRegistryError.invalidDirectory
         }
         if folder == .config || folder == .homeAssistantConfig {
-            let source = try SupervisorConfigurationLayout.configuration(directory: directory)
-            guard source.lastPathComponent == "homeassistant" else {
-                throw SupervisorAppRuntimeError.unavailable
-            }
-            return source
+            return try SupervisorConfigurationLayout.configuration(directory: directory)
         }
         if folder == .backup {
             let backups = openat(root, "backups", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -46,15 +42,7 @@ enum SupervisorSharedFolders {
             return directory.appendingPathComponent("backups/local", isDirectory: true)
         }
         if folder == .ssl {
-            let config = openat(root, "config", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard config >= 0 else { throw posixError() }
-            defer { close(config) }
-            var configInfo = stat()
-            guard fstat(config, &configInfo) == 0, configInfo.st_uid == getuid(),
-                  configInfo.st_mode & 0o077 == 0 else {
-                throw SupervisorAppRegistryError.invalidDirectory
-            }
-            let ssl = openat(config, ".macha-ssl", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            let ssl = openat(root, "ssl", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             guard ssl >= 0 else { throw posixError() }
             defer { close(ssl) }
             var sslInfo = stat()
@@ -62,7 +50,7 @@ enum SupervisorSharedFolders {
                   sslInfo.st_mode & 0o077 == 0 else {
                 throw SupervisorAppRegistryError.invalidDirectory
             }
-            return directory.appendingPathComponent("config/.macha-ssl", isDirectory: true)
+            return directory.appendingPathComponent("ssl", isDirectory: true)
         }
         let publicConfig = folder == .allAppConfigs || folder == .allAddonConfigs ||
             folder == .appConfig || folder == .addonConfig

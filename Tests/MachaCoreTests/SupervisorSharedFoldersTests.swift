@@ -16,7 +16,7 @@ final class SupervisorSharedFoldersTests: XCTestCase {
         let config = root.appendingPathComponent("config")
         try FileManager.default.createDirectory(at: config, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createSymbolicLink(at: config.appendingPathComponent(".macha-ssl"),
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("ssl"),
                                                    withDestinationURL: share)
         XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.ssl, in: root))
         let publicConfigs = try SupervisorSharedFolders.prepare(.allAppConfigs, in: root)

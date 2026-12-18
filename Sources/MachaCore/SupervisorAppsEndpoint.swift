@@ -19,6 +19,11 @@ enum SupervisorAppsError: LocalizedError {
     }
 }
 
+enum RepositoryPreferences: Sendable {
+    case standard
+    case suite(String)
+}
+
 actor SupervisorAppsEndpoint {
     private struct Repository: Codable, Sendable {
         let slug: String
@@ -122,15 +127,24 @@ actor SupervisorAppsEndpoint {
     private let stateFile: URL
     private let repositoryDirectory: URL
     private let runGit: @Sendable ([String]) async throws -> Void
+    private let repositoryDefaults: UserDefaults?
     private var report: @Sendable (String) -> Void = { _ in }
     private var runtime: SupervisorAppRuntime?
     private var appJobs: SupervisorAppJobs?
     private var appLogs: SupervisorAppLogs?
 
-    init(directory: URL, runGit: @escaping @Sendable ([String]) async throws -> Void = SupervisorAppsEndpoint.runGit) throws {
+    init(directory: URL, repositoryPreferences: RepositoryPreferences? = nil,
+         runGit: @escaping @Sendable ([String]) async throws -> Void = SupervisorAppsEndpoint.runGit) throws {
         self.directory = directory
         self.runGit = runGit
-        stateFile = directory.appendingPathComponent("repositories.json")
+        switch repositoryPreferences {
+        case .standard: repositoryDefaults = .standard
+        case .suite(let name):
+            guard let defaults = UserDefaults(suiteName: name) else { throw SupervisorAppsError.invalidRepositoryData }
+            repositoryDefaults = defaults
+        case nil: repositoryDefaults = nil
+        }
+        stateFile = directory.appendingPathComponent("repositories.plist")
         repositoryDirectory = directory.appendingPathComponent("repositories", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -153,6 +167,35 @@ actor SupervisorAppsEndpoint {
         appJobs = nil
         appLogs = nil
         report = { _ in }
+    }
+
+    func reconcileRepositories(_ sources: [String]) async throws {
+        let existing = try repositories()
+        var desired = [Self.officialRepository]
+        for source in sources {
+            _ = try Self.parseRepositorySource(source)
+            let slug = Self.repositorySlug(source)
+            guard !desired.contains(where: { $0.slug == slug }) else {
+                throw SupervisorAppsError.invalidRepository
+            }
+            if let repository = existing.first(where: { $0.slug == slug && $0.source == source }) {
+                desired.append(repository)
+            } else {
+                guard !existing.contains(where: { $0.slug == slug }) else {
+                    throw SupervisorAppsError.invalidRepository
+                }
+                let path = repositoryURL(slug)
+                try await clone(Self.parseRepositorySource(source), to: path)
+                desired.append(try Self.readRepository(directory: path, slug: slug, source: source))
+            }
+        }
+        for repository in existing where !desired.contains(where: { $0.slug == repository.slug }) {
+            let path = repositoryURL(repository.slug)
+            if FileManager.default.fileExists(atPath: path.path) {
+                try FileManager.default.removeItem(at: path)
+            }
+        }
+        try save(desired, updatePreferences: false)
     }
 
     func retryJobNotifications() async throws {
@@ -602,7 +645,7 @@ actor SupervisorAppsEndpoint {
             return [Self.officialRepository]
         }
         let data = try Data(contentsOf: stateFile)
-        guard let state = try? JSONDecoder().decode(RepositoryState.self, from: data), state.version == 1 else {
+        guard let state = try? PropertyListDecoder().decode(RepositoryState.self, from: data), state.version == 1 else {
             throw SupervisorAppsError.invalidRepositoryData
         }
         return state.repositories
@@ -712,10 +755,14 @@ actor SupervisorAppsEndpoint {
         }
     }
 
-    private func save(_ repositories: [Repository]) throws {
-        let data = try JSONEncoder().encode(RepositoryState(version: 1, repositories: repositories))
+    private func save(_ repositories: [Repository], updatePreferences: Bool = true) throws {
+        let data = try PropertyListEncoder().encode(RepositoryState(version: 1, repositories: repositories))
         try data.write(to: stateFile, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateFile.path)
+        if updatePreferences {
+            repositoryDefaults?.set(repositories.filter { $0.slug != "core" }.map(\.source),
+                                    forKey: "AppRepositories")
+        }
     }
 
     private func repositoryURL(_ slug: String) -> URL {

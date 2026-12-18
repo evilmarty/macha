@@ -20,8 +20,8 @@ public final class SupervisorLog: Writer, @unchecked Sendable {
         try self.init(directory: directory, maxBytes: maxBytes, generations: generations, kind: .supervisor)
     }
 
-    convenience init(directory: URL, appSlug: String) throws {
-        try self.init(directory: directory, maxBytes: 1_048_576, generations: 3, kind: .app(appSlug))
+    convenience init(directory: URL, appSlug: String, maxBytes: UInt64 = 1_048_576, generations: Int = 3) throws {
+        try self.init(directory: directory, maxBytes: maxBytes, generations: generations, kind: .app(appSlug))
     }
 
     private init(directory: URL, maxBytes: UInt64, generations: Int, kind: LogStore.Kind) throws {

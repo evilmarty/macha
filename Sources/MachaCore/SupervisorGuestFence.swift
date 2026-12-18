@@ -37,7 +37,7 @@ struct SupervisorGuestFence {
 
     private let directory: URL
     private let boot: UUID
-    private let name = "supervisor-guests.json"
+    private let name = "supervisor-guests.plist"
 
     init(directory: URL, boot: UUID) {
         self.directory = directory
@@ -75,7 +75,7 @@ struct SupervisorGuestFence {
         let fd = openat(root, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw posixError() }
         defer { close(fd) }
-        let data = try JSONEncoder().encode(Record(version: 1, boot: boot))
+        let data = try PropertyListEncoder().encode(Record(version: 1, boot: boot))
         try data.withUnsafeBytes { bytes in
             var offset = 0
             while offset < bytes.count {
@@ -138,7 +138,7 @@ struct SupervisorGuestFence {
             data.append(contentsOf: buffer.prefix(count))
             guard data.count <= 4096 else { throw SupervisorGuestFenceError.invalidRecord }
         }
-        guard let record = try? JSONDecoder().decode(Record.self, from: data),
+        guard let record = try? PropertyListDecoder().decode(Record.self, from: data),
               record.version == 1 else { throw SupervisorGuestFenceError.invalidRecord }
         return record
     }

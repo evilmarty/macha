@@ -262,6 +262,43 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(invalid.status, 400)
     }
 
+    func testRepositoryPreferencesReconcileAndTrackHomeAssistantChanges() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fixture = directory.appendingPathComponent("fixture")
+        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
+                                                withIntermediateDirectories: true)
+        try Data("name: Example\nurl: https://example.com/apps\nmaintainer: Example\n".utf8)
+            .write(to: fixture.appendingPathComponent("repository.yaml"))
+        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("apps"),
+                                                  repositoryPreferences: .suite(suite)) { arguments in
+            if arguments.first == "clone", let destination = arguments.last {
+                try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
+            }
+        }
+        let first = "https://example.com/first"
+        let second = "https://example.com/second"
+        try await endpoint.reconcileRepositories([first])
+        let listed = await endpoint.response(to: request("/store/repositories"))
+        let repositories = try XCTUnwrap(try data(listed)["data"] as? [[String: Any]])
+        XCTAssertTrue(repositories.contains { $0["source"] as? String == first })
+        let added = await endpoint.response(to: request(
+            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/second"}"#
+        ))
+        XCTAssertEqual(added.status, 200)
+        XCTAssertEqual(defaults.stringArray(forKey: "AppRepositories"), [first, second])
+        try await endpoint.reconcileRepositories([second])
+        let after = await endpoint.response(to: request("/store/repositories"))
+        let remaining = try XCTUnwrap(try data(after)["data"] as? [[String: Any]])
+        XCTAssertFalse(remaining.contains { $0["source"] as? String == first })
+        XCTAssertTrue(remaining.contains { $0["source"] as? String == second })
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: directory.appendingPathComponent("apps/repositories.plist").path))
+    }
+
     func testRouterDispatchesAppRoutesToCatalog() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

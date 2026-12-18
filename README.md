@@ -60,10 +60,8 @@ cannot guarantee one.
 If cleanup fails, the app reports the error before offering to quit anyway.
 
 Data belongs to macha under `~/Library/Application Support/macha/`. Core's
-persistent `/config` is stored in `config/homeassistant`, separately from SSL
-certificates in `config/.macha-ssl`; temporary VM root files are separate.
-Existing supervised installations are migrated when started. Older macha
-versions do not understand this layout.
+persistent `/config` is stored in `config`, separately from SSL certificates
+in `ssl`; temporary VM root files are separate. Older layouts are not migrated.
 The three most recent captured stdout/stderr files retain up to 1 MiB each.
 Core's own `home-assistant.log` is managed separately by Home Assistant.
 The three most recent Supervisor lifecycle logs under `logs/supervisor*.log`
@@ -107,6 +105,35 @@ Git Pull 9.1.1 cannot perform a fresh clone because its image lacks support for
 If a Supervisor operation is interrupted, macha may require a Mac restart and
 manual intervention before retrying. Do not remove the configuration or safety
 records to bypass recovery.
+
+### Preferences
+
+Quit macha before changing preferences; they are read when the app launches.
+Use the macOS preferences domain `app.macha.supervisor`:
+
+```sh
+defaults read app.macha.supervisor
+defaults write app.macha.supervisor StartCoreAutomatically -bool false
+defaults write app.macha.supervisor LogMaxBytes -int 1048576
+defaults write app.macha.supervisor LogGenerations -int 3
+defaults write app.macha.supervisor AppRepositories -array 'https://github.com/home-assistant/apps-example'
+defaults write app.macha.supervisor CoreImage -string 'ghcr.io/home-assistant/home-assistant@sha256:4003b64579a9a0a585f141ae49a4213d92fa808af47813c8ea7f40bffeba824f'
+```
+
+`StartCoreAutomatically` defaults to true. Log limits apply to captured Core,
+Supervisor and app logs, not Home Assistant's own log. `LogMaxBytes` accepts
+1–67108864 bytes and `LogGenerations` accepts 1–100 files; their product must
+not exceed 67108864 bytes. App repositories
+are additional to the official repository; replacing the array changes the
+list on the next launch, and changes made in Home Assistant update the array.
+`CoreImage` applies to supervised installations and must resolve to the
+supported image digest. Invalid preferences are reported when read or applied.
+Use `defaults delete app.macha.supervisor <key>` to restore a preference's
+default; macha writes missing defaults on its next launch.
+
+Macha's private state uses property lists. Older Macha JSON state is not
+migrated; stop the old app and its guests and use a new data directory when
+switching formats. Home Assistant and app-owned JSON remains unchanged.
 
 New container output and Home Assistant file log entries also appear in
 Console.app. Select this Mac and filter by subsystem `app.macha.supervisor`;

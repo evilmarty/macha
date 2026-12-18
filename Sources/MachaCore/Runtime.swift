@@ -96,6 +96,8 @@ public actor MachaRuntime: SupervisorRuntime {
     private let session: URLSession
     private let supervisedActivation: Bool
     private let hostPortOverride: UInt16?
+    private let preferences: MachaPreferences?
+    private let repositoryPreferences: RepositoryPreferences?
     public nonisolated let logs: LogStore
     public nonisolated let supervisorLog: SupervisorLog
     private var active: ActiveInstance?
@@ -116,14 +118,22 @@ public actor MachaRuntime: SupervisorRuntime {
     private var supervisorNetwork: (guest: String, gateway: String, subnet: String)?
 
     public init(directory: URL) throws {
-        try self.init(directory: directory, supervisedActivation: Self.supervisorEnabled, hostPortOverride: nil)
+        try self.init(directory: directory, preferences: MachaPreferences())
     }
 
-    init(directory: URL, supervisedActivation: Bool, hostPortOverride: UInt16?) throws {
+    public init(directory: URL, preferences: MachaPreferences) throws {
+        try self.init(directory: directory, supervisedActivation: Self.supervisorEnabled, hostPortOverride: nil,
+                      preferences: preferences, repositoryPreferences: .standard)
+    }
+
+    init(directory: URL, supervisedActivation: Bool, hostPortOverride: UInt16?,
+         preferences: MachaPreferences? = nil, repositoryPreferences: RepositoryPreferences? = nil) throws {
         guard hostPortOverride != 0 else { throw RuntimeError.startup("The test listener port must be nonzero.") }
         self.directory = directory
         self.supervisedActivation = supervisedActivation
         self.hostPortOverride = hostPortOverride
+        self.preferences = preferences
+        self.repositoryPreferences = repositoryPreferences
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent("macha.lock").path, O_CREAT | O_RDWR, 0o600)
@@ -133,13 +143,14 @@ public actor MachaRuntime: SupervisorRuntime {
             throw RuntimeError.anotherInstance
         }
         do {
-            logs = try LogStore(directory: directory.appendingPathComponent("logs"), coreLogProvider: {
-                let marker = directory.appendingPathComponent(".macha-config-layout")
-                let path = FileManager.default.fileExists(atPath: marker.path)
-                    ? "config/homeassistant/home-assistant.log" : "config/home-assistant.log"
-                return directory.appendingPathComponent(path)
+            logs = try LogStore(directory: directory.appendingPathComponent("logs"),
+                                maxBytes: preferences?.logMaxBytes ?? 1_048_576,
+                                generations: preferences?.logGenerations ?? 3, coreLogProvider: {
+                directory.appendingPathComponent("config/home-assistant.log")
             })
-            supervisorLog = try SupervisorLog(directory: directory.appendingPathComponent("logs"))
+            supervisorLog = try SupervisorLog(directory: directory.appendingPathComponent("logs"),
+                                              maxBytes: preferences?.logMaxBytes ?? 1_048_576,
+                                              generations: preferences?.logGenerations ?? 3)
             lockFD = fd
             let settings = URLSessionConfiguration.ephemeral
             settings.timeoutIntervalForRequest = 2
@@ -199,11 +210,7 @@ public actor MachaRuntime: SupervisorRuntime {
                 let fenceState = try fence.inspect()
                 if fenceState == .sameBoot { throw SupervisorGuestFenceError.rebootRequired }
                 if decision == .initialize {
-                    try SupervisorConfigurationLayout.resumeIfNeeded(directory: directory)
                     try SupervisorSetup.prepareConfiguration(directory: directory)
-                }
-                if try SupervisorRestoreJournal(directory: directory).inspect() == .none {
-                    try SupervisorConfigurationLayout.migrate(directory: directory)
                 }
                 let runs = directory.appendingPathComponent("runs", isDirectory: true)
                 let jobsDirectory = directory.appendingPathComponent("jobs", isDirectory: true)
@@ -222,7 +229,8 @@ public actor MachaRuntime: SupervisorRuntime {
                 let store = try ImageStore(path: directory.appendingPathComponent("images"))
                 report(.progress("Preparing the guest runtime"))
                 let initfs = try await GuestArtifacts.initFilesystem(store: store, directory: directory)
-                let image = try await installedImage(store: store, reference: Self.supervisedImageReference, report: report)
+                let image = try await installedImage(store: store, reference: preferences?.coreImage ?? Self.supervisedImageReference,
+                                                     requireSupported: true, report: report)
                 let snapshots = try SnapshotManager(path: directory.appendingPathComponent("snapshots"),
                                                     capacityInBytes: 16 * 1024 * 1024 * 1024)
                 _ = try await snapshots.unpack(image)
@@ -232,11 +240,14 @@ public actor MachaRuntime: SupervisorRuntime {
                     return try await self.supervisorFacts(image: image)
                 }
                 let apps = try SupervisorAppsEndpoint(
-                    directory: directory.appendingPathComponent("apps", isDirectory: true)
+                    directory: directory.appendingPathComponent("apps", isDirectory: true),
+                    repositoryPreferences: repositoryPreferences
                 )
+                if let preferences { try await apps.reconcileRepositories(preferences.appRepositories) }
                 let session = try await SupervisorRuntimeSession.start(
                     directory: directory, jobs: jobs, storage: storage, log: supervisorLog, status: status,
-                    apps: apps,
+                    apps: apps, logMaxBytes: preferences?.logMaxBytes ?? 1_048_576,
+                    logGenerations: preferences?.logGenerations ?? 3,
                     core: { [weak self] in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
                         return try await self.currentCore()
@@ -413,7 +424,7 @@ public actor MachaRuntime: SupervisorRuntime {
             config.interfaces = [interface]
             config.mounts.append(.share(source: try SupervisorConfigurationLayout.configuration(directory: directory).path,
                                         destination: "/config"))
-            config.mounts.append(.share(source: directory.appendingPathComponent("config/.macha-ssl").path, destination: "/ssl"))
+            config.mounts.append(.share(source: directory.appendingPathComponent("ssl").path, destination: "/ssl"))
             for folder in [SupervisorAppMapping.Folder.share, .media] {
                 let source = try SupervisorSharedFolders.prepare(folder, in: directory)
                 config.mounts.append(.share(source: source.path, destination: "/\(folder.rawValue)"))
@@ -813,32 +824,42 @@ public actor MachaRuntime: SupervisorRuntime {
 
     func installedImage(
         store: ImageStore, reference: String = MachaRuntime.imageReference,
+        requireSupported: Bool = false,
         report: @escaping @Sendable (RuntimeEvent) -> Void
     ) async throws -> Image {
-        let record = directory.appendingPathComponent("installed-image.json")
+        let record = directory.appendingPathComponent("installed-image.plist")
         if FileManager.default.fileExists(atPath: record.path) {
             report(.progress("Preparing Home Assistant Core"))
-            let installed = try JSONDecoder().decode(InstalledImage.self, from: Data(contentsOf: record))
-            let image = try await store.get(reference: installed.reference)
-            guard installed.reference == reference, image.digest == installed.digest else {
+            let installed = try PropertyListDecoder().decode(InstalledImage.self, from: Data(contentsOf: record))
+            let installedImage = try await store.get(reference: installed.reference)
+            guard installedImage.digest == installed.digest else {
                 throw RuntimeError.imageChanged
             }
-            if reference == Self.supervisedImageReference,
-               try await image.descriptor(for: .current).digest != ArchiveHelper.supportedImageDigest {
-                throw RuntimeError.imageChanged
+            let image: Image
+            if installed.reference == reference {
+                image = installedImage
+            } else {
+                guard requireSupported else { throw RuntimeError.imageChanged }
+                image = try await store.pull(reference: reference, platform: .current)
+            }
+            if requireSupported { try Self.validateSupervisedImageDigest(await image.descriptor(for: .current).digest) }
+            if installed.reference != reference {
+                try PropertyListEncoder().encode(InstalledImage(reference: reference, digest: image.digest))
+                    .write(to: record, options: .atomic)
             }
             return image
         }
         report(.progress("Downloading Home Assistant Core"))
         let image = try await store.pull(reference: reference, platform: .current)
         report(.progress("Preparing Home Assistant Core"))
-        if reference == Self.supervisedImageReference,
-           try await image.descriptor(for: .current).digest != ArchiveHelper.supportedImageDigest {
-            throw RuntimeError.imageChanged
-        }
+        if requireSupported { try Self.validateSupervisedImageDigest(await image.descriptor(for: .current).digest) }
         let installed = InstalledImage(reference: reference, digest: image.digest)
-        try JSONEncoder().encode(installed).write(to: record, options: .atomic)
+        try PropertyListEncoder().encode(installed).write(to: record, options: .atomic)
         return image
+    }
+
+    static func validateSupervisedImageDigest(_ digest: String) throws {
+        guard digest == ArchiveHelper.supportedImageDigest else { throw RuntimeError.imageChanged }
     }
 
     private func configuredPorts() throws -> [UInt16]? {

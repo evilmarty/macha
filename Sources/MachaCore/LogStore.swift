@@ -23,8 +23,9 @@ public final class LogStore: Writer, @unchecked Sendable {
                       fileError: UnifiedLogging.reportFileError, followFile: true)
     }
 
-    convenience init(directory: URL, coreLogProvider: @escaping @Sendable () -> URL) throws {
-        try self.init(directory: directory, output: UnifiedLogging.writeOutput,
+    convenience init(directory: URL, maxBytes: UInt64 = 1_048_576, generations: Int = 3,
+                     coreLogProvider: @escaping @Sendable () -> URL) throws {
+        try self.init(directory: directory, maxBytes: maxBytes, generations: generations, output: UnifiedLogging.writeOutput,
                       fileOutput: UnifiedLogging.writeHomeAssistant,
                       fileError: UnifiedLogging.reportFileError, followFile: true,
                       coreLogProvider: coreLogProvider)

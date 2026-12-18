@@ -154,15 +154,14 @@ enum SupervisorRestorePipeline {
         try journal.begin(job: job.id)
         let candidate = try SupervisorRestoreCandidate.prepare(directory: directory, job: job.id,
                                                                 preserveDatabase: !restoreDatabase)
-        let separated = try SupervisorConfigurationLayout.configuration(directory: directory).lastPathComponent == "homeassistant"
         let request = try JSONEncoder().encode(RestoreRequest(password: validated.password,
                                                                restoreDatabase: restoreDatabase,
-                                                               restoreSSL: restoreSSL, separateSSL: separated))
+                                                               restoreSSL: restoreSSL, separateSSL: true))
         try await IsolatedBackupHelper.run(
             .restore, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
             runs: runs, workspace: candidate, source: validated.directory,
-            sslSource: directory.appendingPathComponent("config/.macha-ssl"),
-            separateConfiguration: separated, request: request,
+            sslSource: directory.appendingPathComponent("ssl"),
+            separateConfiguration: true, request: request,
             output: output, errors: errors
         )
         guard try seal(validated.directory, maximumBytes: validated.maxArchiveBytes) == validated.seal else {

@@ -29,7 +29,7 @@ enum SupervisorSetup {
         let state: State
     }
 
-    private static let stateName = "supervisor-setup.json"
+    private static let stateName = "supervisor-setup.plist"
     private static let initialConfiguration = Data("default_config:\nhassio:\n".utf8)
 
     // The runtime's exclusive lock must remain held for setup and Core startup.
@@ -53,20 +53,12 @@ enum SupervisorSetup {
         try checkPrivate(root)
         guard try readRecord(root)?.state == .initializing else { throw SupervisorSetupError.invalidState }
         if mkdirat(root, "config", 0o700) != 0 && errno != EEXIST { throw posixError() }
-        let wrapper = openat(root, "config", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard wrapper >= 0 else { throw SupervisorSetupError.invalidDirectory }
-        defer { close(wrapper) }
-        try checkPrivate(wrapper)
-        let path = try SupervisorConfigurationLayout.configuration(directory: directory)
-        let separated = path.lastPathComponent == "homeassistant"
-        let config = separated ? openat(wrapper, "homeassistant", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-                               : dup(wrapper)
+        let config = openat(root, "config", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard config >= 0 else { throw SupervisorSetupError.invalidDirectory }
         defer { close(config) }
         try checkPrivate(config)
-        let sslParent = separated ? wrapper : config
-        if mkdirat(sslParent, ".macha-ssl", 0o700) != 0 && errno != EEXIST { throw posixError() }
-        let ssl = openat(sslParent, ".macha-ssl", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if mkdirat(root, "ssl", 0o700) != 0 && errno != EEXIST { throw posixError() }
+        let ssl = openat(root, "ssl", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard ssl >= 0 else { throw SupervisorSetupError.invalidDirectory }
         defer { close(ssl) }
         try checkPrivate(ssl)
@@ -89,7 +81,7 @@ enum SupervisorSetup {
             }
             guard fcntl(existing, F_FULLFSYNC) == 0 else { throw posixError() }
         }
-        guard fsync(ssl) == 0, fsync(config) == 0, fsync(wrapper) == 0, fsync(root) == 0 else {
+        guard fsync(ssl) == 0, fsync(config) == 0, fsync(root) == 0 else {
             throw posixError()
         }
     }
@@ -160,7 +152,7 @@ enum SupervisorSetup {
               info.st_nlink == 1, info.st_size > 0, info.st_size <= 4096 else {
             throw SupervisorSetupError.invalidState
         }
-        guard let record = try? JSONDecoder().decode(Record.self, from: read(fd, limit: 4096)),
+        guard let record = try? PropertyListDecoder().decode(Record.self, from: read(fd, limit: 4096)),
               record.version == 1 else { throw SupervisorSetupError.invalidState }
         return record
     }
@@ -185,7 +177,7 @@ enum SupervisorSetup {
         let fd = openat(root, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw posixError() }
         defer { close(fd) }
-        let data = try JSONEncoder().encode(record)
+        let data = try PropertyListEncoder().encode(record)
         try write(data, to: fd)
         guard fcntl(fd, F_FULLFSYNC) == 0 else { throw posixError() }
     }

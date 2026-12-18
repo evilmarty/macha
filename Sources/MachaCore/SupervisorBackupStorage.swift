@@ -121,8 +121,8 @@ actor SupervisorBackupStorage {
             let fd = try Self.openChild(name, parent: workFD)
             defer { close(fd) }
             let manifest = Manifest(job: job, slug: slug, location: location)
-            let encoded = try JSONEncoder().encode(manifest)
-            try Self.writeNew(encoded, name: "manifest.json", directory: fd)
+            let encoded = try PropertyListEncoder().encode(manifest)
+            try Self.writeNew(encoded, name: "manifest.plist", directory: fd)
             guard mkdirat(fd, "output", 0o700) == 0 else { throw Self.posixError() }
             guard fsync(fd) == 0, fsync(workFD) == 0 else { throw Self.posixError() }
             return workURL.appendingPathComponent(name, isDirectory: true)
@@ -437,7 +437,7 @@ actor SupervisorBackupStorage {
             throw SupervisorBackupStorageError.uncertainPublication
         }
         guard errno == ENOENT else { throw Self.posixError() }
-        guard Set(try Self.names(in: workspace)) == Set(["manifest.json", "output"]) else {
+        guard Set(try Self.names(in: workspace)) == Set(["manifest.plist", "output"]) else {
             throw SupervisorBackupStorageError.invalidManifest
         }
         let output = try Self.openChild("output", parent: workspace)
@@ -462,7 +462,7 @@ actor SupervisorBackupStorage {
             guard unlinkat(output, "archive.tar", 0) == 0, fsync(output) == 0 else { throw Self.posixError() }
         }
         guard unlinkat(workspace, "output", AT_REMOVEDIR) == 0,
-              unlinkat(workspace, "manifest.json", 0) == 0, fsync(workspace) == 0,
+              unlinkat(workspace, "manifest.plist", 0) == 0, fsync(workspace) == 0,
               unlinkat(workFD, name, AT_REMOVEDIR) == 0, fsync(workFD) == 0 else {
             throw SupervisorBackupStorageError.uncertainDeletion
         }
@@ -470,7 +470,7 @@ actor SupervisorBackupStorage {
 
     private static func replaceManifest(_ manifest: Manifest, directory: Int32) throws {
         let temporary = ".manifest-\(UUID().uuidString.lowercased()).tmp"
-        let data = try JSONEncoder().encode(manifest)
+        let data = try PropertyListEncoder().encode(manifest)
         do {
             try Self.writeNew(data, name: temporary, directory: directory)
         } catch {
@@ -481,7 +481,7 @@ actor SupervisorBackupStorage {
             guard fsync(directory) == 0 else { throw SupervisorBackupStorageError.uncertainPublication }
             throw original
         }
-        guard renameat(directory, temporary, directory, "manifest.json") == 0 else {
+        guard renameat(directory, temporary, directory, "manifest.plist") == 0 else {
             let error = Self.posixError()
             if unlinkat(directory, temporary, 0) != 0 {
                 throw SupervisorBackupStorageError.uncertainPublication
@@ -744,7 +744,7 @@ actor SupervisorBackupStorage {
     }
 
     private static func readManifest(directory: Int32) throws -> Manifest {
-        let fd = openat(directory, "manifest.json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = openat(directory, "manifest.plist", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw posixError() }
         defer { close(fd) }
         var info = stat()
@@ -763,7 +763,7 @@ actor SupervisorBackupStorage {
             data.append(contentsOf: buffer.prefix(count))
             guard data.count <= 1_048_576 else { throw SupervisorBackupStorageError.invalidManifest }
         }
-        return try JSONDecoder().decode(Manifest.self, from: data)
+        return try PropertyListDecoder().decode(Manifest.self, from: data)
     }
 
     private static func posixError() -> POSIXError {

@@ -22,12 +22,8 @@ enum SupervisorRestoreCandidate {
         let root = try openDirectory(directory.path)
         defer { close(root) }
         try checkPrivate(root)
-        let wrapper = try openChild("config", parent: root)
-        defer { close(wrapper) }
-        try checkPrivate(wrapper)
-        let separated = try SupervisorConfigurationLayout.configuration(directory: directory).lastPathComponent == "homeassistant"
-        let source = separated ? try openChild("homeassistant", parent: wrapper) : dup(wrapper)
-        guard source >= 0 else { throw posixError() }
+        _ = try SupervisorConfigurationLayout.configuration(directory: directory)
+        let source = try openChild("config", parent: root)
         defer { close(source) }
         try checkPrivate(source)
         let rootInfo = try info(root)
@@ -51,12 +47,9 @@ enum SupervisorRestoreCandidate {
         guard mkdirat(parent, "candidate", 0o700) == 0 else { throw posixError() }
         let candidateWrapper = try openChild("candidate", parent: parent)
         defer { close(candidateWrapper) }
-        if separated {
-            guard mkdirat(candidateWrapper, "homeassistant", 0o700) == 0,
-                  mkdirat(candidateWrapper, ".macha-ssl", 0o700) == 0 else { throw posixError() }
-        }
-        let candidate = separated ? try openChild("homeassistant", parent: candidateWrapper) : dup(candidateWrapper)
-        guard candidate >= 0 else { throw posixError() }
+        guard mkdirat(candidateWrapper, "homeassistant", 0o700) == 0,
+              mkdirat(candidateWrapper, ".macha-ssl", 0o700) == 0 else { throw posixError() }
+        let candidate = try openChild("homeassistant", parent: candidateWrapper)
         defer { close(candidate) }
         guard try info(parent).st_dev == rootInfo.st_dev,
               try info(candidate).st_dev == rootInfo.st_dev else {
@@ -68,7 +61,7 @@ enum SupervisorRestoreCandidate {
             let sourcePath = try SupervisorConfigurationLayout.configuration(directory: directory)
                 .appendingPathComponent("backups").path
             let candidatePath = directory.appendingPathComponent("\(parentName)/candidate")
-            let destinationPath = (separated ? candidatePath.appendingPathComponent("homeassistant") : candidatePath)
+            let destinationPath = candidatePath.appendingPathComponent("homeassistant")
                 .appendingPathComponent("backups").path
             let flags = UInt32(COPYFILE_ALL | COPYFILE_ACL | COPYFILE_RECURSIVE
                                | COPYFILE_CLONE | COPYFILE_NOFOLLOW_SRC | COPYFILE_NOFOLLOW_DST)

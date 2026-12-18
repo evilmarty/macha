@@ -9,9 +9,11 @@ enum SupervisorAppLogsError: LocalizedError {
 
 actor SupervisorAppLogs {
     private let directory: URL
+    private let maxBytes: UInt64
+    private let generations: Int
     private var stores: [String: SupervisorLog] = [:]
 
-    init(directory: URL) throws {
+    init(directory: URL, maxBytes: UInt64 = 1_048_576, generations: Int = 3) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -19,6 +21,8 @@ actor SupervisorAppLogs {
         defer { close(fd) }
         try Self.requireSafeDirectory(fd)
         self.directory = directory
+        self.maxBytes = maxBytes
+        self.generations = generations
     }
 
     func store(for slug: String) throws -> SupervisorLog {
@@ -33,7 +37,7 @@ actor SupervisorAppLogs {
         guard root >= 0 else { throw Self.posixError() }
         defer { close(root) }
         try Self.requireSafeDirectory(root)
-        let store = try SupervisorLog(directory: directory, appSlug: slug)
+        let store = try SupervisorLog(directory: directory, appSlug: slug, maxBytes: maxBytes, generations: generations)
         stores[slug] = store
         return store
     }

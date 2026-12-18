@@ -97,7 +97,7 @@ final class SupervisorAppRegistryTests: XCTestCase {
     func testRejectsLinkedStateFile() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        try FileManager.default.createSymbolicLink(atPath: directory.appendingPathComponent("installed.json").path,
+        try FileManager.default.createSymbolicLink(atPath: directory.appendingPathComponent("installed.plist").path,
                                                    withDestinationPath: "/dev/null")
         XCTAssertThrowsError(try SupervisorAppRegistry(directory: directory))
     }

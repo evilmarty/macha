@@ -33,8 +33,7 @@ struct SupervisorBackupService: Sendable {
         let backups = SupervisorBackupCoordinator(jobs: jobs, notify: notify)
         let restores = SupervisorRestoreCoordinator(jobs: jobs, attention: restoreNeedsAttention, notify: notify)
         let runs = directory.appendingPathComponent("runs", isDirectory: true)
-        let ssl = config.lastPathComponent == "homeassistant"
-            ? directory.appendingPathComponent("config/.macha-ssl", isDirectory: true) : nil
+        let ssl = directory.appendingPathComponent("ssl", isDirectory: true)
         let importer = SupervisorBackupImporter(
             jobs: jobs, storage: storage, maxArchiveBytes: limits.archiveBytes,
             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs, errors: errors

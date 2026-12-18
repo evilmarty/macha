@@ -17,7 +17,10 @@ final class SupervisorRestoreJournalTests: XCTestCase {
         XCTAssertEqual(try reopened.inspect(), .swapped(fixture.job))
         XCTAssertEqual(try String(contentsOf: fixture.live.appendingPathComponent("marker"), encoding: .utf8), "restored")
         XCTAssertEqual(try String(contentsOf: fixture.candidate.appendingPathComponent("marker"), encoding: .utf8), "original")
-        XCTAssertThrowsError(try reopened.commit(job: fixture.job))
+        try reopened.commit(job: fixture.job)
+        XCTAssertEqual(try reopened.inspect(), .swapped(fixture.job))
+        XCTAssertEqual(try String(contentsOf: fixture.live.appendingPathComponent("marker"), encoding: .utf8), "restored")
+        XCTAssertEqual(try String(contentsOf: fixture.candidate.appendingPathComponent("marker"), encoding: .utf8), "original")
         XCTAssertThrowsError(try reopened.prepare(job: fixture.job))
     }
 
@@ -202,10 +205,10 @@ final class SupervisorRestoreJournalTests: XCTestCase {
     func testUnrecordedWorkspaceIsNotDeleted() throws {
         let fixture = try Fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let file = fixture.root.appendingPathComponent("restore-journal.json")
-        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let file = fixture.root.appendingPathComponent("restore-journal.plist")
+        var record = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any])
         record.removeValue(forKey: "parent")
-        try JSONSerialization.data(withJSONObject: record).write(to: file)
+        try PropertyListSerialization.data(fromPropertyList: record, format: .binary, options: 0).write(to: file)
         let journal = SupervisorRestoreJournal(directory: fixture.root)
         XCTAssertThrowsError(try journal.inspect())
         XCTAssertThrowsError(try journal.abort(job: fixture.restoreJob(state: .running)))
@@ -239,14 +242,17 @@ final class SupervisorRestoreJournalTests: XCTestCase {
             root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             live = root.appendingPathComponent("config")
             parent = root.appendingPathComponent("restore-\(job.uuidString.lowercased())")
-            candidate = parent.appendingPathComponent("candidate")
-            for directory in [root, live] {
+            candidate = parent.appendingPathComponent("candidate/homeassistant")
+            for directory in [root, live, root.appendingPathComponent("ssl")] {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                         attributes: [.posixPermissions: 0o700])
             }
             try Data("original".utf8).write(to: live.appendingPathComponent("marker"))
             try SupervisorRestoreJournal(directory: root).begin(job: job)
-            try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: false,
+            try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(at: parent.appendingPathComponent("candidate/.macha-ssl"),
+                                                    withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
             try Data("restored".utf8).write(to: candidate.appendingPathComponent("marker"))
         }
@@ -261,10 +267,10 @@ final class SupervisorRestoreJournalTests: XCTestCase {
         }
 
         func markPhase(_ phase: String) throws {
-            let file = root.appendingPathComponent("restore-journal.json")
-            var record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            let file = root.appendingPathComponent("restore-journal.plist")
+            var record = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any])
             record["phase"] = phase
-            try JSONSerialization.data(withJSONObject: record).write(to: file)
+            try PropertyListSerialization.data(fromPropertyList: record, format: .binary, options: 0).write(to: file)
         }
     }
 }

@@ -37,7 +37,7 @@ final class SupervisorGuestFenceTests: XCTestCase {
     func testInvalidOrLinkedRecordsFailClosed() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("supervisor-guests.json")
+        let file = directory.appendingPathComponent("supervisor-guests.plist")
         try Data("invalid".utf8).write(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         let fence = SupervisorGuestFence(directory: directory, boot: UUID())

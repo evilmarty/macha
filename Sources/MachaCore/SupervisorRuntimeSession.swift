@@ -13,6 +13,7 @@ actor SupervisorRuntimeSession {
     let storage: SupervisorBackupStorage
     let service: SupervisorBackupService
     let appRuntime: SupervisorAppRuntime
+    let store: ImageStore
     let socket: URL
     let coreSocket: URL
     let image: Image
@@ -27,7 +28,7 @@ actor SupervisorRuntimeSession {
 
     private init(jobs: SupervisorJobs, storage: SupervisorBackupStorage,
                  service: SupervisorBackupService, appRuntime: SupervisorAppRuntime,
-                 image: Image, snapshots: SnapshotManager,
+                 store: ImageStore, image: Image, snapshots: SnapshotManager,
                  kernel: Kernel, initfs: Mount, socketDirectory: URL,
                  transport: SupervisorHTTPTransport, coreProxy: SupervisorCoreAPIProxy,
                  ingress: SupervisorIngress) {
@@ -35,6 +36,7 @@ actor SupervisorRuntimeSession {
         self.storage = storage
         self.service = service
         self.appRuntime = appRuntime
+        self.store = store
         self.image = image
         self.snapshots = snapshots
         self.kernel = kernel
@@ -162,6 +164,7 @@ actor SupervisorRuntimeSession {
                 await service.router.response(to: request)
             }
             return SupervisorRuntimeSession(jobs: jobs, storage: storage, service: service, appRuntime: appRuntime,
+                                            store: store,
                                             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
                                             socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy,
                                             ingress: ingress)

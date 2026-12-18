@@ -103,7 +103,8 @@ private struct ActiveInstance {
     let id: String
     let rootfs: URL
     let container: LinuxContainer
-    var network: VmnetNetwork
+    var network: VmnetNetwork?
+    let guest: (any GuestRuntimeGuest)?
     var forwarder: PortForwarder?
     var discoveryRelay: MDNSRelay?
     var created = false
@@ -424,47 +425,95 @@ public actor MachaRuntime: SupervisorRuntime {
         }
         let runs = directory.appendingPathComponent("runs", isDirectory: true)
         let rootPath = runs.appendingPathComponent("\(UUID().uuidString).ext4")
-        let rootfs = try await session.snapshots.clone(session.image, to: rootPath)
-        var network: VmnetNetwork?
-        var networkID: String?
         do {
-            var guestNetwork = try VmnetNetwork()
-            let id = "macha-\(UUID().uuidString.lowercased())"
-            guard let interface = try guestNetwork.createInterface(id) else { throw RuntimeError.missingInterface }
-            network = guestNetwork
-            networkID = id
-            let guest = interface.ipv4Address.address.description
-            let gateway = guestNetwork.ipv4Gateway.description
-            let addresses = try hostPortOverride == nil ? localAddresses() : ["127.0.0.1"]
-            supervisorNetwork = (guest, gateway, String(describing: guestNetwork.subnet))
-            var config = LinuxContainer.Configuration()
-            config.process = LinuxProcessConfiguration(from: imageConfig)
-            config.process.environmentVariables = Self.restoreEnvironment(config.process.environmentVariables, job: restore)
-            try SupervisedCoreConfiguration.apply(to: &config, hostSocket: session.socket,
-                                                  coreHostSocket: session.coreSocket,
-                                                  gateway: gateway, imageDigest: ArchiveHelper.supportedImageDigest,
-                                                  initializing: initializing)
-            config.process.stdout = logs
-            config.process.stderr = logs
-            config.interfaces = [interface]
-            config.mounts.append(.share(source: try SupervisorConfigurationLayout.configuration(directory: directory).path,
-                                        destination: "/config"))
-            config.mounts.append(.share(source: directory.appendingPathComponent("ssl").path, destination: "/ssl"))
+            var mounts: [GuestMountSpecification] = [
+                .share(source: try SupervisorConfigurationLayout.configuration(directory: directory).path,
+                       destination: "/config"),
+                .share(source: directory.appendingPathComponent("ssl").path, destination: "/ssl")
+            ]
             for folder in [SupervisorAppMapping.Folder.share, .media] {
                 let source = try SupervisorSharedFolders.prepare(folder, in: directory)
-                config.mounts.append(.share(source: source.path, destination: "/\(folder.rawValue)"))
+                mounts.append(.share(source: source.path, destination: "/\(folder.rawValue)"))
             }
-            if let gateway = interface.ipv4Gateway { config.dns = DNS(nameservers: [gateway.description]) }
-            let vmm = VZVirtualMachineManager(kernel: session.kernel, initialFilesystem: session.initfs)
-            let container = try LinuxContainer(id, rootfs: rootfs, vmm: vmm,
-                vm: VMResources(cpus: 4, memoryInBytes: 1024 * 1024 * 1024 + VMResources.guestMemoryOverhead),
-                configuration: config)
-            active = ActiveInstance(id: id, rootfs: rootPath, container: container, network: guestNetwork)
-            network = nil
-            networkID = nil
+            let restoreEnvironment = Self.restoreEnvironment(
+                LinuxProcessConfiguration(from: imageConfig).environmentVariables,
+                job: restore
+            )
+            var environment: [String: String] = [:]
+            for item in restoreEnvironment {
+                guard let separator = item.firstIndex(of: "=") else { continue }
+                let key = String(item[..<separator])
+                let value = String(item[item.index(after: separator)...])
+                if !key.isEmpty { environment[key] = value }
+            }
+            environment["SUPERVISOR"] = ""
+            environment["SUPERVISOR_SOCKET"] = SupervisedCoreConfiguration.supervisorSocket
+            environment["SUPERVISOR_CORE_API_SOCKET"] = SupervisedCoreConfiguration.coreSocket
+            environment["HA_DUPLICATE_LOG_FILE"] = "1"
+            environment["SETUP_PORT"] = "8123"
+            let runtime = ContainerGuestRuntime(
+                store: session.store,
+                snapshots: session.snapshots,
+                kernel: session.kernel,
+                initfs: session.initfs
+            )
+            let spec = GuestSpecification(
+                identifier: "macha-\(UUID().uuidString.lowercased())",
+                imageReference: session.image.reference,
+                imageDigest: session.image.digest,
+                runsDirectory: runs,
+                process: GuestProcessSpecification(
+                    arguments: [],
+                    environment: environment,
+                    hostname: "macha",
+                    useInit: false,
+                    dropNetAdmin: initializing,
+                    stdout: .writer { data in try self.logs.write(data) },
+                    stderr: .writer { data in try self.logs.write(data) }
+                ),
+                resources: GuestResources(
+                    cpus: 4,
+                    memoryBytes: 1024 * 1024 * 1024
+                ),
+                mounts: mounts,
+                sockets: [
+                    GuestSocketSpecification(
+                        source: session.socket,
+                        destination: URL(fileURLWithPath: SupervisedCoreConfiguration.supervisorSocket),
+                        direction: .into
+                    ),
+                    GuestSocketSpecification(
+                        source: URL(fileURLWithPath: SupervisedCoreConfiguration.coreSocket),
+                        destination: session.coreSocket,
+                        direction: .outOf
+                    )
+                ],
+                network: GuestNetworkSpecification(
+                    identifierPrefix: "macha",
+                    gatewayEnvironmentKey: "SUPERVISOR",
+                    isolated: initializing
+                )
+            )
+            let guestInstance = try await runtime.prepare(spec)
+            try await guestInstance.create()
+            try await guestInstance.start()
+            guard let container = await (guestInstance as? ContainerGuest)?.linuxContainer() else {
+                try await guestInstance.stop(graceful: false)
+                throw RuntimeError.imageConfiguration
+            }
+            active = ActiveInstance(id: spec.identifier, rootfs: rootPath, container: container,
+                                    network: nil, guest: guestInstance)
             active?.created = true
-            try await container.create()
+            active?.started = true
             try checkStartup(generation)
+            let guest = try await guestInstance.address()
+            guard let gatewayAddress = await (guestInstance as? ContainerGuest)?.gatewayAddress() else {
+                throw RuntimeError.missingInterface
+            }
+            let gateway = gatewayAddress
+            let addresses = try hostPortOverride == nil ? localAddresses() : ["127.0.0.1"]
+            let subnet = await (guestInstance as? ContainerGuest)?.subnetDescription() ?? ""
+            supervisorNetwork = (guest, gateway, subnet)
             if !initializing && hostPortOverride == nil {
                 do {
                     let relay = try MDNSRelay(gateway: gateway, guest: guest) { [weak self] message in
@@ -475,18 +524,15 @@ public actor MachaRuntime: SupervisorRuntime {
                     reportEvent?(.discoveryWarning("Network discovery is unavailable: \(error.localizedDescription)"))
                 }
             }
-            try await container.start()
-            active?.started = true
             try checkStartup(generation)
             return (guest, gateway, addresses)
         } catch {
-            if var network, let networkID {
-                try network.releaseInterface(networkID)
+            let original = error
+            do { try await stopActive(graceful: false) }
+            catch {
+                throw RuntimeError.cleanup("\(original.localizedDescription) Cleanup also failed: \(error.localizedDescription)")
             }
-            if active == nil {
-                try FileManager.default.removeItem(at: rootPath)
-            }
-            throw error
+            throw original
         }
     }
 
@@ -660,34 +706,55 @@ public actor MachaRuntime: SupervisorRuntime {
             _ = try await snapshots.unpack(image)
             try Task.checkCancellation()
             let rootPath = runs.appendingPathComponent("\(generation.uuidString).ext4")
-            let rootfs = try await snapshots.clone(image, to: rootPath)
-            try Task.checkCancellation()
-            let vmm = VZVirtualMachineManager(kernel: kernel, initialFilesystem: initfs)
-            var network = try VmnetNetwork()
-            let id = "macha-\(generation.uuidString.lowercased())"
-            guard let interface = try network.createInterface(id) else { throw RuntimeError.missingInterface }
-            let guest = interface.ipv4Address.address.description
-            let vmGateway = network.ipv4Gateway.description
-            let addresses = try localAddresses()
-            var config = LinuxContainer.Configuration()
-            config.process = LinuxProcessConfiguration(from: imageConfig)
-            config.process.environmentVariables = Self.restoreEnvironment(
-                config.process.environmentVariables, job: job
+            let environment = Self.restoreEnvironment(
+                LinuxProcessConfiguration(from: imageConfig).environmentVariables,
+                job: job
             )
-            config.process.stdout = logs
-            config.process.stderr = logs
-            config.interfaces = [interface]
-            config.mounts.append(.share(source: configDir.path, destination: "/config"))
-            if let gateway = interface.ipv4Gateway {
-                config.dns = DNS(nameservers: [gateway.description])
+            var environmentMap: [String: String] = [:]
+            for item in environment {
+                guard let separator = item.firstIndex(of: "=") else { continue }
+                let key = String(item[..<separator])
+                let value = String(item[item.index(after: separator)...])
+                if !key.isEmpty { environmentMap[key] = value }
             }
-            let container = try LinuxContainer(id, rootfs: rootfs, vmm: vmm,
-                vm: VMResources(cpus: 4, memoryInBytes: 1024 * 1024 * 1024 + VMResources.guestMemoryOverhead),
-                configuration: config)
-            active = ActiveInstance(id: id, rootfs: rootPath, container: container,
-                                    network: network)
+            let runtime = ContainerGuestRuntime(
+                store: store,
+                snapshots: snapshots,
+                kernel: kernel,
+                initfs: initfs
+            )
+            let spec = GuestSpecification(
+                identifier: "macha-\(generation.uuidString.lowercased())",
+                imageReference: image.reference,
+                imageDigest: image.digest,
+                runsDirectory: runs,
+                process: GuestProcessSpecification(
+                    arguments: [],
+                    environment: environmentMap,
+                    hostname: "macha",
+                    useInit: false,
+                    stdout: .writer { data in try self.logs.write(data) },
+                    stderr: .writer { data in try self.logs.write(data) }
+                ),
+                resources: GuestResources(
+                    cpus: 4,
+                    memoryBytes: 1024 * 1024 * 1024
+                ),
+                mounts: [.share(source: configDir.path, destination: "/config")],
+                network: GuestNetworkSpecification(identifierPrefix: "macha")
+            )
+            let guestInstance = try await runtime.prepare(spec)
+            try await guestInstance.create()
+            try await guestInstance.start()
+            let guest = try await guestInstance.address()
+            guard let vmGateway = await (guestInstance as? ContainerGuest)?.gatewayAddress(),
+                  let container = await (guestInstance as? ContainerGuest)?.linuxContainer() else {
+                throw RuntimeError.missingInterface
+            }
+            let addresses = try localAddresses()
+            active = ActiveInstance(id: spec.identifier, rootfs: rootPath, container: container,
+                                    network: nil, guest: guestInstance)
             report(.progress("Starting Core"))
-            try await container.create()
             active?.created = true
             try checkStartup(generation)
             do {
@@ -698,7 +765,6 @@ public actor MachaRuntime: SupervisorRuntime {
             } catch {
                 report(.discoveryWarning("Network discovery is unavailable: \(error.localizedDescription)"))
             }
-            try await container.start()
             active?.started = true
             try checkStartup(generation)
             watcher = Task { [weak self] in
@@ -815,7 +881,7 @@ public actor MachaRuntime: SupervisorRuntime {
     private static func cleanup(
         _ original: ActiveInstance, graceful: Bool, requireSuccessfulExit: Bool = false
     ) async throws {
-        var instance = original
+        let instance = original
         var failures: [String] = []
         do { try await instance.forwarder?.stop() }
         catch { failures.append("Forwarder cleanup failed: \(error.localizedDescription)") }
@@ -832,17 +898,22 @@ public actor MachaRuntime: SupervisorRuntime {
                     failures.append("Graceful Core shutdown failed: \(error.localizedDescription)")
                 }
             }
-            do {
-                try await instance.container.stop()
-            } catch {
-                failures.append("VM cleanup failed: \(error.localizedDescription)")
+            if let guest = instance.guest {
+                do { try await guest.stop(graceful: false) }
+                catch { failures.append("Guest cleanup failed: \(error.localizedDescription)") }
+            } else {
+                do { try await instance.container.stop() }
+                catch { failures.append("VM cleanup failed: \(error.localizedDescription)") }
             }
         }
-        do { try instance.network.releaseInterface(instance.id) }
-        catch { failures.append("Network cleanup failed: \(error.localizedDescription)") }
-        if failures.isEmpty {
-            do { try FileManager.default.removeItem(at: instance.rootfs) }
-            catch { failures.append("Temporary filesystem cleanup failed: \(error.localizedDescription)") }
+        if instance.guest == nil, let networkValue = instance.network {
+            var network = networkValue
+            do { try network.releaseInterface(instance.id) }
+            catch { failures.append("Network cleanup failed: \(error.localizedDescription)") }
+            if failures.isEmpty {
+                do { try FileManager.default.removeItem(at: instance.rootfs) }
+                catch { failures.append("Temporary filesystem cleanup failed: \(error.localizedDescription)") }
+            }
         }
         if !failures.isEmpty { throw RuntimeError.cleanup(failures.joined(separator: " ")) }
     }

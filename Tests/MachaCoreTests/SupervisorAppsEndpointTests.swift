@@ -6,6 +6,9 @@ private actor EndpointAppGuest: SupervisorAppGuest {
     private var continuation: CheckedContinuation<Int32, any Error>?
     private var finished = false
 
+    func create() async throws {}
+    func start() async throws {}
+
     func wait() async throws -> Int32 {
         if finished { return 0 }
         return try await withCheckedThrowingContinuation { continuation = $0 }

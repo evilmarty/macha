@@ -42,6 +42,8 @@ struct SupervisorAppVMFactory: Sendable {
         let guest = SupervisorAppVM()
         do {
             try await guest.prepare(record, data: data, factory: self)
+            try await guest.create()
+            try await guest.start()
             return guest
         } catch {
             let original = error
@@ -75,6 +77,11 @@ private actor SupervisorAppVM: SupervisorAppGuest {
     private var created = false
     private var started = false
     private var stopping = false
+    private var startRecord: SupervisorAppRecord?
+    private var startFactory: SupervisorAppVMFactory?
+    private var startHost: String?
+    private var startPort: Int?
+    private var startToken: String?
 
     func prepare(_ record: SupervisorAppRecord, data: URL, factory: SupervisorAppVMFactory) async throws {
         report = factory.report
@@ -234,33 +241,67 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 throw original
             }
         }
-        gateway = try await SupervisorAppGateway.start(
-            host: host, port: port, guest: address, token: token, slug: record.slug,
-            supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole ?? .default,
-            homeAssistantAPI: record.homeAssistantAPI,
-            coreSocket: factory.coreSocket,
-            coreHandler: factory.coreHandler, selfInfoHandler: { _ in await factory.selfInfo(record) },
-            selfOptionsHandler: { _ in await factory.selfOptions(record) },
-            handler: factory.handler
-        )
-        try await reserved.stop()
-        reservation = nil
-        try await container.start()
-        started = true
-        let addresses = record.ports.isEmpty ? [] : try localAddresses()
-        for port in record.ports {
-            guard let hostPort = NWEndpoint.Port(rawValue: port.host),
-                  let guestPort = NWEndpoint.Port(rawValue: port.guest) else {
-                throw SupervisorAppRegistryError.invalidRecord
-            }
-            let forwarder = PortForwarder(addresses: addresses, port: hostPort)
-            forwarders.append(forwarder)
-            try await forwarder.start(guest: address, guestPort: guestPort) { [weak self] message in
-                Task { await self?.forwardingFailed(message) }
-            }
-            if let forwardingFailure { throw RuntimeError.startup(forwardingFailure) }
+        startRecord = record
+        startFactory = factory
+        startHost = host
+        startPort = port
+        startToken = token
+    }
+
+    func create() async throws {
+        guard !stopping else { throw SupervisorAppRuntimeError.busy }
+        guard let container else { throw SupervisorAppRuntimeError.unavailable }
+        if created { return }
+        try await container.create()
+        created = true
+    }
+
+    func start() async throws {
+        guard !stopping else { throw SupervisorAppRuntimeError.busy }
+        guard created, !started, let container else { throw SupervisorAppRuntimeError.notRunning }
+        guard let record = startRecord, let factory = startFactory,
+              let host = startHost, let port = startPort, let token = startToken,
+              let address = guestAddress else {
+            throw SupervisorAppRuntimeError.unavailable
         }
-        try Task.checkCancellation()
+        do {
+            gateway = try await SupervisorAppGateway.start(
+                host: host, port: port, guest: address, token: token, slug: record.slug,
+                supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole ?? .default,
+                homeAssistantAPI: record.homeAssistantAPI,
+                coreSocket: factory.coreSocket,
+                coreHandler: factory.coreHandler, selfInfoHandler: { _ in await factory.selfInfo(record) },
+                selfOptionsHandler: { _ in await factory.selfOptions(record) },
+                handler: factory.handler
+            )
+            if let reservation {
+                try await reservation.stop()
+                self.reservation = nil
+            }
+            try await container.start()
+            started = true
+            let addresses = record.ports.isEmpty ? [] : try localAddresses()
+            for port in record.ports {
+                guard let hostPort = NWEndpoint.Port(rawValue: port.host),
+                      let guestPort = NWEndpoint.Port(rawValue: port.guest) else {
+                    throw SupervisorAppRegistryError.invalidRecord
+                }
+                let forwarder = PortForwarder(addresses: addresses, port: hostPort)
+                forwarders.append(forwarder)
+                try await forwarder.start(guest: address, guestPort: guestPort) { [weak self] message in
+                    Task { await self?.forwardingFailed(message) }
+                }
+                if let forwardingFailure { throw RuntimeError.startup(forwardingFailure) }
+            }
+            try Task.checkCancellation()
+        } catch {
+            let original = error
+            do { try await stop(graceful: false) }
+            catch { throw SupervisorAppRuntimeError.cleanup(
+                "\(original.localizedDescription); \(error.localizedDescription)"
+            ) }
+            throw original
+        }
     }
 
     func wait() async throws -> Int32 {

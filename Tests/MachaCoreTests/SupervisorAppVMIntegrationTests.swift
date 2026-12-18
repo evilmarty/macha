@@ -15,6 +15,27 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         func close() throws {}
     }
 
+    func testFreshSupervisedBootstrap() async throws {
+        guard let parent = ProcessInfo.processInfo.environment["MACHA_FRESH_BOOT_TEST_DIR"] else {
+            throw XCTSkip("Set MACHA_FRESH_BOOT_TEST_DIR to a disposable empty installation directory.")
+        }
+        let directory = URL(fileURLWithPath: parent, isDirectory: true)
+        let runtime = try MachaRuntime(directory: directory, supervisedActivation: true, hostPortOverride: 18123)
+        guard try SupervisorSetup.prepare(directory: directory) == .initialize else {
+            throw RuntimeError.startup("The first-boot test requires a fresh installation directory.")
+        }
+        do {
+            _ = try await runtime.start(report: { _ in })
+            XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .ready)
+            try await Self.stopWhenAvailable(runtime)
+        } catch {
+            let original = error
+            do { try await Self.stopWhenAvailable(runtime) }
+            catch { throw RuntimeError.cleanup("\(original.localizedDescription); test cleanup failed: \(error.localizedDescription)") }
+            throw original
+        }
+    }
+
     func testExistingSupervisedInstanceStartsWithSharedFolders() async throws {
         guard let path = ProcessInfo.processInfo.environment["MACHA_SUPERVISED_TEST_DIR"] else {
             throw XCTSkip("Set MACHA_SUPERVISED_TEST_DIR to test an existing supervised installation.")

@@ -1,6 +1,8 @@
 import Foundation
 
 protocol SupervisorAppGuest: Sendable {
+    func create() async throws
+    func start() async throws
     func wait() async throws -> Int32
     func stop(graceful: Bool) async throws
     func address() async throws -> String

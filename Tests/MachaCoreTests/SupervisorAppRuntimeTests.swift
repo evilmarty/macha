@@ -10,6 +10,9 @@ private actor AppTestGuest: SupervisorAppGuest {
 
     init(failStop: Bool = false) { self.failStop = failStop }
 
+    func create() async throws {}
+    func start() async throws {}
+
     func wait() async throws -> Int32 {
         if let exitStatus { return exitStatus }
         return try await withCheckedThrowingContinuation { continuation = $0 }
@@ -107,6 +110,34 @@ private final class AppReports: @unchecked Sendable {
 }
 
 final class SupervisorAppRuntimeTests: XCTestCase {
+    func testLaunchFailureMarksAppInterruptedAndBlocksUntilReconciled() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        try await registry.register(app())
+        let runtime = SupervisorAppRuntime(
+            registry: registry,
+            data: data,
+            launch: { _, _ in throw SupervisorAppRuntimeError.cleanup("launch failed") },
+            resolve: { _ in "sha256:" + String(repeating: "a", count: 64) },
+            report: { _ in }
+        )
+        try await runtime.activate()
+
+        do {
+            try await runtime.start("core_example")
+            XCTFail("Launch failure should be returned")
+        } catch SupervisorAppRuntimeError.cleanup {}
+
+        let saved = try await registry.get("core_example")
+        XCTAssertEqual(saved?.state, .interrupted)
+        do {
+            try await runtime.activate()
+            XCTFail("Cleanup failure should keep the runtime unavailable")
+        } catch SupervisorAppRuntimeError.unavailable {}
+    }
+
     func testExitDuringFailedUpdateIsStillReconciled() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

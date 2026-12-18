@@ -41,7 +41,9 @@ retrieves `ghcr.io/apple/containerization/vminit:0.60.1` and the official Home
 Assistant Core image. New installations use a pinned Core 2026.12.2 image for
 Supervisor compatibility. Existing installations continue using their existing
 Core image and do not automatically migrate to Supervisor. Restarting does not
-update the image.
+update the image. During initial Supervisor setup, Core's virtual network is
+isolated while its private Supervisor sockets remain available; Core then
+restarts with normal network access.
 
 ## Operation
 

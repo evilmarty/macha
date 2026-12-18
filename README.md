@@ -79,8 +79,10 @@ their source and reject other links. Temporary cloud-transfer copies expire
 after 48 hours.
 
 Apps use a separate VM and a 1 GiB persistent data volume per app. App output is
-available from each app's logs; Supervisor logs include lifecycle and job
-outcomes. App output and options may contain sensitive information.
+available in Home Assistant's app log viewer, including live output, and in
+`logs/<app-slug>.log` (rotated as `.log.1` and `.log.2`); Supervisor logs
+include lifecycle and job outcomes. App output and options may contain sensitive
+information.
 
 The runtime rejects apps that require unsupported capabilities such as host
 networking, device access, ingress, some mapped folders, or services. String and

@@ -79,7 +79,7 @@ actor SupervisorRuntimeSession {
         do {
             let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("apps/runtime"))
             let appData = try SupervisorAppData(directory: directory.appendingPathComponent("apps/data"))
-            let appLogs = try SupervisorAppLogs(directory: directory.appendingPathComponent("apps/logs"))
+            let appLogs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
             let appJobs = SupervisorAppJobs(jobs: jobs, notify: notify, report: { message in
                 do { try log.record(message) }
                 catch { NSLog("macha: unable to write app job log") }

@@ -2,8 +2,9 @@ import Containerization
 import Foundation
 
 public final class LogStore: Writer, @unchecked Sendable {
-    enum Kind: String {
+    enum Kind {
         case core, supervisor
+        case app(String)
     }
 
     private let lock = NSLock()
@@ -55,7 +56,16 @@ public final class LogStore: Writer, @unchecked Sendable {
     }
 
     private func path(_ generation: Int) -> URL {
-        directory.appendingPathComponent(generation == 0 ? "\(kind.rawValue).log" : "\(kind.rawValue).\(generation).log")
+        let name: String
+        switch kind {
+        case .core:
+            name = generation == 0 ? "core.log" : "core.\(generation).log"
+        case .supervisor:
+            name = generation == 0 ? "supervisor.log" : "supervisor.\(generation).log"
+        case .app(let slug):
+            name = generation == 0 ? "\(slug).log" : "\(slug).log.\(generation)"
+        }
+        return directory.appendingPathComponent(name)
     }
 
     public func write(_ data: Data) throws {
@@ -65,7 +75,11 @@ public final class LogStore: Writer, @unchecked Sendable {
         while !remaining.isEmpty {
             let current = path(0)
             if !FileManager.default.fileExists(atPath: current.path) {
-                let attributes: [FileAttributeKey: Any]? = kind == .supervisor ? [.posixPermissions: 0o600] : nil
+                let attributes: [FileAttributeKey: Any]?
+                switch kind {
+                case .core: attributes = nil
+                case .supervisor, .app: attributes = [.posixPermissions: 0o600]
+                }
                 guard FileManager.default.createFile(atPath: current.path, contents: nil, attributes: attributes) else {
                     throw CocoaError(.fileWriteUnknown)
                 }

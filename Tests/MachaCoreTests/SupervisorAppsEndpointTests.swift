@@ -85,6 +85,37 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let installed = try XCTUnwrap(listed["addons"] as? [[String: Any]])
         XCTAssertEqual(installed.first?["slug"] as? String, "core_example")
         XCTAssertEqual(installed.first?["state"] as? String, "stopped")
+        XCTAssertEqual(installed.first?["detached"] as? Bool, false)
+        let validate = await endpoint.response(to: request(
+            "/addons/core_example/options/validate", method: "POST", body: #"{"key":"preview"}"#
+        ))
+        XCTAssertEqual(validate.status, 200)
+        let validation = try XCTUnwrap(try data(validate)["data"] as? [String: Any])
+        XCTAssertEqual(validation["valid"] as? Bool, true)
+        XCTAssertEqual(validation["message"] as? String, "")
+        XCTAssertTrue(validation["pwned"] is NSNull)
+        let invalidValidation = await endpoint.response(to: request(
+            "/addons/core_example/options/validate", method: "POST", body: #"{"key":42}"#
+        ))
+        XCTAssertEqual(invalidValidation.status, 200)
+        let invalidResult = try XCTUnwrap(try data(invalidValidation)["data"] as? [String: Any])
+        XCTAssertEqual(invalidResult["valid"] as? Bool, false)
+        XCTAssertEqual(invalidResult["message"] as? String, "Invalid app option: key.")
+        let emptyValidation = await endpoint.response(to: request(
+            "/addons/core_example/options/validate", method: "POST", body: "{}"
+        ))
+        XCTAssertEqual(emptyValidation.status, 200)
+        XCTAssertEqual((try data(emptyValidation)["data"] as? [String: Any])?["valid"] as? Bool, true)
+        let malformedValidation = await endpoint.response(to: request(
+            "/addons/core_example/options/validate", method: "POST", body: "[]"
+        ))
+        XCTAssertEqual(malformedValidation.status, 400)
+        let missingValidation = await endpoint.response(to: request(
+            "/addons/core_missing/options/validate", method: "POST", body: "{}"
+        ))
+        XCTAssertEqual(missingValidation.status, 404)
+        let beforeOptions = try await registry.get("core_example")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: try XCTUnwrap(beforeOptions?.options)) as? [String: String], [:])
         let start = await endpoint.response(to: request("/addons/core_example/start", method: "POST"))
         XCTAssertEqual(start.status, 200)
         let options = await endpoint.response(to: request(
@@ -98,6 +129,8 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let detail = await endpoint.response(to: request("/addons/core_example/info"))
         let details = try XCTUnwrap(try data(detail)["data"] as? [String: Any])
         XCTAssertEqual(details["state"] as? String, "started")
+        XCTAssertNotNil(details["rating"] as? Int)
+        XCTAssertEqual(details["hassio_role"] as? String, "default")
         XCTAssertEqual((details["options"] as? [String: String])?["key"], "value")
         let savedRecord = try await registry.get("core_example")
         let currentRecord = try XCTUnwrap(savedRecord)
@@ -121,6 +154,16 @@ final class SupervisorAppsEndpointTests: XCTestCase {
             "/addons/core_example/options", method: "POST", body: #"{"options":{"key":"value"}}"#
         ))
         XCTAssertEqual(currentOptions.status, 200)
+        let currentValidation = await endpoint.response(to: request(
+            "/addons/core_example/options/validate", method: "POST", body: "{}"
+        ))
+        XCTAssertEqual(currentValidation.status, 200)
+        XCTAssertEqual((try data(currentValidation)["data"] as? [String: Any])?["valid"] as? Bool, true)
+        let changedSchemaValidation = await endpoint.response(to: request(
+            "/addons/core_example/options/validate", method: "POST", body: #"{"key":42}"#
+        ))
+        XCTAssertEqual(changedSchemaValidation.status, 200)
+        XCTAssertEqual((try data(changedSchemaValidation)["data"] as? [String: Any])?["valid"] as? Bool, false)
         let incompatible = await endpoint.response(to: request("/store/addons/core_example/update", method: "POST"))
         XCTAssertEqual(incompatible.status, 400)
         try Data("""
@@ -144,6 +187,28 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let output = await endpoint.response(to: request("/addons/core_example/logs"))
         guard case .data(let bytes) = output.body else { return XCTFail("Expected log data") }
         XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "app output\n")
+        let follow = await endpoint.response(to: request("/addons/core_example/logs/follow?lines=100"))
+        XCTAssertEqual(follow.status, 200)
+        guard case .stream(let stream) = follow.body else { return XCTFail("Expected app log stream") }
+        var iterator = stream.makeAsyncIterator()
+        let initial = try await iterator.next()
+        XCTAssertEqual(initial, Data("app output\n".utf8))
+        try store.write(Data("new output\n".utf8))
+        let next = try await iterator.next()
+        XCTAssertEqual(next, Data("new output\n".utf8))
+        let latest = await endpoint.response(to: request("/addons/core_example/logs/latest?lines=2"))
+        XCTAssertEqual(latest.status, 200)
+        guard case .data(let latestBytes) = latest.body else { return XCTFail("Expected latest log data") }
+        XCTAssertEqual(String(decoding: latestBytes, as: UTF8.self), "app output\nnew output\n")
+        let cursor = try XCTUnwrap(follow.headers["x-first-cursor"])
+        let ranged = await endpoint.response(to: SupervisorHTTPRequest(
+            method: "GET", target: "/addons/core_example/logs", range: "entries=\(cursor):1:1", body: Data()
+        ))
+        XCTAssertEqual(ranged.status, 200)
+        guard case .data(let rangedBytes) = ranged.body else { return XCTFail("Expected paged log data") }
+        XCTAssertEqual(String(decoding: rangedBytes, as: UTF8.self), "new output\n")
+        let badQuery = await endpoint.response(to: request("/addons/core_example/logs?invalid=1"))
+        XCTAssertEqual(badQuery.status, 400)
         let uninstall = await endpoint.response(to: request(
             "/addons/core_example/uninstall", method: "POST", body: #"{"remove_config":true}"#
         ))

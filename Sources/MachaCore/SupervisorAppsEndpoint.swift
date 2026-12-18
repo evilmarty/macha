@@ -81,12 +81,13 @@ actor SupervisorAppsEndpoint {
                 value[key] = config[key] as? Bool ?? false
             }
             value["detached"] = false
-            value["hassio_role"] = config["hassio_role"] ?? NSNull()
+            value["hassio_role"] = config["hassio_role"] as? String ?? "default"
             value["long_description"] = file("README.md").flatMap {
                 (try? SupervisorAppsEndpoint.readFile($0, limit: 1_048_576))
                     .flatMap { String(data: $0, encoding: .utf8) }
             } ?? NSNull()
-            value["rating"] = config["rating"] ?? NSNull()
+            // Macha does not implement Supervisor's security rating; do not imply a higher rating.
+            value["rating"] = 1
             value["signed"] = false
             return value
         }
@@ -160,11 +161,19 @@ actor SupervisorAppsEndpoint {
 
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard let url = URLComponents(string: request.target), url.scheme == nil, url.host == nil,
-              url.percentEncodedPath == url.path, url.query == nil else {
+              url.percentEncodedPath == url.path else {
             return .error(400, "Invalid app request")
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let isAppLog = (parts.count == 3 || parts.count == 4) &&
+            parts[0] == "addons" && parts[2] == "logs" &&
+            (parts.count == 3 || ["latest", "follow"].contains(parts[3]))
+        guard url.query == nil || isAppLog else { return .error(400, "Invalid app request") }
         do {
+            if parts.count == 4, parts[0] == "addons", parts[2] == "options", parts[3] == "validate" {
+                guard request.method == "POST" else { return .error(405, "Method not allowed") }
+                return try await validateOptions(request, slug: parts[1])
+            }
             if request.method == "POST", parts.count == 3, parts[0] == "addons",
                ["install", "update", "uninstall", "start", "stop", "restart", "options"].contains(parts[2]) {
                 return await operation(parts[2], slug: parts[1], request: request)
@@ -186,16 +195,20 @@ actor SupervisorAppsEndpoint {
                 }
                 return try json(["result": "ok", "data": ["addons": models]])
             }
-            if parts.count == 3, parts[0] == "addons", parts[2] == "logs" {
-                guard request.method == "GET", validRead(request) else {
+            if isAppLog {
+                let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
+                guard request.method == "GET", request.upload == nil,
+                      request.body.isEmpty || emptyObject else {
                     return .error(400, "Invalid app log request")
                 }
-                guard let runtime, let appLogs,
+                guard SupervisorAppRecord.validSlug(parts[1]), let runtime, let appLogs,
                       try await runtime.registry.get(parts[1]) != nil else {
                     return .error(404, "App not found")
                 }
                 let store = try await appLogs.store(for: parts[1])
-                return SupervisorHTTPResponse(status: 200, contentType: "text/plain", body: try store.readData())
+                return SupervisorLogEndpoint(log: store).response(
+                    to: request, logPath: "/addons/\(parts[1])/logs", defaultLines: nil
+                )
             }
             if parts.count == 3, parts[0] == "addons",
                ["info", "icon", "logo", "documentation", "changelog"].contains(parts[2]) {
@@ -302,6 +315,8 @@ actor SupervisorAppsEndpoint {
                 }
             }
             return .error(503, "App operation is not available")
+        } catch let error as SupervisorAppLogsError {
+            return .error(409, error.localizedDescription)
         } catch let error as SupervisorAppsError {
             if case .invalidRepository = error {
                 return .error(400, error.localizedDescription)
@@ -349,6 +364,7 @@ actor SupervisorAppsEndpoint {
             "icon": false, "logo": false
         ]
         value["state"] = state(record)
+        value["detached"] = app == nil
         return value
     }
 
@@ -357,9 +373,28 @@ actor SupervisorAppsEndpoint {
         for (key, item) in storeModel(app, record: record) { value[key] = item }
         value["state"] = state(record)
         value["boot"] = "manual"
+        value["boot_config"] = "manual_only"
         value["auto_update"] = false
         value["watchdog"] = false
         value["protected"] = true
+        value["machine"] = app.config["machine"] as? [String] ?? []
+        value["network_description"] = app.config["ports_description"] as? [String: String] ?? [:]
+        for key in ["host_ipc", "host_uts", "host_dbus", "stdin", "gpio", "usb", "uart",
+                    "kernel_modules", "devicetree", "udev", "video", "audio"] {
+            value[key] = app.config[key] as? Bool ?? false
+        }
+        for key in ["privileged", "services", "discovery", "devices"] {
+            value[key] = app.config[key] as? [String] ?? []
+        }
+        value["translations"] = [:] as [String: Any]
+        value["ingress_entry"] = NSNull()
+        value["ingress_url"] = NSNull()
+        value["ingress_port"] = NSNull()
+        value["ingress_panel"] = false
+        value["audio_input"] = NSNull()
+        value["audio_output"] = NSNull()
+        value["ip_address"] = "0.0.0.0"
+        value["log_format"] = "plain"
         value["startup"] = app.config["startup"] as? String ?? "application"
         value["webui"] = app.config["webui"] as? String ?? NSNull() as Any
         value["operation"] = NSNull()
@@ -461,19 +496,8 @@ actor SupervisorAppsEndpoint {
                       JSONSerialization.isValidJSONObject(options) else {
                     return .error(400, "Unsupported app configuration")
                 }
-                let schema: [String: Any]
-                if let storedSchema = existing.optionsSchema {
-                    guard let parsed = try JSONSerialization.jsonObject(with: storedSchema) as? [String: Any] else {
-                        throw SupervisorAppRegistryError.invalidRecord
-                    }
-                    schema = parsed
-                } else {
-                    guard let app = try await loadApps().first(where: { $0.slug == slug }),
-                          app.config["version"] as? String == existing.version,
-                          let parsed = app.config["schema"] as? [String: Any] else {
-                        return .error(400, "App options schema is unavailable")
-                    }
-                    schema = parsed
+                guard let schema = try await optionsSchema(for: existing) else {
+                    return .error(400, "App options schema is unavailable")
                 }
                 try SupervisorAppOptions.validate(options, schema: schema)
                 let data = try JSONSerialization.data(withJSONObject: options, options: [.sortedKeys])
@@ -483,6 +507,7 @@ actor SupervisorAppsEndpoint {
             default:
                 return .error(404, "App operation is not available")
             }
+
             let (job, task) = try await appJobs.start(kind, slug: slug, operation: work)
             if background {
                 let id = job.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -503,6 +528,8 @@ actor SupervisorAppsEndpoint {
             return .error(400, error.localizedDescription)
         } catch let error as SupervisorAppOptionsError {
             return .error(400, error.localizedDescription)
+        } catch let error as SupervisorAppLogsError {
+            return .error(409, error.localizedDescription)
         } catch SupervisorAppRuntimeError.unavailable {
             return .error(503, "App runtime is unavailable")
         } catch SupervisorAppRuntimeError.busy {
@@ -516,6 +543,57 @@ actor SupervisorAppsEndpoint {
         } catch {
             NSLog("macha: app operation failed")
             return .error(500, "App operation failed")
+        }
+    }
+
+    private func optionsSchema(for record: SupervisorAppRecord) async throws -> [String: Any]? {
+        if let storedSchema = record.optionsSchema {
+            guard let schema = try JSONSerialization.jsonObject(with: storedSchema) as? [String: Any] else {
+                throw SupervisorAppRegistryError.invalidRecord
+            }
+            return schema
+        }
+        guard let app = try await loadApps().first(where: { $0.slug == record.slug }),
+              app.config["version"] as? String == record.version else { return nil }
+        return app.config["schema"] as? [String: Any]
+    }
+
+    private func validateOptions(_ request: SupervisorHTTPRequest, slug: String) async throws -> SupervisorHTTPResponse {
+        guard SupervisorAppRecord.validSlug(slug), validPost(request) else {
+            return .error(400, "Invalid app request")
+        }
+        guard let runtime else { return .error(503, "App runtime is unavailable") }
+        guard let record = try await runtime.registry.get(slug) else { return .error(404, "App not found") }
+        let submitted: [String: Any]
+        if request.body.isEmpty {
+            submitted = [:]
+        } else if let parsed = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] {
+            submitted = parsed
+        } else {
+            return .error(400, "Invalid app request")
+        }
+        guard let schema = try await optionsSchema(for: record) else {
+            return .error(400, "App options schema is unavailable")
+        }
+        let options: [String: Any]
+        if submitted.isEmpty {
+            guard let saved = try JSONSerialization.jsonObject(with: record.options) as? [String: Any] else {
+                throw SupervisorAppRegistryError.invalidRecord
+            }
+            options = saved
+        } else {
+            options = submitted
+        }
+        do {
+            try SupervisorAppOptions.validate(options, schema: schema)
+            return try json(["result": "ok", "data": ["valid": true, "message": "", "pwned": NSNull()]])
+        } catch let error as SupervisorAppOptionsError {
+            guard case .unsupported = error else {
+                return try json(["result": "ok", "data": [
+                    "valid": false, "message": error.localizedDescription, "pwned": NSNull()
+                ]])
+            }
+            return .error(400, "The app options schema uses an unsupported type.")
         }
     }
 

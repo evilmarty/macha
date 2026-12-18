@@ -3,7 +3,8 @@ import Foundation
 struct SupervisorLogEndpoint: Sendable {
     let log: SupervisorLog
 
-    func response(to request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, logPath: String = "/supervisor/logs",
+                  defaultLines: Int? = 100) -> SupervisorHTTPResponse {
         guard request.method == "GET" else {
             return .error(405, "Method not allowed")
         }
@@ -14,8 +15,8 @@ struct SupervisorLogEndpoint: Sendable {
         }
         let follow: Bool
         switch url.path {
-        case "/supervisor/logs", "/supervisor/logs/latest": follow = false
-        case "/supervisor/logs/follow": follow = true
+        case logPath, "\(logPath)/latest": follow = false
+        case "\(logPath)/follow": follow = true
         default: return .error(404, "Not found")
         }
         let items = url.queryItems ?? []
@@ -27,7 +28,7 @@ struct SupervisorLogEndpoint: Sendable {
         let lines = linesItem.map { max(2, Int($0.value ?? "") ?? 100) }
         do {
             let selection = try log.query(range: linesItem == nil ? request.range : nil,
-                                          lines: lines ?? (request.range == nil ? 100 : nil),
+                                          lines: lines ?? (request.range == nil ? defaultLines : nil),
                                           follow: follow)
             var headers = ["x-accel-buffering": "no"]
             if let cursor = selection.cursor { headers["x-first-cursor"] = cursor }

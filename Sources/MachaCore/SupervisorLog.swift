@@ -1,3 +1,4 @@
+import Containerization
 import Foundation
 
 enum SupervisorLogError: Error {
@@ -7,7 +8,7 @@ enum SupervisorLogError: Error {
     case changedExternally
 }
 
-public final class SupervisorLog: @unchecked Sendable {
+public final class SupervisorLog: Writer, @unchecked Sendable {
     private let lock = NSLock()
     private let store: LogStore
     private let epoch = UUID().uuidString.lowercased()
@@ -15,15 +16,26 @@ public final class SupervisorLog: @unchecked Sendable {
     private var baseOffset: UInt64 = 0
     private var subscribers: [UUID: AsyncThrowingStream<Data, Error>.Continuation] = [:]
 
-    public init(directory: URL, maxBytes: UInt64 = 1_048_576, generations: Int = 3) throws {
+    public convenience init(directory: URL, maxBytes: UInt64 = 1_048_576, generations: Int = 3) throws {
+        try self.init(directory: directory, maxBytes: maxBytes, generations: generations, kind: .supervisor)
+    }
+
+    convenience init(directory: URL, appSlug: String) throws {
+        try self.init(directory: directory, maxBytes: 1_048_576, generations: 3, kind: .app(appSlug))
+    }
+
+    private init(directory: URL, maxBytes: UInt64, generations: Int, kind: LogStore.Kind) throws {
         store = try LogStore(directory: directory, maxBytes: maxBytes, generations: generations,
                              output: { _ in }, fileOutput: { _ in }, fileError: { _ in },
-                             followFile: false, kind: .supervisor)
+                             followFile: false, kind: kind)
         contents = try store.readData()
     }
 
     public func record(_ message: String) throws {
-        let data = Data("\(Date().ISO8601Format()) \(message)\n".utf8)
+        try write(Data("\(Date().ISO8601Format()) \(message)\n".utf8))
+    }
+
+    public func write(_ data: Data) throws {
         var overflowed: [AsyncThrowingStream<Data, Error>.Continuation] = []
         lock.lock()
         do {
@@ -49,6 +61,10 @@ public final class SupervisorLog: @unchecked Sendable {
         for continuation in overflowed {
             continuation.finish(throwing: SupervisorLogError.slowConsumer)
         }
+    }
+
+    public func close() throws {
+        try store.close()
     }
 
     public func read() throws -> String {

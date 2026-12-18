@@ -3,11 +3,13 @@ import Foundation
 
 enum SupervisorAppOptionsError: LocalizedError {
     case invalid
+    case invalidOption(String)
     case unsupported
 
     var errorDescription: String? {
         switch self {
         case .invalid: "The app options do not match its schema."
+        case .invalidOption(let path): "Invalid app option: \(path)."
         case .unsupported: "The app options schema uses an unsupported type."
         }
     }
@@ -73,12 +75,22 @@ enum SupervisorAppOptions {
 
     private static func validateMap(_ value: [String: Any], schema: [String: Any]) throws {
         guard Set(value.keys).isSubset(of: Set(schema.keys)) else { throw SupervisorAppOptionsError.invalid }
-        for (key, specification) in schema {
+        for key in schema.keys.sorted() {
+            guard let specification = schema[key] else { continue }
+            let safeKey = !key.isEmpty && key.utf8.count <= 128 && key.utf8.allSatisfy {
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 95 || $0 == 45
+            }
             guard let item = value[key] else {
                 if optional(specification) { continue }
-                throw SupervisorAppOptionsError.invalid
+                throw safeKey ? SupervisorAppOptionsError.invalidOption(key) : .invalid
             }
-            try validateValue(item, specification: specification)
+            do {
+                try validateValue(item, specification: specification)
+            } catch SupervisorAppOptionsError.invalid {
+                throw safeKey ? SupervisorAppOptionsError.invalidOption(key) : .invalid
+            } catch SupervisorAppOptionsError.invalidOption(let child) {
+                throw safeKey ? SupervisorAppOptionsError.invalidOption("\(key).\(child)") : .invalid
+            }
         }
     }
 

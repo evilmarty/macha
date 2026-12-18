@@ -1,9 +1,15 @@
 import Darwin
 import Foundation
 
+enum SupervisorAppLogsError: LocalizedError {
+    case reservedName
+
+    var errorDescription: String? { "The app's log name conflicts with a system log." }
+}
+
 actor SupervisorAppLogs {
     private let directory: URL
-    private var stores: [String: LogStore] = [:]
+    private var stores: [String: SupervisorLog] = [:]
 
     init(directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -11,34 +17,32 @@ actor SupervisorAppLogs {
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw Self.posixError() }
         defer { close(fd) }
-        try Self.requirePrivate(fd)
+        try Self.requireSafeDirectory(fd)
         self.directory = directory
     }
 
-    func store(for slug: String) throws -> LogStore {
+    func store(for slug: String) throws -> SupervisorLog {
         guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppRegistryError.invalidRecord }
+        let parts = slug.split(separator: ".", omittingEmptySubsequences: false)
+        if ["core", "supervisor"].contains(String(parts[0])),
+           parts.count == 1 || (parts.count == 2 && !parts[1].isEmpty && parts[1].allSatisfy(\.isNumber)) {
+            throw SupervisorAppLogsError.reservedName
+        }
         if let store = stores[slug] { return store }
         let root = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard root >= 0 else { throw Self.posixError() }
         defer { close(root) }
-        try Self.requirePrivate(root)
-        if mkdirat(root, slug, 0o700) != 0 && errno != EEXIST { throw Self.posixError() }
-        let app = openat(root, slug, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard app >= 0 else { throw Self.posixError() }
-        defer { close(app) }
-        try Self.requirePrivate(app)
-        let store = try LogStore(directory: directory.appendingPathComponent(slug),
-                                 output: { _ in }, fileOutput: { _ in }, fileError: { _ in },
-                                 followFile: false, kind: .supervisor)
+        try Self.requireSafeDirectory(root)
+        let store = try SupervisorLog(directory: directory, appSlug: slug)
         stores[slug] = store
         return store
     }
 
-    private static func requirePrivate(_ fd: Int32) throws {
+    private static func requireSafeDirectory(_ fd: Int32) throws {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw posixError() }
         guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
-              info.st_mode & 0o077 == 0 else { throw SupervisorAppRegistryError.invalidDirectory }
+              info.st_mode & 0o022 == 0 else { throw SupervisorAppRegistryError.invalidDirectory }
     }
 
     private static func posixError() -> POSIXError {

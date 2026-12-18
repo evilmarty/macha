@@ -162,11 +162,19 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
             "deployment_key": [] as [String], "deployment_user": "", "deployment_password": "",
             "deployment_key_protocol": "rsa", "repeat": ["active": false, "interval": 300]
         ]
+        var defaults = options
+        defaults["repository"] = NSNull()
         let config: [String: Any] = [
             "name": "Git Pull", "slug": "git_pull", "description": "Disposable test fixture",
             "version": "9.1.1", "arch": ["aarch64"], "image": "ghcr.io/home-assistant/app-git-pull",
             "hassio_api": true, "hassio_role": "homeassistant", "init": false, "map": ["config:rw", "share:ro"],
-            "options": options
+            "options": defaults,
+            "schema": [
+                "repository": "str", "git_branch": "str", "git_remote": "str", "auto_restart": "bool",
+                "restart_ignore": ["str"], "git_command": "list(pull|reset)", "git_prune": "bool",
+                "deployment_key": ["password"], "deployment_user": "str", "deployment_password": "password",
+                "deployment_key_protocol": "match(rsa|ecdsa|ed25519)", "repeat": ["active": "bool", "interval": "int"]
+            ] as [String: Any]
         ]
         let catalog = directory.appendingPathComponent("apps/repositories/core")
         try FileManager.default.createDirectory(at: catalog.appendingPathComponent(".git"),
@@ -176,7 +184,36 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: config).write(to: catalogApp.appendingPathComponent("config.json"))
         let definition = try SupervisorAppDefinition(slug: "core_git_pull", configuration: config)
         try await apps.prepare(definition)
-        let log = directory.appendingPathComponent("apps/logs/core_git_pull/supervisor.log")
+        let router = try await runtime.supervisorRouterForTesting()
+        let validation = await router.response(to: SupervisorHTTPRequest(
+            method: "POST", target: "/addons/core_git_pull/options/validate",
+            range: nil, body: Data("{}".utf8)
+        ))
+        XCTAssertEqual(validation.status, 200)
+        guard case .data(let validationBody) = validation.body,
+              let envelope = try JSONSerialization.jsonObject(with: validationBody) as? [String: Any],
+              let result = envelope["data"] as? [String: Any] else {
+            throw RuntimeError.startup("Git Pull options validation returned an invalid response")
+        }
+        XCTAssertEqual(result["valid"] as? Bool, false)
+        XCTAssertEqual(result["message"] as? String, "Invalid app option: repository.")
+        XCTAssertTrue(result["pwned"] is NSNull)
+        let configured = await router.response(to: SupervisorHTTPRequest(
+            method: "POST", target: "/addons/core_git_pull/options", range: nil,
+            body: try JSONSerialization.data(withJSONObject: ["options": options])
+        ))
+        XCTAssertEqual(configured.status, 200)
+        let valid = await router.response(to: SupervisorHTTPRequest(
+            method: "POST", target: "/addons/core_git_pull/options/validate",
+            range: nil, body: Data("{}".utf8)
+        ))
+        guard case .data(let validBody) = valid.body,
+              let validEnvelope = try JSONSerialization.jsonObject(with: validBody) as? [String: Any],
+              let validResult = validEnvelope["data"] as? [String: Any] else {
+            throw RuntimeError.startup("Git Pull options validation returned an invalid response")
+        }
+        XCTAssertEqual(validResult["valid"] as? Bool, true)
+        let log = directory.appendingPathComponent("logs/core_git_pull.log")
         func failure(_ text: String) -> RuntimeError {
             let errors = text.split(separator: "\n").suffix(80).joined(separator: "; ")
                 .replacingOccurrences(of: #"[0-9a-f]{64}"#, with: "<redacted>",
@@ -184,7 +221,12 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
             return .startup("Git Pull did not complete the expected operation: \(errors)")
         }
         func runAndWait(for expected: String) async throws {
-            try await apps.start("core_git_pull")
+            let response = await router.response(to: SupervisorHTTPRequest(
+                method: "POST", target: "/addons/core_git_pull/start", range: nil, body: Data()
+            ))
+            guard response.status == 200 else {
+                throw RuntimeError.startup("Git Pull start request failed: \(response.status)")
+            }
             for _ in 0..<180 {
                 let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
                 let state = try await apps.registry.get("core_git_pull")?.state
@@ -199,6 +241,14 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
             throw failure((try? String(contentsOf: log, encoding: .utf8)) ?? "")
         }
         try await runAndWait(for: "Nothing has changed.")
+        let follow = await router.response(to: SupervisorHTTPRequest(
+            method: "GET", target: "/addons/core_git_pull/logs/follow?lines=100", range: nil, body: Data()
+        ))
+        XCTAssertEqual(follow.status, 200)
+        guard case .stream(let stream) = follow.body else { throw RuntimeError.startup("App log stream unavailable") }
+        var iterator = stream.makeAsyncIterator()
+        let snapshot = try await iterator.next()
+        XCTAssertTrue(String(decoding: try XCTUnwrap(snapshot), as: UTF8.self).contains("Nothing has changed."))
         let supervisorLogURL = directory.appendingPathComponent("logs/supervisor.log")
         let previousLog = try String(contentsOf: supervisorLogURL, encoding: .utf8)
         try Data("default_config:\n# changed\n".utf8).write(to: configuration)
@@ -206,6 +256,8 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         try git(["commit", "-m", "Update fixture", "-m",
                  "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"])
         try await runAndWait(for: "Restart Home-Assistant")
+        let streamed = try await iterator.next()
+        XCTAssertFalse(try XCTUnwrap(streamed).isEmpty)
         let supervisorLog = try String(contentsOf: supervisorLogURL, encoding: .utf8)
         for event in ["Core configuration check completed.", "Core restart completed."] {
             guard supervisorLog.components(separatedBy: event).count > previousLog.components(separatedBy: event).count else {

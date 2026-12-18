@@ -20,6 +20,44 @@ private final class LogCollector: @unchecked Sendable {
 }
 
 final class LogStoreTests: XCTestCase {
+    func testAppLogsUseMainDirectoryAndRotateWithoutColliding() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o755])
+        let logs = try SupervisorAppLogs(directory: directory)
+        let git = try await logs.store(for: "core_git_pull")
+        try git.write(Data(repeating: 65, count: 1_048_576))
+        try git.write(Data("new\n".utf8))
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("core_git_pull.log")),
+                       Data("new\n".utf8))
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("core_git_pull.log.1")).count, 1_048_576)
+        let other = try await logs.store(for: "core_git_pull.1")
+        try other.write(Data("other\n".utf8))
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("core_git_pull.1.log")),
+                       Data("other\n".utf8))
+        let attributes = try FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("core_git_pull.log").path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        for slug in ["core", "core.1", "supervisor", "supervisor.2"] {
+            do {
+                _ = try await logs.store(for: slug)
+                XCTFail("Reserved log name was accepted")
+            } catch SupervisorAppLogsError.reservedName {}
+        }
+    }
+
+    func testAppLogsRejectWritableSharedDirectory() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: directory.path)
+        XCTAssertThrowsError(try SupervisorAppLogs(directory: directory)) {
+            guard case SupervisorAppRegistryError.invalidDirectory = $0 else {
+                return XCTFail("Expected unsafe directory rejection")
+            }
+        }
+    }
+
     func testOutputForwardingPreservesLinesAcrossWritesAndFlushes() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

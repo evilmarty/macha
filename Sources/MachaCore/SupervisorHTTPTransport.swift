@@ -116,7 +116,7 @@ actor SupervisorHTTPTransport {
         }
         return try await start(peer: .guest(address: guest, authorization: Array(("Bearer " + token).utf8)),
                                host: host, port: port, socket: nil, uploads: uploads, webSocket: webSocket,
-                               ingressWebSocket: nil, handler: handler)
+                               ingress: nil, handler: handler)
     }
 
     // The directory must be a private, user-owned direct child of the system
@@ -151,15 +151,14 @@ actor SupervisorHTTPTransport {
             throw SupervisorHTTPTransportError.invalidSocketDirectory
         }
         return try await start(peer: .privateSocket, host: nil, port: nil, socket: socket,
-                               uploads: uploads, webSocket: nil,
-                               ingressWebSocket: ingress.map(SupervisorIngressWebSocketConfiguration.init),
-                               handler: handler)
+                               uploads: uploads, webSocket: nil, ingress: ingress, handler: handler)
     }
 
     private static func start(peer: SupervisorHTTPPeer, host: String?, port: Int?, socket: String?,
                               uploads: UploadConfiguration?, webSocket: SupervisorAppWebSocketConfiguration?,
-                              ingressWebSocket: SupervisorIngressWebSocketConfiguration?,
+                              ingress: SupervisorIngress?,
                               handler: @escaping Handler) async throws -> SupervisorHTTPTransport {
+        let ingressWebSocket = ingress.map(SupervisorIngressWebSocketConfiguration.init)
         let uploadDirectory: SupervisorUploadDirectory?
         if let uploads {
             guard uploads.maximumArchiveBytes > 0, uploads.maximumArchiveBytes <= Int64.max - 16384 else {
@@ -186,7 +185,8 @@ actor SupervisorHTTPTransport {
                     limits.maxHeaderFieldCount = 64
                     let connection = SupervisorHTTPConnection(peer: peer, handler: handler,
                                                               connections: connections, uploads: uploads,
-                                                              uploadDirectory: uploadDirectory, uploadPool: uploadPool)
+                                                              uploadDirectory: uploadDirectory, uploadPool: uploadPool,
+                                                              ingress: ingress)
                     let upgrader = webSocket?.upgrader() ?? ingressWebSocket?.upgrader()
                     let upgrade: NIOHTTPServerUpgradeSendableConfiguration? = upgrader.map {
                         (upgraders: [$0], completionHandler: { context in
@@ -309,6 +309,7 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
     private let uploads: SupervisorHTTPTransport.UploadConfiguration?
     private let uploadDirectory: SupervisorUploadDirectory?
     private let uploadPool: NIOThreadPool?
+    private let ingress: SupervisorIngress?
     private var request: HTTPRequestHead?
     private var body = Data()
     private var finished = false
@@ -319,18 +320,23 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
     private var drainDeadline: Scheduled<Void>?
     private var task: Task<Void, Never>?
     private var upload: Upload?
+    private var ingressAuthorizing = false
+    private var ingressPending: [HTTPServerRequestPart] = []
+    private var ingressPendingBytes = 0
+    private var ingressStream: SupervisorIngressUpload?
     private let maximumBodySize = 64 * 1024
     private var bodyLimit = 64 * 1024
 
     init(peer: SupervisorHTTPPeer, handler: @escaping SupervisorHTTPTransport.Handler,
          connections: SupervisorHTTPConnections, uploads: SupervisorHTTPTransport.UploadConfiguration?,
-         uploadDirectory: SupervisorUploadDirectory?, uploadPool: NIOThreadPool?) {
+         uploadDirectory: SupervisorUploadDirectory?, uploadPool: NIOThreadPool?, ingress: SupervisorIngress?) {
         self.peer = peer
         self.handler = handler
         self.connections = connections
         self.uploads = uploads
         self.uploadDirectory = uploadDirectory
         self.uploadPool = uploadPool
+        self.ingress = ingress
     }
 
     func channelActive(context: ChannelHandlerContext) {
@@ -353,6 +359,9 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
         drainDeadline?.cancel()
         drainDeadline = nil
         upload = nil
+        ingressStream?.cancel()
+        ingressStream = nil
+        ingressPending.removeAll()
         connections.remove(context.channel)
         context.fireChannelInactive()
     }
@@ -401,7 +410,11 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 ingressRequest = false
             }
             bodyLimit = ingressRequest ? 16 * 1024 * 1024 : maximumBodySize
-            let maximum = uploadRequest ? (uploads?.maximumArchiveBytes ?? 0) + 16384 : Int64(bodyLimit)
+            let streamCandidate = ingressRequest && head.method == .POST && ingress != nil
+                && !["/ingress/session", "/ingress/validate_session", "/ingress/panels"]
+                    .contains(URLComponents(string: head.uri)?.path ?? "")
+            let maximum = uploadRequest ? (uploads?.maximumArchiveBytes ?? 0) + 16384
+                : (streamCandidate ? Int64.max : Int64(bodyLimit))
             let lengths = head.headers["content-length"]
             guard lengths.count <= 1,
                   lengths.first.map({ Int64($0).map { $0 >= 0 && $0 <= maximum } ?? false }) ?? true else {
@@ -461,7 +474,42 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 return
             }
             request = head
+            if streamCandidate, let ingress {
+                ingressAuthorizing = true
+                let channel = context.channel
+                channel.setOption(ChannelOptions.autoRead, value: false).whenFailure { _ in
+                    channel.close(promise: nil)
+                }
+                let message = makeRequest(head, body: Data())
+                task = Task { [weak self] in
+                    do {
+                        let destination = try await ingress.authorize(message)
+                        channel.eventLoop.execute { [weak self] in
+                            self?.authorizedIngress(destination, message: message, channel: channel)
+                        }
+                    } catch {
+                        let response = SupervisorIngress.authorizationError(error)
+                        channel.eventLoop.execute { [weak self] in
+                            guard let self, channel.isActive, self.ingressAuthorizing else { return }
+                            self.respond(channel, response)
+                        }
+                    }
+                }
+            }
         case .body(var buffer):
+            if ingressAuthorizing {
+                ingressPendingBytes += buffer.readableBytes
+                guard ingressPendingBytes <= 256 * 1024 else {
+                    respond(context.channel, .error(413, "Ingress buffering limit exceeded"))
+                    return
+                }
+                ingressPending.append(.body(buffer))
+                return
+            }
+            if let ingressStream {
+                ingressStream.receive(buffer)
+                return
+            }
             if upload != nil {
                 guard let data = buffer.readBytes(length: buffer.readableBytes) else {
                     respond(context.channel, .error(400, "Invalid upload"))
@@ -479,6 +527,14 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
             }
         case .end:
             inputEnded = true
+            if ingressAuthorizing {
+                ingressPending.append(.end(nil))
+                return
+            }
+            if let ingressStream {
+                ingressStream.finishInput()
+                return
+            }
             guard let request else {
                 respond(context.channel, .error(400, "Invalid request"))
                 return
@@ -487,29 +543,92 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 finishUpload(channel: context.channel)
                 return
             }
-            finished = true
-            var headerNames = ["last-event-id", "mcp-session-id", "mcp-protocol-version", "x-speech-content"]
-            if case .privateSocket = peer, request.uri.hasPrefix("/ingress/") {
-                headerNames += ["cookie", "user-agent", "origin", "referer", "if-modified-since",
-                                "if-none-match", "x-requested-with", "x-forwarded-for", "x-forwarded-host",
-                                "x-forwarded-proto"]
+            finishRequest(request, channel: context.channel)
+        }
+    }
+
+    func channelReadComplete(context: ChannelHandlerContext) {
+        ingressStream?.readComplete()
+        context.fireChannelReadComplete()
+    }
+
+    private func makeRequest(_ request: HTTPRequestHead, body: Data) -> SupervisorHTTPRequest {
+        var names = ["last-event-id", "mcp-session-id", "mcp-protocol-version", "x-speech-content"]
+        if case .privateSocket = peer, request.uri.hasPrefix("/ingress/") {
+            names += ["cookie", "user-agent", "origin", "referer", "if-modified-since",
+                      "if-none-match", "x-requested-with", "x-forwarded-for", "x-forwarded-host",
+                      "x-forwarded-proto"]
+        }
+        return SupervisorHTTPRequest(method: request.method.rawValue, target: request.uri,
+                                     range: request.headers["range"].first, body: body,
+                                     contentType: request.headers["content-type"].first,
+                                     accept: request.headers["accept"].first,
+                                     upgrade: request.headers["upgrade"].first,
+                                     forwardHeaders: Dictionary(uniqueKeysWithValues: names.compactMap { name in
+                                         request.headers[name].first.map { (name, $0) }
+                                     }))
+    }
+
+    private func finishRequest(_ request: HTTPRequestHead, channel: any Channel) {
+        finished = true
+        let message = makeRequest(request, body: body)
+        let handler = self.handler
+        task = Task {
+            let response = await handler(message)
+            await Self.write(response, to: channel)
+        }
+    }
+
+    private func authorizedIngress(_ destination: SupervisorIngress.Destination,
+                                   message: SupervisorHTTPRequest, channel: any Channel) {
+        guard channel.isActive, ingressAuthorizing, !finished, let request else { return }
+        ingressAuthorizing = false
+        let pending = ingressPending
+        ingressPending.removeAll()
+        ingressPendingBytes = 0
+        if destination.stream {
+            guard message.upgrade == nil else {
+                respond(channel, .error(501, "Ingress WebSocket is unavailable"))
+                return
             }
-            let forwardHeaders = Dictionary(uniqueKeysWithValues:
-                headerNames
-                    .compactMap { name in request.headers[name].first.map { (name, $0) } }
-            )
-            let message = SupervisorHTTPRequest(method: request.method.rawValue,
-                                                target: request.uri,
-                                                range: request.headers["range"].first, body: body,
-                                                contentType: request.headers["content-type"].first,
-                                                accept: request.headers["accept"].first,
-                                                upgrade: request.headers["upgrade"].first,
-                                                forwardHeaders: forwardHeaders)
-            let channel = context.channel
-            let handler = self.handler
-            task = Task {
-                let response = await handler(message)
-                await Self.write(response, to: channel)
+            let stream = SupervisorIngressUpload(downstream: channel, request: message,
+                                                 contentLength: request.headers["content-length"].first,
+                                                 destination: destination) { [weak self] response in
+                guard let self, channel.isActive, !self.finished else { return }
+                self.respond(channel, response)
+            }
+            ingressStream = stream
+            for part in pending {
+                switch part {
+                case .body(let buffer): stream.receive(buffer)
+                case .end: stream.finishInput()
+                case .head: break
+                }
+            }
+            stream.connect()
+        } else {
+            if let length = request.headers["content-length"].first, let size = Int64(length),
+               size > bodyLimit {
+                respond(channel, .error(413, "Request body too large"))
+                return
+            }
+            for part in pending {
+                switch part {
+                case .body(var buffer):
+                    guard buffer.readableBytes <= bodyLimit - body.count else {
+                        respond(channel, .error(413, "Request body too large"))
+                        return
+                    }
+                    if let bytes = buffer.readBytes(length: buffer.readableBytes) { body.append(contentsOf: bytes) }
+                case .end:
+                    finishRequest(request, channel: channel)
+                case .head: break
+                }
+            }
+            if !finished {
+                channel.setOption(ChannelOptions.autoRead, value: true).whenFailure { _ in
+                    channel.close(promise: nil)
+                }
             }
         }
     }
@@ -529,6 +648,10 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
     private func respond(_ channel: any Channel, _ response: SupervisorHTTPResponse) {
         finished = true
         upload = nil
+        ingressAuthorizing = false
+        ingressPending.removeAll()
+        ingressStream?.cancel()
+        ingressStream = nil
         rejecting = !inputEnded
         let drain = rejecting
         if drain {

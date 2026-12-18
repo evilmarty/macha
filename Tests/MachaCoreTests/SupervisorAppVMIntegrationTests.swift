@@ -290,6 +290,22 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
             let (readData, readResponse) = try await URLSession.shared.data(for: read)
             XCTAssertEqual((readResponse as? HTTPURLResponse)?.statusCode, 200)
             XCTAssertEqual(String(decoding: readData, as: UTF8.self), "File Editor ingress test")
+            var upload = URLRequest(url: endpoint.appendingPathComponent("api/upload"))
+            upload.httpMethod = "POST"
+            upload.setValue("ingress_session=\(session)", forHTTPHeaderField: "Cookie")
+            upload.setValue("multipart/form-data; boundary=macha-test", forHTTPHeaderField: "Content-Type")
+            upload.httpBody = Data((
+                "--macha-test\r\nContent-Disposition: form-data; name=\"path\"\r\n\r\n/homeassistant\r\n" +
+                "--macha-test\r\nContent-Disposition: form-data; name=\"file\"; " +
+                "filename=\"ingress-upload.txt\"\r\nContent-Type: text/plain\r\n\r\n" +
+                "Uploaded through ingress\r\n--macha-test--\r\n"
+            ).utf8)
+            let (uploadData, uploadResponse) = try await URLSession.shared.data(for: upload)
+            XCTAssertEqual((uploadResponse as? HTTPURLResponse)?.statusCode, 200)
+            let uploaded = try XCTUnwrap(JSONSerialization.jsonObject(with: uploadData) as? [String: Any])
+            XCTAssertEqual(uploaded["error"] as? Bool, false)
+            XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("config/ingress-upload.txt"),
+                                      encoding: .utf8), "Uploaded through ingress")
             _ = try await request("/addons/\(slug)/stop", method: "post")
             let (_, stopped) = try await URLSession.shared.data(for: homepage)
             XCTAssertEqual((stopped as? HTTPURLResponse)?.statusCode, 503)
@@ -308,6 +324,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
             let (_, removed) = try await URLSession.shared.data(for: homepage)
             XCTAssertEqual((removed as? HTTPURLResponse)?.statusCode, 404)
             try await verifyIngressWebSocket(directory: directory, runtime: runtime, session: session, base: base)
+            try await verifyIngressUpload(directory: directory, runtime: runtime, session: session, base: base)
             return
         }
         let repository = try await request("/store/repositories", method: "post", body: [
@@ -363,6 +380,58 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                                        encoding: .utf8)
         for operation in ["install", "configuration", "start", "restart", "stop", "removal"] {
             XCTAssertTrue(supervisorLog.contains("App \(slug) \(operation) completed."), operation)
+        }
+    }
+
+    private static func verifyIngressUpload(directory: URL, runtime: MachaRuntime,
+                                            session: String, base: URL) async throws {
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        let capture = UploadCapture(loop: group.next())
+        let app = try await ServerBootstrap(group: group).childChannelInitializer { channel in
+            channel.pipeline.configureHTTPServerPipeline().flatMap {
+                channel.pipeline.addHandler(UploadApp(capture: capture))
+            }
+        }.bind(host: "127.0.0.1", port: 0).get()
+        let port = try XCTUnwrap(app.localAddress?.port)
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("upload-registry"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("upload-data"))
+        let guest = IngressSocketGuest()
+        let fakeRuntime = SupervisorAppRuntime(registry: registry, data: data, launch: { _, _ in guest },
+                                               report: { _ in })
+        let definition = try SupervisorAppDefinition(slug: "test_upload", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            "ingress": true, "ingress_stream": true, "ingress_port": port
+        ])
+        try await registry.register(definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64)))
+        try await fakeRuntime.activate()
+        try await fakeRuntime.start("test_upload")
+        let router = try await runtime.supervisorRouterForTesting()
+        let ingress = try XCTUnwrap(router.ingress)
+        let (originalRuntime, _) = try await runtime.appRuntimeForTesting()
+        await ingress.attach(fakeRuntime)
+        do {
+            let current = try await registry.get("test_upload")
+            let path = try await ingress.url(for: XCTUnwrap(current))
+            let endpoint = try XCTUnwrap(URL(string: XCTUnwrap(path) + "upload",
+                                            relativeTo: base)?.absoluteURL)
+            var request = URLRequest(url: endpoint)
+            request.httpMethod = "POST"
+            request.setValue("ingress_session=\(session)", forHTTPHeaderField: "Cookie")
+            let count = 17 * 1024 * 1024 + 19
+            request.httpBody = Data(repeating: 65, count: count)
+            let (body, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            XCTAssertEqual(String(decoding: body, as: UTF8.self), "\(count):\(count * 65)")
+            await ingress.attach(originalRuntime)
+            try await fakeRuntime.suspend()
+            try await app.close().get()
+            try await group.shutdownGracefully()
+        } catch {
+            await ingress.attach(originalRuntime)
+            try? await fakeRuntime.suspend()
+            try? await app.close().get()
+            try? await group.shutdownGracefully()
+            throw error
         }
     }
 

@@ -15,6 +15,7 @@ actor SupervisorIngress {
         let query: String?
         let token: String
         let user: SupervisorIngressUser
+        let stream: Bool
     }
 
     private let sessions: SupervisorIngressSessions
@@ -151,7 +152,20 @@ actor SupervisorIngress {
         catch SupervisorAppRuntimeError.notRunning { throw SupervisorIngressError.unavailable }
         guard tokens[slug] == token, self.runtime === runtime else { throw SupervisorIngressError.notFound }
         return Destination(address: address, port: ingress.port, path: path,
-                           query: target.percentEncodedQuery, token: token, user: user)
+                           query: target.percentEncodedQuery, token: token, user: user, stream: ingress.stream == true)
+    }
+
+    nonisolated static func authorizationError(_ error: Error) -> SupervisorHTTPResponse {
+        switch error {
+        case SupervisorIngressError.invalidRequest: return .error(400, "Invalid ingress request")
+        case SupervisorIngressError.notFound: return .error(404, "Ingress app not found")
+        case SupervisorIngressError.unauthorized, is SupervisorIngressSessionError:
+            return .error(401, "Ingress session is invalid or unauthorized")
+        case SupervisorIngressError.unavailable: return .error(503, "App is not running")
+        default:
+            NSLog("macha: ingress authorization failed: %@", error.localizedDescription)
+            return .error(502, "Ingress request failed")
+        }
     }
 
     private static func sessionCookie(_ cookie: String) -> String? {

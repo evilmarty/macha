@@ -69,9 +69,7 @@ struct SupervisorAppDefinition: Sendable {
         }
         let ingress: SupervisorAppIngress?
         if try Self.boolean("ingress", in: configuration, default: false) {
-            guard try !Self.boolean("ingress_stream", in: configuration, default: false) else {
-                throw SupervisorAppDefinitionError.unsupported("streaming ingress uploads")
-            }
+            let stream = try Self.boolean("ingress_stream", in: configuration, default: false)
             let rawPort = configuration["ingress_port"] ?? 8099
             guard let number = rawPort as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
                   number.doubleValue.rounded(.towardZero) == number.doubleValue,
@@ -89,7 +87,8 @@ struct SupervisorAppDefinition: Sendable {
                                            admin: try Self.boolean("panel_admin", in: configuration, default: true),
                                            title: configuration["panel_title"] as? String
                                                ?? configuration["name"] as? String ?? slug,
-                                           icon: configuration["panel_icon"] as? String ?? "mdi:puzzle")
+                                           icon: configuration["panel_icon"] as? String ?? "mdi:puzzle",
+                                           stream: stream)
         } else {
             ingress = nil
         }

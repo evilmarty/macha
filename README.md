@@ -85,9 +85,10 @@ information.
 The runtime rejects apps that require unsupported capabilities such as host
 networking, device access, some mapped folders, or services. Ingress supports
 authenticated HTTP and WebSocket access from Home Assistant, including File Editor.
-Ingress sidebar panels are supported. Streaming uploads and dynamic ingress
-ports are not yet supported; HTTP requests and responses and WebSocket messages
-are limited to 16 MiB. String and object mappings support `share`, `media`, `ssl`,
+Ingress sidebar panels are supported. Apps opting into `ingress_stream` receive POST
+uploads as a stream without an overall size limit. Other ingress requests, HTTP
+responses, and WebSocket messages are limited to 16 MiB; dynamic ingress ports are
+not yet supported. String and object mappings support `share`, `media`, `ssl`,
 `backup`, `config`, `homeassistant_config`, `app_config`, and `all_app_configs` (including legacy
 app-config aliases), with read-only or read-write permissions. The private
 `data` volume is always writable and can be mapped to a custom path. The `backup`

@@ -16,15 +16,17 @@ struct SupervisorAppIngress: Codable, Equatable, Sendable {
     let admin: Bool
     let title: String
     let icon: String
+    let stream: Bool?
     var panel: Bool
 
     init(port: UInt16, entry: String, admin: Bool, title: String = "",
-         icon: String = "mdi:puzzle", panel: Bool = false) {
+         icon: String = "mdi:puzzle", stream: Bool = false, panel: Bool = false) {
         self.port = port
         self.entry = entry
         self.admin = admin
         self.title = title
         self.icon = icon
+        self.stream = stream
         self.panel = panel
     }
 }

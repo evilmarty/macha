@@ -57,7 +57,7 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         XCTAssertEqual(try PropertyListDecoder().decode(SupervisorAppRecord.self,
                                                         from: PropertyListEncoder().encode(record)), record)
         for (key, value) in [
-            ("ingress_port", 0 as Any), ("ingress_stream", true as Any),
+            ("ingress_port", 0 as Any), ("ingress_stream", "true" as Any),
             ("ingress_entry", "../other" as Any), ("ports", ["8099/tcp": 8080] as Any),
             ("panel_title", 42 as Any), ("panel_icon", "" as Any)
         ] {
@@ -65,6 +65,13 @@ final class SupervisorAppDefinitionTests: XCTestCase {
             invalid[key] = value
             XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_editor", configuration: invalid), key)
         }
+        var streaming = base
+        streaming["ingress_stream"] = true
+        let streamed = try SupervisorAppDefinition(slug: "core_editor", configuration: streaming)
+            .record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
+        XCTAssertEqual(streamed.ingress?.stream, true)
+        XCTAssertEqual(try PropertyListDecoder().decode(SupervisorAppRecord.self,
+                                                        from: PropertyListEncoder().encode(streamed)), streamed)
     }
 
     func testObjectMappingsAndAliases() throws {

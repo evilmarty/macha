@@ -8,7 +8,7 @@ final class SupervisorIngressTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let definition = try SupervisorAppDefinition(slug: "core_editor", configuration: [
             "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app", "ingress": true,
-            "name": "Editor", "panel_icon": "mdi:wrench"
+            "name": "Editor", "panel_icon": "mdi:wrench", "ingress_stream": true
         ])
         func save() async throws {
             let registry = try SupervisorAppRegistry(directory: directory)
@@ -20,6 +20,7 @@ final class SupervisorIngressTests: XCTestCase {
         let reopened = try SupervisorAppRegistry(directory: directory)
         let record = try await reopened.get("core_editor")
         XCTAssertEqual(record?.ingress?.panel, true)
+        XCTAssertEqual(record?.ingress?.stream, true)
         XCTAssertEqual(record?.ingress?.title, "Editor")
         XCTAssertEqual(record?.options, Data(#"{"setting":true}"#.utf8))
     }

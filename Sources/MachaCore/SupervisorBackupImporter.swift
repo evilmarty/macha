@@ -45,7 +45,9 @@ struct SupervisorBackupImporter: Sendable {
             do {
                 try await jobs.requireRecovery(job.id)
                 guard workspaceCreated, !published else { throw SupervisorJobError.recoveryRequired }
-                if case IsolatedBackupHelperError.cleanup = original { throw SupervisorJobError.recoveryRequired }
+                if case SupervisorRestorePipeline.Error.recoveryRequired = original {
+                    throw SupervisorJobError.recoveryRequired
+                }
                 if case SupervisorBackupStorageError.uncertainPublication = original {
                     throw SupervisorJobError.recoveryRequired
                 }

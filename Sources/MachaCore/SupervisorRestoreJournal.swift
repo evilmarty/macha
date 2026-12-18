@@ -177,7 +177,7 @@ struct SupervisorRestoreJournal {
         }
         let data = try openChild("homeassistant", parent: candidate)
         defer { close(data) }
-        let ssl = try openChild(".macha-ssl", parent: candidate)
+        let ssl = try openChild("ssl", parent: candidate)
         defer { close(ssl) }
         try checkPrivate(data)
         try checkPrivate(ssl)
@@ -187,7 +187,7 @@ struct SupervisorRestoreJournal {
               candidateIdentity != originalIdentity, candidateSSL != building.originalSSL else {
             throw SupervisorRestoreJournalError.invalidDirectory
         }
-        guard Set(try names(candidate)) == Set(["homeassistant", ".macha-ssl"]) else {
+        guard Set(try names(candidate)) == Set(["homeassistant", "ssl"]) else {
             throw SupervisorRestoreJournalError.invalidDirectory
         }
         for name in [".HA_RESTORE", ".HA_RESTORE_RESULT"] {
@@ -239,7 +239,7 @@ struct SupervisorRestoreJournal {
         guard try state(record, root: root) == .committing(job) else {
             throw SupervisorRestoreJournalError.recoveryRequired
         }
-        guard renameatx_np(root, "ssl", workspace, ".macha-ssl", UInt32(RENAME_SWAP)) == 0 else {
+        guard renameatx_np(root, "ssl", workspace, "ssl", UInt32(RENAME_SWAP)) == 0 else {
             throw posixError()
         }
         guard fsync(workspace) == 0, fsync(root) == 0 else {
@@ -357,7 +357,7 @@ struct SupervisorRestoreJournal {
         }
         let savedConfig = try openChild("homeassistant", parent: candidate)
         defer { close(savedConfig) }
-        let savedSSL = try openChild(".macha-ssl", parent: candidate)
+        let savedSSL = try openChild("ssl", parent: candidate)
         defer { close(savedSSL) }
         try checkPrivate(savedConfig)
         try checkPrivate(savedSSL)
@@ -476,12 +476,12 @@ struct SupervisorRestoreJournal {
                 guard let newConfig = record.candidate, let newSSL = record.candidateSSL else {
                     throw SupervisorRestoreJournalError.invalidJournal
                 }
-                guard Set(try names(candidate)).isSubset(of: Set(["homeassistant", ".macha-ssl"])) else {
+                guard Set(try names(candidate)).isSubset(of: Set(["homeassistant", "ssl"])) else {
                     throw SupervisorRestoreJournalError.recoveryRequired
                 }
                 for (name, expected) in [
                     ("homeassistant", removingOriginal ? record.original : newConfig),
-                    (".macha-ssl", removingOriginal ? record.originalSSL : newSSL)
+                    ("ssl", removingOriginal ? record.originalSSL : newSSL)
                 ] {
                     let fd = openat(candidate, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                     if fd < 0 {

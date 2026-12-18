@@ -97,13 +97,8 @@ enum BackupArchiveCreator {
         defer { close(sourceDirectory) }
         let sslDirectory: Int32?
         if input.includeSSL {
-            if let ssl {
-                sslDirectory = try openDirectory(ssl)
-            } else {
-                let fd = openat(sourceDirectory, ".macha-ssl", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-                guard fd >= 0 else { throw posix() }
-                sslDirectory = fd
-            }
+            guard let ssl else { throw Error.invalidDirectory }
+            sslDirectory = try openDirectory(ssl)
         } else {
             sslDirectory = nil
         }

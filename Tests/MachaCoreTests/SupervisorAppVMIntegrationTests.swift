@@ -250,8 +250,6 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
             _ = try await runtime.start(report: { _ in })
             XCTAssertTrue(FileManager.default.fileExists(
                 atPath: directory.appendingPathComponent("config/configuration.yaml").path))
-            XCTAssertFalse(FileManager.default.fileExists(
-                atPath: directory.appendingPathComponent("config/.macha-ssl").path))
             if example || fileEditor {
                 try await Self.verifyApp(directory: directory, runtime: runtime, fileEditor: fileEditor)
                 XCTAssertEqual(defaults.stringArray(forKey: "AppRepositories"), [])
@@ -860,67 +858,46 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         let store = try ImageStore(path: directory.appendingPathComponent("images"))
         let reference = "ghcr.io/home-assistant/home-assistant@\(ArchiveHelper.supportedImageDigest)"
         let image = try await store.get(reference: reference)
-        let snapshots = try SnapshotManager(path: directory.appendingPathComponent("snapshots"),
-                                            capacityInBytes: 16 * 1024 * 1024 * 1024)
-        let kernel = try await GuestArtifacts.kernel(in: directory)
-        let initfs = try await GuestArtifacts.initFilesystem(store: store, directory: directory)
-        let runs = directory.appendingPathComponent("runs")
-        let boot = try SupervisorGuestFence.currentBoot()
-        let fence = SupervisorGuestFence(directory: directory, boot: boot)
-        try fence.begin()
-        do {
-            for (name, password) in [("plain", nil), ("encrypted", "test-密碼")] as [(String, String?)] {
-                let work = directory.appendingPathComponent("helper-backup-\(name)/job/output")
-                let candidate = directory.appendingPathComponent("helper-restore-\(name)/candidate")
-                for path in [work, candidate.appendingPathComponent("homeassistant"),
-                             candidate.appendingPathComponent(".macha-ssl")] {
-                    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true,
-                                                            attributes: [.posixPermissions: 0o700])
-                }
-                let request = try JSONSerialization.data(withJSONObject: [
-                    "name": "Mapping fixture", "slug": "12345678", "date": "2026-01-01T00:00:00+00:00",
-                    "extra": [:] as [String: String], "password": password as Any? ?? NSNull(),
-                    "include_database": false, "include_ssl": true
-                ])
-                try await BackupArchiveCreator.createWithTimeout(
-                    workspace: work, source: config, ssl: ssl, request: request,
-                    maximumBytes: 32 * 1024 * 1024)
-                let inspection = try SupervisorBackupMetadataInspector.inspect(
-                    workspace: work, maxArchiveBytes: 32 * 1024 * 1024)
-                XCTAssertEqual(inspection.metadata.slug, "12345678")
-                XCTAssertEqual(inspection.metadata.folders, ["ssl"])
-                let validated = try BackupArchiveValidator.validate(
-                    workspace: work, seal: inspection.seal, password: password, maxEntries: 1000, maxBytes: 4_000_000)
-                XCTAssertEqual(validated.slug, "12345678")
-                XCTAssertTrue(validated.sslPresent)
-                let job = SupervisorJob(id: UUID(), kind: .restore, created: Date(), version: 1,
-                                        state: .running, reference: nil, error: nil)
-                _ = try await SupervisorRestorePipeline.validate(
-                    job: job, slug: "12345678", image: image, archive: work, password: password,
-                    maxEntries: 1000, maxBytes: 4_000_000, maxArchiveBytes: 32 * 1024 * 1024)
-                let restore = try JSONSerialization.data(withJSONObject: [
-                    "password": password as Any? ?? NSNull(), "restore_database": false,
-                    "restore_ssl": true, "separate_ssl": true
-                ])
-                try await IsolatedBackupHelper.run(
-                    image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                    runs: runs, workspace: candidate, source: work, sslSource: ssl,
-                    separateConfiguration: true, request: restore, output: Console(), errors: Console()
-                )
-                XCTAssertEqual(try Data(contentsOf: candidate.appendingPathComponent("homeassistant/configuration.yaml")),
-                               Data("default_config:\n".utf8))
-                XCTAssertEqual(try Data(contentsOf: candidate.appendingPathComponent("homeassistant/fixture-密碼.bin")),
-                               large)
-                XCTAssertEqual(try Data(contentsOf: candidate.appendingPathComponent(".macha-ssl/cert.pem")),
-                               Data("fixture certificate".utf8))
-                XCTAssertFalse(FileManager.default.fileExists(
-                    atPath: candidate.appendingPathComponent("homeassistant/.macha-ssl").path))
+        for (name, password) in [("plain", nil), ("encrypted", "test-密碼")] as [(String, String?)] {
+            let work = directory.appendingPathComponent("helper-backup-\(name)/job/output")
+            let candidate = directory.appendingPathComponent("helper-restore-\(name)/candidate")
+            for path in [work, candidate.appendingPathComponent("homeassistant"),
+                         candidate.appendingPathComponent("ssl")] {
+                try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
             }
-            try fence.clear(expectedBoot: boot)
-        } catch {
-            if case IsolatedBackupHelperError.cleanup = error { throw error }
-            try fence.clear(expectedBoot: boot)
-            throw error
+            let request = try JSONSerialization.data(withJSONObject: [
+                "name": "Mapping fixture", "slug": "12345678", "date": "2026-01-01T00:00:00+00:00",
+                "extra": [:] as [String: String], "password": password as Any? ?? NSNull(),
+                "include_database": false, "include_ssl": true
+            ])
+            try await BackupArchiveCreator.createWithTimeout(
+                workspace: work, source: config, ssl: ssl, request: request,
+                maximumBytes: 32 * 1024 * 1024)
+            let inspection = try SupervisorBackupMetadataInspector.inspect(
+                workspace: work, maxArchiveBytes: 32 * 1024 * 1024)
+            XCTAssertEqual(inspection.metadata.slug, "12345678")
+            XCTAssertEqual(inspection.metadata.folders, ["ssl"])
+            let validated = try BackupArchiveValidator.validate(
+                workspace: work, seal: inspection.seal, password: password, maxEntries: 1000, maxBytes: 4_000_000)
+            XCTAssertEqual(validated.slug, "12345678")
+            XCTAssertTrue(validated.sslPresent)
+            let job = SupervisorJob(id: UUID(), kind: .restore, created: Date(), version: 1,
+                                    state: .running, reference: nil, error: nil)
+            _ = try await SupervisorRestorePipeline.validate(
+                job: job, slug: "12345678", image: image, archive: work, password: password,
+                maxEntries: 1000, maxBytes: 4_000_000, maxArchiveBytes: 32 * 1024 * 1024)
+            try await BackupArchiveRestorer.restoreWithTimeout(
+                workspace: work, seal: inspection.seal, candidate: candidate, sslSource: ssl,
+                password: password, restoreDatabase: false, restoreSSL: true,
+                maxEntries: 1000, maxBytes: 4_000_000
+            )
+            XCTAssertEqual(try Data(contentsOf: candidate.appendingPathComponent("homeassistant/configuration.yaml")),
+                           Data("default_config:\n".utf8))
+            XCTAssertEqual(try Data(contentsOf: candidate.appendingPathComponent("homeassistant/fixture-密碼.bin")),
+                           large)
+            XCTAssertEqual(try Data(contentsOf: candidate.appendingPathComponent("ssl/cert.pem")),
+                           Data("fixture certificate".utf8))
         }
     }
 
@@ -1100,7 +1077,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         var config = LinuxContainer.Configuration()
         config.process.arguments = [
             "/bin/sh", "-c",
-            #"test "$(cat /media/input)" = fixture || exit 1; if echo bad > /media/forbidden 2>/dev/null; then exit 2; fi; test "$(cat /config/configuration.yaml)" = configuration || exit 3; test ! -e /config/.macha-ssl || exit 4; if echo bad > /config/forbidden 2>/dev/null; then exit 5; fi; test "$(cat /backup/\#(archiveName))" = "backup fixture" || exit 6; if echo bad > /backup_ro/forbidden 2>/dev/null; then exit 7; fi; echo app > /backup/notes.txt; echo success > /homeassistant/result; echo success > /share/result; echo fixture > /ssl/result; echo public > /app_configs/result; echo own > /app-config/result"#
+            #"test "$(cat /media/input)" = fixture || exit 1; if echo bad > /media/forbidden 2>/dev/null; then exit 2; fi; test "$(cat /config/configuration.yaml)" = configuration || exit 3; if echo bad > /config/forbidden 2>/dev/null; then exit 5; fi; test "$(cat /backup/\#(archiveName))" = "backup fixture" || exit 6; if echo bad > /backup_ro/forbidden 2>/dev/null; then exit 7; fi; echo app > /backup/notes.txt; echo success > /homeassistant/result; echo success > /share/result; echo fixture > /ssl/result; echo public > /app_configs/result; echo own > /app-config/result"#
         ]
         config.process.stdout = Console()
         config.process.stderr = Console()

@@ -12,6 +12,7 @@ enum SupervisorRestorePipeline {
         case unexpectedBackup
         case databaseNotInBackup
         case sslNotInBackup
+        case recoveryRequired(String)
 
         var errorDescription: String? {
             switch self {
@@ -22,6 +23,7 @@ enum SupervisorRestorePipeline {
             case .unexpectedBackup: "The restore archive does not match the requested backup."
             case .databaseNotInBackup: "The restore archive does not contain a Home Assistant database."
             case .sslNotInBackup: "The restore archive does not contain the SSL folder."
+            case .recoveryRequired(let message): "Restore recovery is required: \(message)"
             }
         }
     }
@@ -31,6 +33,8 @@ enum SupervisorRestorePipeline {
         fileprivate let imageDigest: String
         fileprivate let directory: URL
         fileprivate let password: String?
+        fileprivate let maxEntries: Int
+        fileprivate let maxBytes: Int64
         fileprivate let maxArchiveBytes: UInt64
         fileprivate let databasePresent: Bool
         fileprivate let sslPresent: Bool
@@ -65,7 +69,7 @@ enum SupervisorRestorePipeline {
         do {
             workspace = try await storage.createWorkspace(job: job.id, slug: slug, location: options.location)
         } catch {
-            throw IsolatedBackupHelperError.cleanup("Restore workspace creation requires reconciliation.")
+            throw Error.recoveryRequired("Restore workspace creation requires reconciliation.")
         }
         do {
             try await storage.stageStoredArchive(job: job.id, slug: slug, location: options.location,
@@ -90,14 +94,14 @@ enum SupervisorRestorePipeline {
             return PreparedArchive(archive: archive, restoreDatabase: restoreDatabase)
         } catch {
             let original = error
-            if case IsolatedBackupHelperError.cleanup = original { throw original }
+            if case Error.recoveryRequired = original { throw original }
             if case SupervisorBackupStorageError.uncertainPublication = original {
-                throw IsolatedBackupHelperError.cleanup("Restore staging requires reconciliation.")
+                throw Error.recoveryRequired("Restore staging requires reconciliation.")
             }
             do {
                 try await storage.discardWorkspace(job: job.id)
             } catch {
-                throw IsolatedBackupHelperError.cleanup("Restore staging cleanup requires reconciliation.")
+                throw Error.recoveryRequired("Restore staging cleanup requires reconciliation.")
             }
             throw original
         }
@@ -123,7 +127,8 @@ enum SupervisorRestorePipeline {
         }
         guard try seal(archive, maximumBytes: maxArchiveBytes) == before else { throw Error.changedArchive }
         return ValidatedArchive(job: job.id, imageDigest: imageDigest, directory: archive,
-                                password: password, maxArchiveBytes: maxArchiveBytes,
+                                password: password, maxEntries: maxEntries, maxBytes: maxBytes,
+                                maxArchiveBytes: maxArchiveBytes,
                                 databasePresent: result.databasePresent, sslPresent: result.sslPresent, seal: before)
     }
 
@@ -131,9 +136,7 @@ enum SupervisorRestorePipeline {
     // failure before restarting it. The original remains in the journal workspace.
     static func restore(
         _ validated: ValidatedArchive, job: SupervisorJob, directory: URL, restoreDatabase: Bool,
-        restoreSSL: Bool,
-        image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount, runs: URL,
-        output: any Writer, errors: any Writer
+        restoreSSL: Bool, image: Image
     ) async throws {
         let imageDigest = try await image.descriptor(for: .current).digest
         guard job.id == validated.job, job.kind == .restore, job.state == .running,
@@ -147,15 +150,11 @@ enum SupervisorRestorePipeline {
         try journal.begin(job: job.id)
         let candidate = try SupervisorRestoreCandidate.prepare(directory: directory, job: job.id,
                                                                 preserveDatabase: !restoreDatabase)
-        let request = try JSONEncoder().encode(RestoreRequest(password: validated.password,
-                                                               restoreDatabase: restoreDatabase,
-                                                               restoreSSL: restoreSSL, separateSSL: true))
-        try await IsolatedBackupHelper.run(
-            image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-            runs: runs, workspace: candidate, source: validated.directory,
-            sslSource: directory.appendingPathComponent("ssl"),
-            separateConfiguration: true, request: request,
-            output: output, errors: errors
+        try await BackupArchiveRestorer.restoreWithTimeout(
+            workspace: validated.directory, seal: validated.seal,
+            candidate: candidate, sslSource: directory.appendingPathComponent("ssl"),
+            password: validated.password, restoreDatabase: restoreDatabase, restoreSSL: restoreSSL,
+            maxEntries: validated.maxEntries, maxBytes: validated.maxBytes
         )
         guard try seal(validated.directory, maximumBytes: validated.maxArchiveBytes) == validated.seal else {
             throw Error.changedArchive
@@ -188,28 +187,6 @@ enum SupervisorRestorePipeline {
         guard maxEntries > 0, maxBytes >= 0 else { throw Error.invalidLimits }
         return try JSONEncoder().encode(ValidationRequest(password: password, maxEntries: maxEntries,
                                                           maxBytes: maxBytes))
-    }
-
-    private struct RestoreRequest: Encodable {
-        let password: String?
-        let restoreDatabase: Bool
-        let restoreSSL: Bool
-        let separateSSL: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case password
-            case restoreDatabase = "restore_database"
-            case restoreSSL = "restore_ssl"
-            case separateSSL = "separate_ssl"
-        }
-
-        func encode(to encoder: any Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(password, forKey: .password)
-            try container.encode(restoreDatabase, forKey: .restoreDatabase)
-            try container.encode(restoreSSL, forKey: .restoreSSL)
-            try container.encode(separateSSL, forKey: .separateSSL)
-        }
     }
 
     static func seal(_ directory: URL, maximumBytes: UInt64) throws -> Seal {

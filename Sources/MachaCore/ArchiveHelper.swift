@@ -1,19 +1,7 @@
-import Containerization
 import Foundation
 
 enum ArchiveHelper {
     static let supportedImageDigest = "sha256:4003b64579a9a0a585f141ae49a4213d92fa808af47813c8ea7f40bffeba824f"
-
-    private struct Input: ReaderStream {
-        let data: Data
-
-        func stream() -> AsyncStream<Data> {
-            let (stream, continuation) = AsyncStream<Data>.makeStream()
-            continuation.yield(data)
-            continuation.finish()
-            return stream
-        }
-    }
 
     enum Error: LocalizedError {
         case requestTooLarge
@@ -27,32 +15,5 @@ enum ArchiveHelper {
             case .validationOutputTooLarge: "The backup validation output is too large."
             }
         }
-    }
-
-    static func restoreSource() throws -> String {
-        guard let url = Bundle.module.url(forResource: "RestoreHelper", withExtension: "py") else {
-            throw CocoaError(.fileNoSuchFile)
-        }
-        return try String(contentsOf: url, encoding: .utf8)
-    }
-
-    // The candidate is isolated and writable; the already validated archive
-    // is an immutable read-only mount in a separate guest.
-    static func restoreProcess(imageDigest: String, request: Data,
-                               output: any Writer, errors: any Writer) throws -> LinuxProcessConfiguration {
-        try process(imageDigest: imageDigest, request: request, output: output, errors: errors,
-                    source: restoreSource())
-    }
-
-    private static func process(imageDigest: String, request: Data, output: any Writer,
-                                errors: any Writer, source: String) throws -> LinuxProcessConfiguration {
-        guard imageDigest == supportedImageDigest else { throw Error.unsupportedImage }
-        guard request.count <= 64 * 1024 else { throw Error.requestTooLarge }
-        var configuration = LinuxProcessConfiguration()
-        configuration.arguments = ["/usr/local/bin/python3", "-I", "-c", source]
-        configuration.stdin = Input(data: request)
-        configuration.stdout = output
-        configuration.stderr = errors
-        return configuration
     }
 }

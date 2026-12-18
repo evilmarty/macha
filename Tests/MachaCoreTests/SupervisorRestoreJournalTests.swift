@@ -251,7 +251,7 @@ final class SupervisorRestoreJournalTests: XCTestCase {
             try SupervisorRestoreJournal(directory: root).begin(job: job)
             try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
-            try FileManager.default.createDirectory(at: parent.appendingPathComponent("candidate/.macha-ssl"),
+            try FileManager.default.createDirectory(at: parent.appendingPathComponent("candidate/ssl"),
                                                     withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
             try Data("restored".utf8).write(to: candidate.appendingPathComponent("marker"))

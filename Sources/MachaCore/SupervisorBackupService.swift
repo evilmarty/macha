@@ -21,8 +21,7 @@ struct SupervisorBackupService: Sendable {
         status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint, ingress: SupervisorIngress,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         coreSocket: URL,
-        image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
-        directory: URL, config: URL, limits: Limits, output: any Writer, errors: any Writer,
+        image: Image, directory: URL, config: URL, limits: Limits,
         notify: @escaping @Sendable (SupervisorJob) async throws -> Void,
         checkCore: @escaping SupervisorHTTPTransport.Handler,
         restartRunningCore: @escaping @Sendable () async throws -> Void,
@@ -33,7 +32,6 @@ struct SupervisorBackupService: Sendable {
     ) {
         let backups = SupervisorBackupCoordinator(jobs: jobs, notify: notify)
         let restores = SupervisorRestoreCoordinator(jobs: jobs, attention: restoreNeedsAttention, notify: notify)
-        let runs = directory.appendingPathComponent("runs", isDirectory: true)
         let ssl = directory.appendingPathComponent("ssl", isDirectory: true)
         let importer = SupervisorBackupImporter(jobs: jobs, storage: storage, maxArchiveBytes: limits.archiveBytes)
         let remover = SupervisorBackupRemover(jobs: jobs, storage: storage)
@@ -60,9 +58,8 @@ struct SupervisorBackupService: Sendable {
             restoreBackup: SupervisorBackupRestoreEndpoint { slug, options in
                 try await restores.startRestore(
                     slug: slug, options: options, storage: storage, directory: directory,
-                    image: image, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
-                    maxEntries: limits.entries, maxBytes: limits.expandedBytes,
-                    maxArchiveBytes: limits.archiveBytes, output: output, errors: errors,
+                    image: image, maxEntries: limits.entries, maxBytes: limits.expandedBytes,
+                    maxArchiveBytes: limits.archiveBytes,
                     stopCore: stopCore, restartCore: restartCore, finalize: finalizeRestore
                 )
             },

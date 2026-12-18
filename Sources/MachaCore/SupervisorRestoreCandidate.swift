@@ -48,7 +48,7 @@ enum SupervisorRestoreCandidate {
         let candidateWrapper = try openChild("candidate", parent: parent)
         defer { close(candidateWrapper) }
         guard mkdirat(candidateWrapper, "homeassistant", 0o700) == 0,
-              mkdirat(candidateWrapper, ".macha-ssl", 0o700) == 0 else { throw posixError() }
+              mkdirat(candidateWrapper, "ssl", 0o700) == 0 else { throw posixError() }
         let candidate = try openChild("homeassistant", parent: candidateWrapper)
         defer { close(candidate) }
         guard try info(parent).st_dev == rootInfo.st_dev,

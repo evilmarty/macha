@@ -63,7 +63,6 @@ final class SupervisorSetupTests: XCTestCase {
         try SupervisorSetup.prepareConfiguration(directory: directory)
         try SupervisorSetup.prepareConfiguration(directory: directory)
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("ssl").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("config/.macha-ssl").path))
         XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("config/configuration.yaml")),
                        Data("default_config:\nhassio:\n".utf8))
     }

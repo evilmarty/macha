@@ -102,7 +102,7 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
             if case .validation = stage { await recorder.add("attention") }
         }) { _ in await recorder.add("notify") }
         let job = try await coordinator.startRestore(
-            validate: { _ -> String in throw IsolatedBackupHelperError.cleanup("Guest shutdown unknown") },
+            validate: { _ -> String in throw SupervisorRestorePipeline.Error.recoveryRequired("Staging recovery required") },
             stopCore: { _ in await recorder.add("stop") },
             restore: { _, _ in await recorder.add("restore") },
             restartCore: { _ in await recorder.add("restart") },

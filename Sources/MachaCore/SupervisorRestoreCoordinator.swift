@@ -20,9 +20,7 @@ actor SupervisorRestoreCoordinator {
 
     func startRestore(
         slug: String, options: SupervisorRestoreRequest, storage: SupervisorBackupStorage,
-        directory: URL, image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
-        runs: URL, maxEntries: Int, maxBytes: Int64, maxArchiveBytes: UInt64,
-        output: any Writer, errors: any Writer,
+        directory: URL, image: Image, maxEntries: Int, maxBytes: Int64, maxArchiveBytes: UInt64,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         finalize: @escaping @Sendable (SupervisorJob) async throws -> Void
@@ -39,8 +37,7 @@ actor SupervisorRestoreCoordinator {
                 try await SupervisorRestorePipeline.restore(
                     prepared.archive, job: job, directory: directory,
                     restoreDatabase: prepared.restoreDatabase, restoreSSL: options.restoreSSL,
-                    image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                    runs: runs, output: output, errors: errors
+                    image: image
                 )
             },
             restartCore: restartCore,
@@ -88,7 +85,7 @@ actor SupervisorRestoreCoordinator {
         defer { finalizationInFlight.remove(job.id) }
         do {
             archive = try await validate(job)
-        } catch IsolatedBackupHelperError.cleanup {
+        } catch SupervisorRestorePipeline.Error.recoveryRequired {
             await requireManualAttention(job, stage: .validation)
             return
         } catch {

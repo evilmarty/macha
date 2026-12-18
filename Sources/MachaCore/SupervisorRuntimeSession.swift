@@ -84,9 +84,8 @@ actor SupervisorRuntimeSession {
         let service = SupervisorBackupService(
             jobs: jobs, storage: storage, log: log, status: status, apps: apps, ingress: ingress, core: core,
             coreSocket: coreSocket,
-            image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-            directory: directory, config: configuration,
-            limits: limits, output: output, errors: errors, notify: notify,
+            image: image, directory: directory, config: configuration,
+            limits: limits, notify: notify,
             checkCore: { await coreProxy.response(to: $0) },
             restartRunningCore: restartRunningCore,
             stopCore: stopCore, restartCore: restartCore, finalizeRestore: finalizeRestore,

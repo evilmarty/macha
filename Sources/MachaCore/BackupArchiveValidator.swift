@@ -179,8 +179,7 @@ enum BackupArchiveValidator {
             let hostName = try casefold(name)
             guard hostNames.insert(hostName).inserted else { throw invalid("conflicting filesystem paths") }
             if component == "homeassistant" {
-                guard hostName != "data/.ha_restore", hostName != "data/.ha_restore_result",
-                      hostName != "data/.macha-ssl", !hostName.hasPrefix("data/.macha-ssl/") else {
+                guard hostName != "data/.ha_restore", hostName != "data/.ha_restore_result" else {
                     throw invalid("reserved restore path")
                 }
             }

@@ -24,7 +24,11 @@ const char *archive_entry_pathname(struct archive_entry *);
 const char *archive_entry_hardlink(struct archive_entry *);
 const char *archive_entry_symlink(struct archive_entry *);
 mode_t archive_entry_filetype(struct archive_entry *);
+mode_t archive_entry_perm(struct archive_entry *);
 int64_t archive_entry_size(struct archive_entry *);
+time_t archive_entry_mtime(struct archive_entry *);
+long archive_entry_mtime_nsec(struct archive_entry *);
+int archive_entry_mtime_is_set(struct archive_entry *);
 
 struct archive *archive_write_new(void);
 int archive_write_set_format_pax_restricted(struct archive *);

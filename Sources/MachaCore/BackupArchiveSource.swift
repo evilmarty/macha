@@ -109,7 +109,6 @@ enum BackupArchiveSource {
 
     private static func excluded(_ path: [String], database: Bool) -> Bool {
         guard let first = path.first, let last = path.last else { return false }
-        if first == ".macha-ssl" { return true }
         if last == ".DS_Store" || (path.count > 1 && path[path.count - 2] == "__pycache__") { return true }
         if path.count == 1 {
             if [".HA_RESTORE", "OZW_Log.txt"].contains(first) ||

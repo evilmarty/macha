@@ -102,7 +102,7 @@ final class SupervisorBackupImporterTests: XCTestCase {
         try upload.write(Data("fixture".utf8))
         try upload.seal()
         let importer = SupervisorBackupImporter(jobs: jobs, storage: storage, maxArchiveBytes: 1000) { _ in
-            throw IsolatedBackupHelperError.cleanup("Guest shutdown could not be verified.")
+            throw SupervisorRestorePipeline.Error.recoveryRequired("Recovery required.")
         }
         do {
             _ = try await importer.importBackup(upload, location: .local, filename: nil)

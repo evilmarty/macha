@@ -31,12 +31,10 @@ let package = Package(
                 .product(name: "NIOWebSocket", package: "swift-nio"),
                 .product(name: "Clibsodium", package: "swift-sodium"),
                 .product(name: "Yams", package: "Yams")
-            ],
-            resources: [.copy("Resources/RestoreHelper.py")]
+            ]
         ),
         .executableTarget(name: "Macha", dependencies: ["MachaCore"]),
-        .testTarget(name: "MachaCoreTests", dependencies: ["MachaCore"],
-                    resources: [.copy("RestoreHelperHarness.py")]),
+        .testTarget(name: "MachaCoreTests", dependencies: ["MachaCore"]),
         .testTarget(name: "MachaTests", dependencies: ["Macha", "MachaCore"])
     ]
 )

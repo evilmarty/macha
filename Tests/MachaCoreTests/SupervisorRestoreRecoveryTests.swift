@@ -60,7 +60,7 @@ final class SupervisorRestoreRecoveryTests: XCTestCase {
         let candidate = try SupervisorRestoreCandidate.prepare(directory: fixture.root, job: job.id,
                                                                 preserveDatabase: false)
         try Data("restored".utf8).write(to: candidate.appendingPathComponent("homeassistant/marker"))
-        try Data("new ssl".utf8).write(to: candidate.appendingPathComponent(".macha-ssl/certificate"))
+        try Data("new ssl".utf8).write(to: candidate.appendingPathComponent("ssl/certificate"))
         try journal.prepare(job: job.id)
         XCTAssertEqual(renameatx_np(AT_FDCWD, fixture.config.path, AT_FDCWD,
                                     candidate.appendingPathComponent("homeassistant").path, UInt32(RENAME_SWAP)), 0)
@@ -76,7 +76,7 @@ final class SupervisorRestoreRecoveryTests: XCTestCase {
         XCTAssertEqual(try journal.inspect(), .swapped(job.id))
         XCTAssertEqual(try String(contentsOf: fixture.config.appendingPathComponent("marker"), encoding: .utf8), "restored")
         XCTAssertEqual(try String(contentsOf: ssl.appendingPathComponent("certificate"), encoding: .utf8), "new ssl")
-        XCTAssertEqual(try String(contentsOf: candidate.appendingPathComponent(".macha-ssl/certificate"),
+        XCTAssertEqual(try String(contentsOf: candidate.appendingPathComponent("ssl/certificate"),
                                   encoding: .utf8), "old ssl")
     }
 

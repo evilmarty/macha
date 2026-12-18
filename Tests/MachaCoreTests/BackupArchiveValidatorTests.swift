@@ -89,7 +89,7 @@ final class BackupArchiveValidatorTests: XCTestCase {
     func testRejectsUnsafePathsAndLinks() throws {
         let directory = Entry(name: "data", type: 53)
         for name in ["../escape", "/absolute", "data/../escape", "data/.HA_RESTORE",
-                     "data/.macha-ssl/key.pem", "unexpected/file"] {
+                     "data/.HA_RESTORE_RESULT", "unexpected/file"] {
             XCTAssertThrowsError(try validate(archive([directory, Entry(name: name, data: Data("x".utf8))])), name)
         }
         for pair in [("data/A", "data/a"), ("data/é", "data/e\u{301}"), ("data/В", "data/ᲀ"),

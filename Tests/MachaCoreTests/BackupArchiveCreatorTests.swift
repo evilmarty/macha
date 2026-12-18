@@ -73,7 +73,6 @@ final class BackupArchiveCreatorTests: XCTestCase {
         let nested = try directory(source, "nested")
         let cache = try directory(nested, "__pycache__")
         let backups = try directory(source, "backups")
-        let internalSSL = try directory(source, ".macha-ssl")
         for path in ["home-assistant_v2.db", "home-assistant_v2.db-wal", "home-assistant_v2.db-shm",
                      "home-assistant.log", "home-assistant.log.1", ".HA_RESTORE", ".DS_Store"] {
             try Data(repeating: 1, count: 100).write(to: source.appendingPathComponent(path))
@@ -81,7 +80,6 @@ final class BackupArchiveCreatorTests: XCTestCase {
         try Data(repeating: 1, count: 100).write(to: cache.appendingPathComponent("module.pyc"))
         try Data(repeating: 1, count: 100).write(to: nested.appendingPathComponent(".DS_Store"))
         try Data(repeating: 1, count: 100).write(to: backups.appendingPathComponent("saved.tar"))
-        try Data(repeating: 1, count: 100).write(to: internalSSL.appendingPathComponent("ignored.pem"))
         try Data("keep".utf8).write(to: nested.appendingPathComponent("nested.log"))
         try Data("ssl".utf8).write(to: ssl.appendingPathComponent("cert.pem"))
         try BackupArchiveCreator.create(workspace: work, source: source, ssl: ssl,

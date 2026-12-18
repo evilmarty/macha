@@ -3,6 +3,7 @@ import Foundation
 public enum CoreState: Equatable, Sendable {
     case stopped
     case starting(String)
+    case downloading(String, Double)
     case running([String])
     case stopping
     case failed(String)
@@ -29,12 +30,40 @@ private final class ShutdownGate: @unchecked Sendable {
     }
 }
 
+private final class DownloadProgressFilter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastProgress: (message: String, percent: Int)?
+
+    func shouldForward(_ event: RuntimeEvent) -> Bool {
+        lock.withLock {
+            guard case .downloadProgress(let message, let progress) = event else {
+                lastProgress = nil
+                return true
+            }
+            guard progress.isFinite else { return true }
+            let percent = Int((min(max(progress, 0), 1) * 100).rounded(.down))
+            if let lastProgress, lastProgress.message == message, lastProgress.percent == percent {
+                return false
+            }
+            lastProgress = (message, percent)
+            return true
+        }
+    }
+}
+
 @MainActor
 public final class Supervisor {
     public private(set) var state: CoreState = .stopped {
         didSet {
             if case .running = state { lastRunningState = state }
-            if oldValue != state { recordState() }
+            if oldValue != state {
+                if case .downloading(let oldDetail, _) = oldValue,
+                   case .downloading(let detail, _) = state, oldDetail == detail {
+                    // Progress within a download is not a new lifecycle event.
+                } else {
+                    recordState()
+                }
+            }
             onChange?(state)
         }
     }
@@ -74,6 +103,7 @@ public final class Supervisor {
         switch state {
         case .stopped: record("Core stopped")
         case .starting(let detail): record("Core starting: \(detail)")
+        case .downloading(let detail, _): record("Core downloading: \(detail)")
         case .running: record("Core running")
         case .stopping: record("Core stopping")
         case .failed(let detail): record("Core failed: \(detail)")
@@ -186,19 +216,26 @@ public final class Supervisor {
     private func performStart() async {
         let current = UUID()
         generation = current
+        let progressFilter = DownloadProgressFilter()
         do {
             let addresses = try await runtime.start { [weak self] event in
+                guard progressFilter.shouldForward(event) else { return }
                 Task { @MainActor [weak self] in
                     guard let self, self.generation == current, !self.quitting else { return }
                     switch event {
                     case .progress(let message):
                         switch self.state {
-                        case .starting, .running: self.state = .starting(message)
+                        case .starting, .downloading, .running: self.state = .starting(message)
+                        default: break
+                        }
+                    case .downloadProgress(let message, let progress):
+                        switch self.state {
+                        case .starting, .downloading, .running: self.state = .downloading(message, progress)
                         default: break
                         }
                     case .endpoints(let addresses):
                         switch self.state {
-                        case .starting, .running: self.state = .running(addresses)
+                        case .starting, .downloading, .running: self.state = .running(addresses)
                         default: break
                         }
                     case .failed(let message):

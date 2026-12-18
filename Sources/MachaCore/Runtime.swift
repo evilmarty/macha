@@ -6,6 +6,7 @@ import Network
 
 public enum RuntimeEvent: Sendable {
     case progress(String)
+    case downloadProgress(String, Double)
     case endpoints([String])
     case failed(String)
     case discoveryWarning(String)
@@ -57,6 +58,30 @@ enum RuntimeError: LocalizedError {
 private struct InstalledImage: Codable {
     let reference: String
     let digest: String
+}
+
+private actor DownloadProgressTracker {
+    private let message: String
+    private let report: @Sendable (RuntimeEvent) -> Void
+    private var downloaded: Int64 = 0
+    private var total: Int64 = 0
+
+    init(message: String, report: @escaping @Sendable (RuntimeEvent) -> Void) {
+        self.message = message
+        self.report = report
+    }
+
+    func record(_ events: [ProgressEvent]) {
+        for event in events {
+            switch event {
+            case .addSize(let value): downloaded += max(0, value)
+            case .addTotalSize(let value): total += max(0, value)
+            case .addItems, .addTotalItems: break
+            }
+        }
+        let progress = total > 0 ? min(Double(downloaded) / Double(total), 1) : 0
+        report(.downloadProgress(message, progress))
+    }
 }
 
 private final class LocalRedirectPolicy: NSObject, URLSessionTaskDelegate {
@@ -840,7 +865,7 @@ public actor MachaRuntime: SupervisorRuntime {
                 image = installedImage
             } else {
                 guard requireSupported else { throw RuntimeError.imageChanged }
-                image = try await store.pull(reference: reference, platform: .current)
+                image = try await pullImage(store: store, reference: reference, report: report)
             }
             if requireSupported { try Self.validateSupervisedImageDigest(await image.descriptor(for: .current).digest) }
             if installed.reference != reference {
@@ -849,13 +874,24 @@ public actor MachaRuntime: SupervisorRuntime {
             }
             return image
         }
-        report(.progress("Downloading Home Assistant Core"))
-        let image = try await store.pull(reference: reference, platform: .current)
+        let image = try await pullImage(store: store, reference: reference, report: report)
         report(.progress("Preparing Home Assistant Core"))
         if requireSupported { try Self.validateSupervisedImageDigest(await image.descriptor(for: .current).digest) }
         let installed = InstalledImage(reference: reference, digest: image.digest)
         try PropertyListEncoder().encode(installed).write(to: record, options: .atomic)
         return image
+    }
+
+    private func pullImage(
+        store: ImageStore, reference: String,
+        report: @escaping @Sendable (RuntimeEvent) -> Void
+    ) async throws -> Image {
+        let message = "Downloading Home Assistant Core"
+        report(.downloadProgress(message, 0))
+        let tracker = DownloadProgressTracker(message: message, report: report)
+        return try await store.pull(reference: reference, platform: .current) { events in
+            await tracker.record(events)
+        }
     }
 
     static func validateSupervisedImageDigest(_ digest: String) throws {

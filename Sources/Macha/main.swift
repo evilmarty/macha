@@ -14,7 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var logs: LogStore?
     private var launchError: String?
     private var displayedError: String?
-    private var badgeNeedsRelayout = false
     init(logs: LogStore? = nil,
          openLog: @escaping (URL, String, @escaping @MainActor @Sendable (Error?) -> Void) -> Void,
          reportConsoleError: @escaping (Error) -> Void) {
@@ -126,27 +125,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.items[2].isEnabled = coreLogAvailable
     }
 
-    func menuDidClose(_ menu: NSMenu) {
-        if menu === item.menu { badgeNeedsRelayout = false }
-    }
-
-    func menu(_ menu: NSMenu, willHighlight highlightedItem: NSMenuItem?) {
-        guard menu === item.menu, badgeNeedsRelayout, highlightedItem !== menu.items[2] else { return }
-        DispatchQueue.main.async { [weak self, weak menu] in
-            guard let self, let menu, menu === self.item.menu else { return }
-            self.relayoutBadge(in: menu)
-        }
-    }
-
-    private func relayoutBadge(in menu: NSMenu) {
-        guard badgeNeedsRelayout, menu.highlightedItem !== menu.items[2] else { return }
-        badgeNeedsRelayout = false
-        let core = menu.items[2]
-        // AppKit doesn't resize an existing badge while its menu is tracking.
-        menu.removeItem(at: 2)
-        menu.insertItem(core, at: 2)
-    }
-
     func updateMenu(state: CoreState?, launchError: String?, logsAvailable: Bool) {
         if let menu = item.menu {
             updateMenu(menu, state: state, launchError: launchError, logsAvailable: logsAvailable)
@@ -160,6 +138,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if case .starting(let detail) = state {
             return "Core: \(detail)…"
         }
+        if case .downloading(let detail, let progress) = state {
+            return "Core: \(detail)… \(Int((progress * 100).rounded()))%"
+        }
         return "Core: \(status(for: state))"
     }
 
@@ -170,10 +151,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let phase = detail.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
             return ["Preparing", "Downloading", "Initializing", "Waiting", "Restoring"].contains(phase)
                 ? phase : "Starting"
+        case .downloading: return "Downloading"
         case .running: return "Running"
         case .stopping: return "Stopping"
         case .failed: return "Failed"
         case nil: return "Unavailable"
+        }
+    }
+
+    func indicator(for state: CoreState?) -> CoreStatusIndicator {
+        switch state {
+        case .running: return .running
+        case .stopped, .failed: return .stopped
+        case .starting(let detail):
+            let phase = detail.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
+            if phase == "Preparing" { return .preparing }
+            return .starting
+        case .downloading(_, let progress): return .downloading(progress)
+        case .stopping, nil: return .starting
         }
     }
 
@@ -211,12 +206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let core = menu.items[2]
-        let badge = status(for: state)
-        if core.badge?.stringValue != badge {
-            core.badge = NSMenuItemBadge(string: badge)
-            badgeNeedsRelayout = true
-            relayoutBadge(in: menu)
-        }
+        core.badge = nil
+        core.image = indicator(for: state).image
         let submenu = core.submenu!
         let startStop = submenu.items[0]
         switch state {
@@ -224,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             startStop.title = "Stop"
             startStop.action = #selector(stopCore)
             startStop.isEnabled = true
-        case .starting:
+        case .starting, .downloading:
             startStop.title = "Stop"
             startStop.action = #selector(stopCore)
             startStop.isEnabled = false
@@ -253,6 +244,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if displayedError == nil, submenu.items.count > 3 {
             submenu.removeItem(at: 4)
             submenu.removeItem(at: 3)
+        }
+    }
+
+    enum CoreStatusIndicator: Equatable {
+        case running
+        case stopped
+        case starting
+        case preparing
+        case downloading(Double)
+
+        var image: NSImage {
+            let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { bounds in
+                let center = NSPoint(x: bounds.midX, y: bounds.midY)
+                switch self {
+                case .running:
+                    NSColor.systemGreen.setFill()
+                    NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
+                case .stopped:
+                    NSColor.systemRed.setFill()
+                    NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
+                case .starting:
+                    NSColor.systemBlue.setFill()
+                    NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
+                case .preparing:
+                    NSColor.systemGray.setFill()
+                    NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
+                case .downloading(let progress):
+                    let outline = NSBezierPath(ovalIn: bounds.insetBy(dx: 2.5, dy: 2.5))
+                    outline.lineWidth = 1
+                    NSColor.secondaryLabelColor.setStroke()
+                    outline.stroke()
+
+                    let clamped = min(max(progress, 0), 1)
+                    if clamped > 0 {
+                        let radius: CGFloat = 3.5
+                        let fill = NSBezierPath()
+                        if clamped == 1 {
+                            fill.appendOval(in: bounds.insetBy(dx: 4.5, dy: 4.5))
+                        } else {
+                            fill.move(to: center)
+                            fill.appendArc(withCenter: center, radius: radius, startAngle: 90,
+                                           endAngle: 90 - 360 * clamped, clockwise: true)
+                            fill.close()
+                        }
+                        NSColor.secondaryLabelColor.setFill()
+                        fill.fill()
+                    }
+                }
+                return true
+            }
+            image.isTemplate = false
+            return image
         }
     }
 

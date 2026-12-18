@@ -8,8 +8,11 @@ private final class RecordedProgress: @unchecked Sendable {
     private var values: [String] = []
 
     func record(_ event: RuntimeEvent) {
-        guard case .progress(let message) = event else { return }
-        lock.withLock { values.append(message) }
+        switch event {
+        case .progress(let message), .downloadProgress(let message, _):
+            lock.withLock { values.append(message) }
+        default: break
+        }
     }
 
     func messages() -> [String] {
@@ -37,9 +40,11 @@ private actor FakeRuntime: SupervisorRuntime {
     func setDelayStop() { delayStop = true }
     func setStopRefusal(_ error: SupervisorLifecycleError) { stopRefusal = error }
     func counts() -> (Int, Int) { (starts, stops) }
+    func isReadyToReport() -> Bool { report != nil }
     func failUnexpectedly() { report?(.failed("unexpected exit")) }
     func reportDiscoveryWarning() { report?(.discoveryWarning("Discovery unavailable")) }
     func reportWaiting() { report?(.progress("Waiting for Core to respond")) }
+    func reportDownload(_ progress: Double) { report?(.downloadProgress("Downloading Core", progress)) }
     func reportEndpoints(_ addresses: [String]) { report?(.endpoints(addresses)) }
 
     func start(report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String] {
@@ -94,6 +99,40 @@ final class SupervisorTests: XCTestCase {
             XCTFail("An invalid installation record must fail")
         } catch {}
         XCTAssertEqual(cachedProgress.messages(), ["Preparing Home Assistant Core"])
+    }
+
+    func testDownloadProgressCoalescesUpdatesAndLogsPhaseOnce() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = try SupervisorLog(directory: directory)
+        let runtime = FakeRuntime()
+        await runtime.setBlockStart()
+        let supervisor = Supervisor(runtime: runtime, log: log)
+        var states: [CoreState] = []
+        supervisor.onChange = { states.append($0) }
+        supervisor.start()
+        for _ in 0..<200 {
+            if await runtime.isReadyToReport() { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let ready = await runtime.isReadyToReport()
+        XCTAssertTrue(ready)
+        await runtime.reportDownload(0.101)
+        try await waitUntil { supervisor.state == .downloading("Downloading Core", 0.101) }
+        await runtime.reportDownload(0.102)
+        await runtime.reportDownload(0.109)
+        await runtime.reportDownload(0.11)
+        try await waitUntil { supervisor.state == .downloading("Downloading Core", 0.11) }
+        XCTAssertFalse(states.contains(.downloading("Downloading Core", 0.102)))
+        XCTAssertFalse(states.contains(.downloading("Downloading Core", 0.109)))
+        XCTAssertEqual(try log.read().components(separatedBy: "Core downloading: Downloading Core").count - 1, 1)
+
+        await runtime.reportWaiting()
+        try await waitUntil { supervisor.state == .starting("Waiting for Core to respond") }
+        await runtime.reportDownload(0.11)
+        try await waitUntil { supervisor.state == .downloading("Downloading Core", 0.11) }
+        XCTAssertEqual(try log.read().components(separatedBy: "Core downloading: Downloading Core").count - 1, 2)
+        try await supervisor.shutdown()
     }
 
     func testStartRestartAndStopAreSerialized() async throws {

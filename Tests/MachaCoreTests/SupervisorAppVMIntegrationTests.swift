@@ -2,6 +2,10 @@ import Containerization
 import ContainerizationEXT4
 import Darwin
 import Foundation
+import NIOCore
+import NIOHTTP1
+import NIOPosix
+import NIOWebSocket
 import XCTest
 @testable import MachaCore
 
@@ -114,7 +118,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(
                 atPath: directory.appendingPathComponent("config/.macha-ssl").path))
             if example || fileEditor {
-                try await Self.verifyApp(directory: directory, fileEditor: fileEditor)
+                try await Self.verifyApp(directory: directory, runtime: runtime, fileEditor: fileEditor)
                 XCTAssertEqual(defaults.stringArray(forKey: "AppRepositories"), [])
                 try await Self.stopWhenAvailable(runtime)
                 safeToRemove = true
@@ -143,7 +147,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         }
     }
 
-    private static func verifyApp(directory: URL, fileEditor: Bool) async throws {
+    private static func verifyApp(directory: URL, runtime: MachaRuntime, fileEditor: Bool) async throws {
         let base = try XCTUnwrap(URL(string: "http://127.0.0.1:18123/"))
         var ready = false
         for _ in 0..<90 {
@@ -288,6 +292,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
             _ = try await request("/addons/\(slug)/uninstall", method: "post")
             let (_, removed) = try await URLSession.shared.data(for: homepage)
             XCTAssertEqual((removed as? HTTPURLResponse)?.statusCode, 404)
+            try await verifyIngressWebSocket(directory: directory, runtime: runtime, session: session, base: base)
             return
         }
         let repository = try await request("/store/repositories", method: "post", body: [
@@ -343,6 +348,73 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                                        encoding: .utf8)
         for operation in ["install", "configuration", "start", "restart", "stop", "removal"] {
             XCTAssertTrue(supervisorLog.contains("App \(slug) \(operation) completed."), operation)
+        }
+    }
+
+    private static func verifyIngressWebSocket(directory: URL, runtime: MachaRuntime,
+                                               session: String, base: URL) async throws {
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        let app = try await ServerBootstrap(group: group).childChannelInitializer { channel in
+            let upgrader = NIOWebSocketServerUpgrader(shouldUpgrade: { channel, _ in
+                channel.eventLoop.makeSucceededFuture(HTTPHeaders())
+            }, upgradePipelineHandler: { channel, _ in
+                channel.pipeline.addHandler(IngressSocketEcho())
+            })
+            return channel.pipeline.configureHTTPServerPipeline(
+                withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in })
+            )
+        }.bind(host: "127.0.0.1", port: 0).get()
+        let port = try XCTUnwrap(app.localAddress?.port)
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("ws-registry"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("ws-data"))
+        let guest = IngressSocketGuest()
+        let fakeRuntime = SupervisorAppRuntime(registry: registry, data: data, launch: { _, _ in guest },
+                                               report: { _ in })
+        let definition = try SupervisorAppDefinition(slug: "test_websocket", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            "ingress": true, "ingress_port": port
+        ])
+        let record = definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
+        try await registry.register(record)
+        try await fakeRuntime.activate()
+        try await fakeRuntime.start(record.slug)
+        let router = try await runtime.supervisorRouterForTesting()
+        let ingress = try XCTUnwrap(router.ingress)
+        let (originalRuntime, _) = try await runtime.appRuntimeForTesting()
+        await ingress.attach(fakeRuntime)
+        do {
+            let current = try await registry.get(record.slug)
+            let path = try await ingress.url(for: XCTUnwrap(current))
+            let endpoint = try XCTUnwrap(URL(string: XCTUnwrap(path) + "socket?key=value",
+                                            relativeTo: base)?.absoluteURL)
+            var components = try XCTUnwrap(URLComponents(url: endpoint, resolvingAgainstBaseURL: true))
+            components.scheme = "ws"
+            var request = URLRequest(url: try XCTUnwrap(components.url))
+            request.setValue("ingress_session=\(session)", forHTTPHeaderField: "Cookie")
+            let socket = URLSession.shared.webSocketTask(with: request)
+            socket.resume()
+            let timeout = Task {
+                try await Task.sleep(for: .seconds(10))
+                socket.cancel(with: .goingAway, reason: nil)
+            }
+            defer { timeout.cancel(); socket.cancel(with: .goingAway, reason: nil) }
+            let greeting = try await socket.receive()
+            guard case .string("ready") = greeting else { throw RuntimeError.startup("Missing ingress greeting") }
+            try await socket.send(.string("home-assistant ingress"))
+            let echo = try await socket.receive()
+            guard case .string("home-assistant ingress") = echo else {
+                throw RuntimeError.startup("Ingress WebSocket echo failed")
+            }
+            await ingress.attach(originalRuntime)
+            try await fakeRuntime.suspend()
+            try await app.close().get()
+            try await group.shutdownGracefully()
+        } catch {
+            await ingress.attach(originalRuntime)
+            try? await fakeRuntime.suspend()
+            try? await app.close().get()
+            try? await group.shutdownGracefully()
+            throw error
         }
     }
 

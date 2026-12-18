@@ -38,24 +38,9 @@ final class SupervisorIngressProxy: NSObject, URLSessionTaskDelegate, @unchecked
         if let contentType = request.contentType { upstream.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         if let accept = request.accept { upstream.setValue(accept, forHTTPHeaderField: "Accept") }
         if let range = request.range { upstream.setValue(range, forHTTPHeaderField: "Range") }
-        if let cookie = request.forwardHeaders["cookie"] {
-            let appCookies = cookie.split(separator: ";").map {
-                $0.trimmingCharacters(in: .whitespaces)
-            }.filter { !$0.hasPrefix("ingress_session=") }.joined(separator: "; ")
-            if !appCookies.isEmpty { upstream.setValue(appCookies, forHTTPHeaderField: "Cookie") }
+        for (name, value) in Self.forwardedHeaders(request, token: token, user: user) {
+            upstream.setValue(value, forHTTPHeaderField: name)
         }
-        for name in ["user-agent", "origin", "referer", "if-modified-since",
-                     "if-none-match", "x-requested-with", "x-forwarded-for", "x-forwarded-host",
-                     "x-forwarded-proto"] {
-            if let value = request.forwardHeaders[name] { upstream.setValue(value, forHTTPHeaderField: name) }
-        }
-        let ingressPath = "/api/hassio_ingress/\(token)"
-        upstream.setValue(ingressPath, forHTTPHeaderField: "X-Ingress-Path")
-        upstream.setValue(ingressPath, forHTTPHeaderField: "X-Forwarded-Prefix")
-        upstream.setValue(user.id, forHTTPHeaderField: "X-Remote-User-Id")
-        if let name = user.name { upstream.setValue(name, forHTTPHeaderField: "X-Remote-User-Display-Name") }
-        if let username = user.username { upstream.setValue(username, forHTTPHeaderField: "X-Remote-User-Name") }
-        upstream.setValue(user.groups.joined(separator: ","), forHTTPHeaderField: "X-Remote-User-Groups")
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
@@ -79,5 +64,29 @@ final class SupervisorIngressProxy: NSObject, URLSessionTaskDelegate, @unchecked
                                       contentType: response.value(forHTTPHeaderField: "Content-Type")
                                         ?? "application/octet-stream",
                                       body: data, headers: headers)
+    }
+
+    static func forwardedHeaders(_ request: SupervisorHTTPRequest, token: String,
+                                 user: SupervisorIngressUser) -> [String: String] {
+        var headers: [String: String] = [:]
+        if let cookie = request.forwardHeaders["cookie"] {
+            let appCookies = cookie.split(separator: ";").map {
+                $0.trimmingCharacters(in: .whitespaces)
+            }.filter { !$0.hasPrefix("ingress_session=") }.joined(separator: "; ")
+            if !appCookies.isEmpty { headers["cookie"] = appCookies }
+        }
+        for name in ["user-agent", "origin", "referer", "if-modified-since",
+                     "if-none-match", "x-requested-with", "x-forwarded-for", "x-forwarded-host",
+                     "x-forwarded-proto"] {
+            if let value = request.forwardHeaders[name] { headers[name] = value }
+        }
+        let ingressPath = "/api/hassio_ingress/\(token)"
+        headers["x-ingress-path"] = ingressPath
+        headers["x-forwarded-prefix"] = ingressPath
+        headers["x-remote-user-id"] = user.id
+        if let name = user.name { headers["x-remote-user-display-name"] = name }
+        if let username = user.username { headers["x-remote-user-name"] = username }
+        headers["x-remote-user-groups"] = user.groups.joined(separator: ",")
+        return headers
     }
 }

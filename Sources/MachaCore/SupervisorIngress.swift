@@ -1,6 +1,22 @@
 import Foundation
 
+enum SupervisorIngressError: Error {
+    case invalidRequest
+    case notFound
+    case unauthorized
+    case unavailable
+}
+
 actor SupervisorIngress {
+    struct Destination: Sendable {
+        let address: String
+        let port: UInt16
+        let path: String
+        let query: String?
+        let token: String
+        let user: SupervisorIngressUser
+    }
+
     private let sessions: SupervisorIngressSessions
     private var runtime: SupervisorAppRuntime?
     private var tokens: [String: String] = [:]
@@ -65,46 +81,67 @@ actor SupervisorIngress {
                 }
                 return try json(["panels": [String: String]()])
             }
-            let prefix = "/ingress/"
-            guard target.percentEncodedPath.hasPrefix(prefix),
-                  let slash = target.percentEncodedPath.dropFirst(prefix.count).firstIndex(of: "/") else {
-                return .error(404, "Ingress app not found")
-            }
-            let token = String(target.percentEncodedPath[target.percentEncodedPath.index(
-                target.percentEncodedPath.startIndex, offsetBy: prefix.count)..<slash])
-            guard let slug = tokens.first(where: { $0.value == token })?.key,
-                  let runtime, let record = try await runtime.registry.get(slug), let ingress = record.ingress else {
-                return .error(404, "Ingress app not found")
-            }
-            guard let cookie = request.forwardHeaders["cookie"],
-                  let session = Self.sessionCookie(cookie) else {
-                return .error(401, "Ingress session required")
-            }
-            let user = try await sessions.validate(session, requiresAdmin: ingress.admin)
-            guard tokens[slug] == token,
-                  let current = try await runtime.registry.get(slug), current == record,
-                  self.runtime === runtime, tokens[slug] == token else {
-                return .error(404, "Ingress app not found")
-            }
-            let path = String(target.percentEncodedPath[slash...])
-            guard let decoded = path.removingPercentEncoding,
-                  decoded.split(separator: "/", omittingEmptySubsequences: false)
-                    .allSatisfy({ $0 != "." && $0 != ".." && !$0.contains("\\") }) else {
-                return .error(400, "Invalid ingress path")
-            }
+            let destination = try await authorize(request)
             guard request.upgrade == nil else { return .error(501, "Ingress WebSocket is unavailable") }
-            let address = try await runtime.address(slug)
-            guard tokens[slug] == token else { return .error(404, "Ingress app not found") }
-            return try await proxy.forward(request, address: address, port: ingress.port, path: path,
-                                           query: target.percentEncodedQuery, token: token, user: user)
+            return try await proxy.forward(request, address: destination.address, port: destination.port,
+                                           path: destination.path, query: destination.query,
+                                           token: destination.token, user: destination.user)
+        } catch SupervisorIngressError.invalidRequest {
+            return .error(400, "Invalid ingress request")
+        } catch SupervisorIngressError.notFound {
+            return .error(404, "Ingress app not found")
+        } catch SupervisorIngressError.unauthorized {
+            return .error(401, "Ingress session is invalid or unauthorized")
+        } catch SupervisorIngressError.unavailable {
+            return .error(503, "App is not running")
         } catch is SupervisorIngressSessionError {
             return .error(401, "Ingress session is invalid or unauthorized")
-        } catch SupervisorAppRuntimeError.notRunning {
-            return .error(503, "App is not running")
         } catch {
             NSLog("macha: ingress request failed: %@", error.localizedDescription)
             return .error(502, "Ingress request failed")
         }
+    }
+
+    func authorize(_ request: SupervisorHTTPRequest) async throws -> Destination {
+        guard let target = URLComponents(string: request.target), target.scheme == nil, target.host == nil,
+              target.fragment == nil else { throw SupervisorIngressError.invalidRequest }
+        let prefix = "/ingress/"
+        guard target.percentEncodedPath.hasPrefix(prefix),
+              let slash = target.percentEncodedPath.dropFirst(prefix.count).firstIndex(of: "/") else {
+            throw SupervisorIngressError.notFound
+        }
+        let token = String(target.percentEncodedPath[target.percentEncodedPath.index(
+            target.percentEncodedPath.startIndex, offsetBy: prefix.count)..<slash])
+        guard let slug = tokens.first(where: { $0.value == token })?.key,
+              let runtime, let record = try await runtime.registry.get(slug), let ingress = record.ingress else {
+            throw SupervisorIngressError.notFound
+        }
+        guard let cookie = request.forwardHeaders["cookie"], let session = Self.sessionCookie(cookie) else {
+            throw SupervisorIngressError.unauthorized
+        }
+        let user: SupervisorIngressUser
+        do {
+            user = try await sessions.validate(session, requiresAdmin: ingress.admin)
+        } catch is SupervisorIngressSessionError {
+            throw SupervisorIngressError.unauthorized
+        }
+        guard tokens[slug] == token,
+              let current = try await runtime.registry.get(slug), current == record,
+              self.runtime === runtime, tokens[slug] == token else {
+            throw SupervisorIngressError.notFound
+        }
+        let path = String(target.percentEncodedPath[slash...])
+        guard let decoded = path.removingPercentEncoding,
+              decoded.split(separator: "/", omittingEmptySubsequences: false)
+                .allSatisfy({ $0 != "." && $0 != ".." && !$0.contains("\\") }) else {
+            throw SupervisorIngressError.invalidRequest
+        }
+        let address: String
+        do { address = try await runtime.address(slug) }
+        catch SupervisorAppRuntimeError.notRunning { throw SupervisorIngressError.unavailable }
+        guard tokens[slug] == token, self.runtime === runtime else { throw SupervisorIngressError.notFound }
+        return Destination(address: address, port: ingress.port, path: path,
+                           query: target.percentEncodedQuery, token: token, user: user)
     }
 
     private static func sessionCookie(_ cookie: String) -> String? {

@@ -145,7 +145,8 @@ actor SupervisorRuntimeSession {
             })
             let transport = try await SupervisorHTTPTransport.startPrivateSocket(
                 directory: socketDirectory,
-                uploads: .init(directory: uploads, maximumArchiveBytes: maximumArchiveBytes)
+                uploads: .init(directory: uploads, maximumArchiveBytes: maximumArchiveBytes),
+                ingress: ingress
             ) { request in
                 await service.router.response(to: request)
             }

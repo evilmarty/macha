@@ -116,12 +116,13 @@ actor SupervisorHTTPTransport {
         }
         return try await start(peer: .guest(address: guest, authorization: Array(("Bearer " + token).utf8)),
                                host: host, port: port, socket: nil, uploads: uploads, webSocket: webSocket,
-                               handler: handler)
+                               ingressWebSocket: nil, handler: handler)
     }
 
     // The directory must be a private, user-owned direct child of the system
     // temporary directory. Core authenticates this socket by possession.
     static func startPrivateSocket(directory: URL, uploads: UploadConfiguration? = nil,
+                                   ingress: SupervisorIngress? = nil,
                                    handler: @escaping Handler) async throws -> SupervisorHTTPTransport {
         guard directory.isFileURL, directory.path.hasPrefix("/") else {
             throw SupervisorHTTPTransportError.invalidSocketDirectory
@@ -150,11 +151,14 @@ actor SupervisorHTTPTransport {
             throw SupervisorHTTPTransportError.invalidSocketDirectory
         }
         return try await start(peer: .privateSocket, host: nil, port: nil, socket: socket,
-                               uploads: uploads, webSocket: nil, handler: handler)
+                               uploads: uploads, webSocket: nil,
+                               ingressWebSocket: ingress.map(SupervisorIngressWebSocketConfiguration.init),
+                               handler: handler)
     }
 
     private static func start(peer: SupervisorHTTPPeer, host: String?, port: Int?, socket: String?,
                               uploads: UploadConfiguration?, webSocket: SupervisorAppWebSocketConfiguration?,
+                              ingressWebSocket: SupervisorIngressWebSocketConfiguration?,
                               handler: @escaping Handler) async throws -> SupervisorHTTPTransport {
         let uploadDirectory: SupervisorUploadDirectory?
         if let uploads {
@@ -183,8 +187,9 @@ actor SupervisorHTTPTransport {
                     let connection = SupervisorHTTPConnection(peer: peer, handler: handler,
                                                               connections: connections, uploads: uploads,
                                                               uploadDirectory: uploadDirectory, uploadPool: uploadPool)
-                    let upgrade: NIOHTTPServerUpgradeSendableConfiguration? = webSocket.map {
-                        (upgraders: [$0.upgrader()], completionHandler: { context in
+                    let upgrader = webSocket?.upgrader() ?? ingressWebSocket?.upgrader()
+                    let upgrade: NIOHTTPServerUpgradeSendableConfiguration? = upgrader.map {
+                        (upgraders: [$0], completionHandler: { context in
                             context.pipeline.removeHandler(connection, promise: nil)
                         })
                     }

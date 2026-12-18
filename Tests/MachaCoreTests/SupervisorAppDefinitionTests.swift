@@ -3,6 +3,95 @@ import XCTest
 @testable import MachaCore
 
 final class SupervisorAppDefinitionTests: XCTestCase {
+    func testSharedFolderMappingsRespectRequestedPermissions() throws {
+        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            "map": ["share:rw", "media", "ssl:ro", "all_app_configs:rw", "backup:rw"]
+        ])
+        let record = definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
+        XCTAssertEqual(record.mappings ?? [], [
+            .init(folder: .share, readOnly: false),
+            .init(folder: .media, readOnly: true),
+            .init(folder: .ssl, readOnly: true),
+            .init(folder: .allAppConfigs, readOnly: false),
+            .init(folder: .backup, readOnly: false)
+        ])
+        XCTAssertEqual(try JSONDecoder().decode(SupervisorAppRecord.self, from: JSONEncoder().encode(record)), record)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+        old.removeValue(forKey: "mappings")
+        let decoded = try JSONDecoder().decode(SupervisorAppRecord.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertNil(decoded.mappings)
+    }
+
+    func testCoreConfigurationMappings() throws {
+        for value in ["config:rw", "homeassistant_config:rw"] {
+            let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
+                "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app", "map": [value]
+            ])
+            XCTAssertEqual(definition.mappings.count, 1)
+            XCTAssertFalse(definition.mappings[0].readOnly)
+        }
+    }
+
+    func testMappingsRequestedByFileEditorAndGitPull() throws {
+        let base: [String: Any] = ["version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"]
+        for entries in [
+            ["all_app_configs:rw", "backup:rw", "homeassistant_config:rw", "media:rw", "share:rw", "ssl:rw"],
+            ["config:rw"]
+        ] {
+            var configuration = base
+            configuration["map"] = entries
+            let definition = try SupervisorAppDefinition(slug: "core_example", configuration: configuration)
+            XCTAssertEqual(definition.mappings.count, entries.count)
+            XCTAssertTrue(definition.mappings.allSatisfy { !$0.readOnly })
+        }
+    }
+
+    func testObjectMappingsAndAliases() throws {
+        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            "map": [
+                ["type": "share", "read_only": false, "path": "/mnt/shared"],
+                ["type": "app_config"],
+                ["type": "all_addon_configs"]
+            ]
+        ])
+        XCTAssertEqual(definition.mappings, [
+            .init(folder: .share, readOnly: false, path: "/mnt/shared"),
+            .init(folder: .appConfig, readOnly: true),
+            .init(folder: .allAddonConfigs, readOnly: true)
+        ])
+        let record = definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
+        XCTAssertEqual(try JSONDecoder().decode(SupervisorAppRecord.self, from: JSONEncoder().encode(record)), record)
+        let data = try SupervisorAppDefinition(slug: "core_example", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            "map": [["type": "data", "path": "/persistent"]]
+        ])
+        XCTAssertEqual(data.mappings.first?.destination, "/persistent")
+    }
+
+    func testRejectsUnsafeMappingDestinations() {
+        let base: [String: Any] = ["version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"]
+        for path in ["/", "relative", "/mnt/../data", "/data", "/proc/test", "/mnt//shared"] {
+            var configuration = base
+            configuration["map"] = [["type": "share", "path": path]]
+            XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_example", configuration: configuration), path)
+        }
+        var collision = base
+        collision["map"] = [["type": "data", "path": "/persistent"],
+                            ["type": "share", "path": "/persistent/child"]]
+        XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_example", configuration: collision))
+    }
+
+    func testRejectsMalformedAndUnsupportedFolderMappings() {
+        let base: [String: Any] = ["version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"]
+        for value in [["share:bad"], ["share", "share:rw"], ["../share:rw"]] {
+            var configuration = base
+            configuration["map"] = value
+            XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_example", configuration: configuration))
+        }
+    }
+
     func testResolvesImageOptionsPermissionsAndPorts() throws {
         let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
             "version": "1.2.3", "arch": ["aarch64"], "image": "ghcr.io/example/{arch}-app",
@@ -22,7 +111,7 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         let base: [String: Any] = ["version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"]
         for (field, value) in [
             ("host_network", true as Any), ("devices", ["/dev/tty0"] as Any),
-            ("map", ["config"] as Any), ("hassio_role", "admin" as Any),
+            ("map", ["unknown"] as Any), ("hassio_role", "admin" as Any),
             ("ports", ["53/udp": 53] as Any), ("homeassistant_api_proxy", false as Any)
         ] {
             var config = base

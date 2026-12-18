@@ -22,7 +22,12 @@ enum SupervisorRestoreCandidate {
         let root = try openDirectory(directory.path)
         defer { close(root) }
         try checkPrivate(root)
-        let source = try openChild("config", parent: root)
+        let wrapper = try openChild("config", parent: root)
+        defer { close(wrapper) }
+        try checkPrivate(wrapper)
+        let separated = try SupervisorConfigurationLayout.configuration(directory: directory).lastPathComponent == "homeassistant"
+        let source = separated ? try openChild("homeassistant", parent: wrapper) : dup(wrapper)
+        guard source >= 0 else { throw posixError() }
         defer { close(source) }
         try checkPrivate(source)
         let rootInfo = try info(root)
@@ -44,7 +49,14 @@ enum SupervisorRestoreCandidate {
             throw SupervisorRestoreCandidateError.invalidDirectory
         }
         guard mkdirat(parent, "candidate", 0o700) == 0 else { throw posixError() }
-        let candidate = try openChild("candidate", parent: parent)
+        let candidateWrapper = try openChild("candidate", parent: parent)
+        defer { close(candidateWrapper) }
+        if separated {
+            guard mkdirat(candidateWrapper, "homeassistant", 0o700) == 0,
+                  mkdirat(candidateWrapper, ".macha-ssl", 0o700) == 0 else { throw posixError() }
+        }
+        let candidate = separated ? try openChild("homeassistant", parent: candidateWrapper) : dup(candidateWrapper)
+        guard candidate >= 0 else { throw posixError() }
         defer { close(candidate) }
         guard try info(parent).st_dev == rootInfo.st_dev,
               try info(candidate).st_dev == rootInfo.st_dev else {
@@ -53,8 +65,11 @@ enum SupervisorRestoreCandidate {
 
         if try entry("backups", parent: source) != nil {
             try validatePreserved("backups", parent: source, device: rootInfo.st_dev, depth: 0)
-            let sourcePath = directory.appendingPathComponent("config/backups").path
-            let destinationPath = directory.appendingPathComponent("\(parentName)/candidate/backups").path
+            let sourcePath = try SupervisorConfigurationLayout.configuration(directory: directory)
+                .appendingPathComponent("backups").path
+            let candidatePath = directory.appendingPathComponent("\(parentName)/candidate")
+            let destinationPath = (separated ? candidatePath.appendingPathComponent("homeassistant") : candidatePath)
+                .appendingPathComponent("backups").path
             let flags = UInt32(COPYFILE_ALL | COPYFILE_ACL | COPYFILE_RECURSIVE
                                | COPYFILE_CLONE | COPYFILE_NOFOLLOW_SRC | COPYFILE_NOFOLLOW_DST)
             guard copyfile(sourcePath, destinationPath, nil, flags) == 0 else { throw posixError() }
@@ -64,7 +79,8 @@ enum SupervisorRestoreCandidate {
                 try copyDatabase(name, source: source, destination: candidate, device: rootInfo.st_dev)
             }
         }
-        guard fsync(candidate) == 0, fsync(parent) == 0, fsync(root) == 0 else { throw posixError() }
+        guard fsync(candidate) == 0, fsync(candidateWrapper) == 0,
+              fsync(parent) == 0, fsync(root) == 0 else { throw posixError() }
         return directory.appendingPathComponent("\(parentName)/candidate", isDirectory: true)
     }
 

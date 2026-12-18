@@ -31,11 +31,15 @@ enum IsolatedBackupHelper {
     static func run(
         _ operation: Operation, image: Image, snapshots: SnapshotManager,
         kernel: Kernel, initfs: Mount, runs: URL, workspace: URL, source: URL?,
-        sslSource: URL? = nil, request: Data, output: any Writer, errors: any Writer
+        sslSource: URL? = nil, separateConfiguration: Bool = false,
+        request: Data, output: any Writer, errors: any Writer
     ) async throws {
         try validateMounts(operation, runs: runs, workspace: workspace, source: source)
+        guard !separateConfiguration || operation == .restore else { throw IsolatedBackupHelperError.invalidMounts }
         if let sslSource {
-            guard operation == .restore, let source else { throw IsolatedBackupHelperError.invalidMounts }
+            guard operation == .restore || operation == .archive, let source else {
+                throw IsolatedBackupHelperError.invalidMounts
+            }
             try checkPrivateDirectory(sslSource)
             let sslPath = sslSource.resolvingSymlinksInPath().standardizedFileURL.path
             let workspacePath = workspace.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
@@ -45,7 +49,7 @@ enum IsolatedBackupHelper {
                   disjoint(sslPath, runsPath) else { throw IsolatedBackupHelperError.invalidMounts }
         }
         let imageDigest = try await image.descriptor(for: .current).digest
-        let process: LinuxProcessConfiguration
+        var process: LinuxProcessConfiguration
         switch operation {
         case .archive:
             process = try ArchiveHelper.process(imageDigest: imageDigest, request: request,
@@ -59,6 +63,9 @@ enum IsolatedBackupHelper {
         case .restore:
             process = try ArchiveHelper.restoreProcess(imageDigest: imageDigest, request: request,
                                                         output: output, errors: errors)
+        }
+        if operation == .archive, sslSource != nil {
+            process.environmentVariables.append("MACHA_SEPARATE_SSL=1")
         }
         let restoreMount: (Mount, String)?
         if operation == .restore {
@@ -78,8 +85,17 @@ enum IsolatedBackupHelper {
         config.process = process
         if let (parent, tag) = restoreMount {
             config.mounts.append(parent)
-            config.mounts.append(.any(type: "none", source: "/run/virtiofs/\(tag)/candidate",
+            let candidate = "/run/virtiofs/\(tag)/candidate"
+            if separateConfiguration {
+                try checkPrivateDirectory(workspace.appendingPathComponent("homeassistant"))
+                try checkPrivateDirectory(workspace.appendingPathComponent(".macha-ssl"))
+            }
+            config.mounts.append(.any(type: "none", source: separateConfiguration ? "\(candidate)/homeassistant" : candidate,
                                       destination: "/run/macha-backup-work", options: ["bind"]))
+            if separateConfiguration {
+                config.mounts.append(.any(type: "none", source: "\(candidate)/.macha-ssl",
+                                          destination: "/run/macha-target-ssl", options: ["bind"]))
+            }
             config.maskedPaths.append("/run/macha-backup-parent")
         } else {
             config.mounts.append(.share(source: workspace.path, destination: "/run/macha-backup-work",

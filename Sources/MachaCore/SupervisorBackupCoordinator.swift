@@ -32,7 +32,7 @@ actor SupervisorBackupCoordinator {
         options: SupervisorBackupRequest, storage: SupervisorBackupStorage,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
-        runs: URL, config: URL, maxEntries: Int, maxBytes: Int64,
+        runs: URL, config: URL, ssl: URL? = nil, maxEntries: Int, maxBytes: Int64,
         maxArchiveBytes: UInt64, output: any Writer, errors: any Writer
     ) async throws -> SupervisorJob {
         let slug = String(UUID().uuidString.lowercased().prefix(8))
@@ -43,7 +43,7 @@ actor SupervisorBackupCoordinator {
         return try await startBackup(
             slug: slug, storage: storage, location: options.locations[0], core: core,
             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
-            config: config, archiveRequest: archiveRequest, validationRequest: validationRequest,
+            config: config, ssl: ssl, archiveRequest: archiveRequest, validationRequest: validationRequest,
             maxArchiveBytes: maxArchiveBytes, output: output, errors: errors
         )
     }
@@ -52,7 +52,7 @@ actor SupervisorBackupCoordinator {
         slug: String, storage: SupervisorBackupStorage, location: SupervisorBackupLocation = .local,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
-        runs: URL, config: URL, archiveRequest: Data,
+        runs: URL, config: URL, ssl: URL? = nil, archiveRequest: Data,
         validationRequest: Data, maxArchiveBytes: UInt64, output: any Writer, errors: any Writer
     ) async throws -> SupervisorJob {
         try await startBackup({ job in
@@ -61,7 +61,7 @@ actor SupervisorBackupCoordinator {
             try await SupervisorBackupPipeline.create(
                 job: job, slug: slug, storage: storage, location: location, core: currentCore, image: image,
                 snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
-                config: config, archiveRequest: archiveRequest,
+                config: config, ssl: ssl, archiveRequest: archiveRequest,
                 validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes,
                 output: output, errors: errors
             )

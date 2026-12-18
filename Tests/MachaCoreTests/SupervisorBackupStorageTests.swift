@@ -4,6 +4,26 @@ import XCTest
 
 @MainActor
 final class SupervisorBackupStorageTests: XCTestCase {
+    func testLocalBackupFolderCanContainAppFilesWithoutBreakingStoredBackups() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try SupervisorBackupStorage(directory: directory)
+        let job = UUID()
+        let workspace = try await store.createWorkspace(job: job, slug: "abcd1234")
+        let archive = workspace.appendingPathComponent("output/archive.tar")
+        try Data("fixture".utf8).write(to: archive)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
+        try await store.publish(job: job, slug: "abcd1234")
+        let local = directory.appendingPathComponent("local")
+        try Data("app".utf8).write(to: local.appendingPathComponent("notes.txt"))
+        try Data("other".utf8).write(to: local.appendingPathComponent("abcd1234-not-a-supervisor-backup.tar"))
+        let slugs = try await store.slugs(location: .local)
+        XCTAssertEqual(slugs, ["abcd1234"])
+        let handle = try await store.openLocal(slug: "abcd1234")
+        XCTAssertEqual(try handle.readToEnd(), Data("fixture".utf8))
+        try handle.close()
+    }
+
     func testCloudRetentionPreservesRecentAndLocalBackups() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

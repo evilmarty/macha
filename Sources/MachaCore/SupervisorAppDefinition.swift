@@ -24,6 +24,7 @@ struct SupervisorAppDefinition: Sendable {
     let environment: [String: String]
     let ports: [SupervisorAppPort]
     let useInit: Bool
+    let mappings: [SupervisorAppMapping]
 
     init(slug: String, configuration: [String: Any]) throws {
         guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppDefinitionError.invalid("slug") }
@@ -58,10 +59,44 @@ struct SupervisorAppDefinition: Sendable {
                 throw SupervisorAppDefinitionError.unsupported(field)
             }
         }
-        for field in ["devices", "privileged", "map", "services", "discovery", "machine"] {
+        for field in ["devices", "privileged", "services", "discovery", "machine"] {
             if let value = configuration[field] {
                 guard let list = value as? [Any] else { throw SupervisorAppDefinitionError.invalid(field) }
                 if !list.isEmpty { throw SupervisorAppDefinitionError.unsupported(field) }
+            }
+        }
+        var mappings: [SupervisorAppMapping] = []
+        if let value = configuration["map"] {
+            guard let entries = value as? [Any] else {
+                throw SupervisorAppDefinitionError.unsupported("map")
+            }
+            for entry in entries {
+                let mapping: SupervisorAppMapping
+                if let entry = entry as? String {
+                    let parts = entry.split(separator: ":", omittingEmptySubsequences: false)
+                    guard (1...2).contains(parts.count),
+                          let folder = SupervisorAppMapping.Folder(rawValue: String(parts[0])),
+                          parts.count == 1 || parts[1] == "ro" || parts[1] == "rw" else {
+                        throw SupervisorAppDefinitionError.unsupported("map")
+                    }
+                    mapping = .init(folder: folder, readOnly: parts.count == 1 || parts[1] != "rw")
+                } else if let entry = entry as? [String: Any],
+                          Set(entry.keys).isSubset(of: ["type", "read_only", "path"]),
+                          let type = entry["type"] as? String,
+                          let folder = SupervisorAppMapping.Folder(rawValue: type) {
+                    let readOnly = try Self.boolean("read_only", in: entry, default: true)
+                    guard entry["path"] == nil || entry["path"] is String else {
+                        throw SupervisorAppDefinitionError.invalid("map")
+                    }
+                    mapping = .init(folder: folder, readOnly: readOnly, path: entry["path"] as? String)
+                } else {
+                    throw SupervisorAppDefinitionError.unsupported("map")
+                }
+                guard !mappings.contains(where: { $0.folder == mapping.folder }),
+                      SupervisorAppMapping.validDestination(mapping.destination, data: mapping.folder == .data) else {
+                    throw SupervisorAppDefinitionError.invalid("map")
+                }
+                mappings.append(mapping)
             }
         }
         if let value = configuration["ulimits"] {
@@ -136,6 +171,7 @@ struct SupervisorAppDefinition: Sendable {
         self.environment = environment
         self.ports = ports
         useInit = try Self.boolean("init", in: configuration, default: true)
+        self.mappings = mappings
         guard SupervisorAppRegistry.valid(record(imageDigest: "sha256:" + String(repeating: "0", count: 64))) else {
             throw SupervisorAppDefinitionError.invalid("runtime configuration")
         }
@@ -144,7 +180,7 @@ struct SupervisorAppDefinition: Sendable {
     func record(imageDigest: String) -> SupervisorAppRecord {
         SupervisorAppRecord(slug: slug, image: image, imageDigest: imageDigest, version: version, options: options,
                             optionsSchema: optionsSchema, supervisorAPI: supervisorAPI, homeAssistantAPI: homeAssistantAPI,
-                            environment: environment, ports: ports, useInit: useInit, state: .stopped)
+                            environment: environment, ports: ports, useInit: useInit, mappings: mappings, state: .stopped)
     }
 
     private static func boolean(_ key: String, in configuration: [String: Any], default fallback: Bool) throws -> Bool {

@@ -6,6 +6,43 @@ struct SupervisorAppPort: Codable, Equatable, Sendable {
     let guest: UInt16
 }
 
+struct SupervisorAppMapping: Codable, Equatable, Sendable {
+    enum Folder: String, Codable, Sendable {
+        case share, media, ssl, backup, data
+        case allAppConfigs = "all_app_configs"
+        case allAddonConfigs = "all_addon_configs"
+        case appConfig = "app_config"
+        case addonConfig = "addon_config"
+        case config
+        case homeAssistantConfig = "homeassistant_config"
+    }
+
+    let folder: Folder
+    let readOnly: Bool
+    var path: String? = nil
+
+    var destination: String {
+        if let path { return path }
+        switch folder {
+        case .allAppConfigs: return "/app_configs"
+        case .allAddonConfigs: return "/addon_configs"
+        case .appConfig, .addonConfig: return "/config"
+        case .homeAssistantConfig: return "/homeassistant"
+        default: return "/\(folder.rawValue)"
+        }
+    }
+
+    static func validDestination(_ path: String, data: Bool = false) -> Bool {
+        guard path.hasPrefix("/"), path.utf8.count <= 1024, !path.utf8.contains(0) else { return false }
+        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard components.count > 1, components.dropFirst().allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              let first = components.dropFirst().first,
+              !["proc", "sys", "dev", "run"].contains(first),
+              (data || first != "data") else { return false }
+        return true
+    }
+}
+
 struct SupervisorAppRecord: Codable, Equatable, Sendable {
     enum State: String, Codable, Sendable {
         case stopped, starting, running, stopping, interrupted
@@ -22,12 +59,13 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     let environment: [String: String]
     let ports: [SupervisorAppPort]
     let useInit: Bool
+    let mappings: [SupervisorAppMapping]?
     var state: State
 
     init(slug: String, image: String, imageDigest: String, version: String, options: Data,
          optionsSchema: Data? = nil, supervisorAPI: Bool = false, homeAssistantAPI: Bool = false,
          environment: [String: String] = [:], ports: [SupervisorAppPort] = [],
-         useInit: Bool = true, state: State) {
+         useInit: Bool = true, mappings: [SupervisorAppMapping]? = nil, state: State) {
         self.slug = slug
         self.image = image
         self.imageDigest = imageDigest
@@ -39,6 +77,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
         self.environment = environment
         self.ports = ports
         self.useInit = useInit
+        self.mappings = mappings
         self.state = state
     }
 
@@ -186,7 +225,7 @@ actor SupervisorAppRegistry {
                                           optionsSchema: record.optionsSchema,
                                           supervisorAPI: record.supervisorAPI, homeAssistantAPI: record.homeAssistantAPI,
                                           environment: record.environment, ports: record.ports,
-                                          useInit: record.useInit, state: record.state)
+                                          useInit: record.useInit, mappings: record.mappings, state: record.state)
         guard Self.valid(updated) else { throw SupervisorAppRegistryError.invalidRecord }
         var next = apps
         next[slug] = updated
@@ -299,7 +338,19 @@ actor SupervisorAppRegistry {
                       value.utf8.count <= 4096 && !value.utf8.contains(0)
               }),
               app.ports.count <= 64, app.ports.allSatisfy({ $0.host != 0 && $0.guest != 0 }),
-              Set(app.ports.map(\.host)).count == app.ports.count else { return false }
+              Set(app.ports.map(\.host)).count == app.ports.count,
+              (app.mappings?.count ?? 0) <= 11,
+              Set((app.mappings ?? []).map(\.folder)).count == (app.mappings?.count ?? 0),
+              (app.mappings ?? []).allSatisfy({
+                  SupervisorAppMapping.validDestination($0.destination, data: $0.folder == .data)
+              }) else { return false }
+        var paths = (app.mappings ?? []).map(\.destination)
+        if !(app.mappings ?? []).contains(where: { $0.folder == .data }) { paths.append("/data") }
+        for (index, path) in paths.enumerated() {
+            guard !paths.dropFirst(index + 1).contains(where: {
+                $0 == path || $0.hasPrefix(path + "/") || path.hasPrefix($0 + "/")
+            }) else { return false }
+        }
         return true
     }
 

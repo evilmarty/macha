@@ -1,0 +1,100 @@
+import Containerization
+import Darwin
+import Foundation
+
+enum SupervisorSharedFolders {
+    static func mount(_ mapping: SupervisorAppMapping, in directory: URL, slug: String? = nil) throws -> Mount {
+        guard SupervisorAppMapping.validDestination(mapping.destination) else {
+            throw SupervisorAppRegistryError.invalidRecord
+        }
+        let source = try prepare(mapping.folder, in: directory, slug: slug)
+        return .share(source: source.path, destination: mapping.destination,
+                      options: mapping.readOnly ? ["ro"] : [])
+    }
+
+    static func prepare(_ folder: SupervisorAppMapping.Folder, in directory: URL, slug: String? = nil) throws -> URL {
+        guard folder != .data else { throw SupervisorAppRuntimeError.unavailable }
+        let root = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard root >= 0 else { throw posixError() }
+        defer { close(root) }
+        var rootInfo = stat()
+        guard fstat(root, &rootInfo) == 0, rootInfo.st_uid == getuid(),
+              rootInfo.st_mode & 0o077 == 0 else {
+            throw SupervisorAppRegistryError.invalidDirectory
+        }
+        if folder == .config || folder == .homeAssistantConfig {
+            let source = try SupervisorConfigurationLayout.configuration(directory: directory)
+            guard source.lastPathComponent == "homeassistant" else {
+                throw SupervisorAppRuntimeError.unavailable
+            }
+            return source
+        }
+        if folder == .backup {
+            let backups = openat(root, "backups", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard backups >= 0 else { throw posixError() }
+            defer { close(backups) }
+            let local = openat(backups, "local", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard local >= 0 else { throw posixError() }
+            defer { close(local) }
+            for fd in [backups, local] {
+                var info = stat()
+                guard fstat(fd, &info) == 0, info.st_uid == getuid(),
+                      info.st_mode & 0o077 == 0 else {
+                    throw SupervisorAppRegistryError.invalidDirectory
+                }
+            }
+            return directory.appendingPathComponent("backups/local", isDirectory: true)
+        }
+        if folder == .ssl {
+            let config = openat(root, "config", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard config >= 0 else { throw posixError() }
+            defer { close(config) }
+            var configInfo = stat()
+            guard fstat(config, &configInfo) == 0, configInfo.st_uid == getuid(),
+                  configInfo.st_mode & 0o077 == 0 else {
+                throw SupervisorAppRegistryError.invalidDirectory
+            }
+            let ssl = openat(config, ".macha-ssl", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard ssl >= 0 else { throw posixError() }
+            defer { close(ssl) }
+            var sslInfo = stat()
+            guard fstat(ssl, &sslInfo) == 0, sslInfo.st_uid == getuid(),
+                  sslInfo.st_mode & 0o077 == 0 else {
+                throw SupervisorAppRegistryError.invalidDirectory
+            }
+            return directory.appendingPathComponent("config/.macha-ssl", isDirectory: true)
+        }
+        let publicConfig = folder == .allAppConfigs || folder == .allAddonConfigs ||
+            folder == .appConfig || folder == .addonConfig
+        let name = publicConfig ? "app_configs" : folder.rawValue
+        if mkdirat(root, name, 0o700) != 0 && errno != EEXIST { throw posixError() }
+        let fd = openat(root, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw posixError() }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == getuid() else {
+            throw SupervisorAppRegistryError.invalidDirectory
+        }
+        if folder == .appConfig || folder == .addonConfig {
+            guard let slug, SupervisorAppRecord.validSlug(slug) else {
+                throw SupervisorAppRegistryError.invalidRecord
+            }
+            if mkdirat(fd, slug, 0o700) != 0 && errno != EEXIST { throw posixError() }
+            let app = openat(fd, slug, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard app >= 0 else { throw posixError() }
+            defer { close(app) }
+            var appInfo = stat()
+            guard fstat(app, &appInfo) == 0, appInfo.st_uid == getuid() else {
+                throw SupervisorAppRegistryError.invalidDirectory
+            }
+            guard fsync(fd) == 0, fsync(root) == 0 else { throw posixError() }
+            return directory.appendingPathComponent(name, isDirectory: true).appendingPathComponent(slug, isDirectory: true)
+        }
+        guard fsync(root) == 0 else { throw posixError() }
+        return directory.appendingPathComponent(name, isDirectory: true)
+    }
+
+    private static func posixError() -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+}

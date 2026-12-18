@@ -19,7 +19,7 @@ enum SupervisorBackupPipeline {
     // cleanup failure is thrown.
     static func archive(
         core: LinuxContainer, image: Image, snapshots: SnapshotManager,
-        kernel: Kernel, initfs: Mount, runs: URL, workspace: URL, config: URL,
+        kernel: Kernel, initfs: Mount, runs: URL, workspace: URL, config: URL, ssl: URL? = nil,
         request: Data, output: any Writer, errors: any Writer
     ) async throws {
         try IsolatedBackupHelper.validateMounts(.archive, runs: runs, workspace: workspace, source: config)
@@ -36,7 +36,7 @@ enum SupervisorBackupPipeline {
             archive: {
                 try await IsolatedBackupHelper.run(
                     .archive, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                    runs: runs, workspace: workspace, source: config, request: request,
+                    runs: runs, workspace: workspace, source: config, sslSource: ssl, request: request,
                     output: output, errors: errors
                 )
             },
@@ -55,7 +55,7 @@ enum SupervisorBackupPipeline {
         job: SupervisorJob, slug: String, storage: SupervisorBackupStorage,
         location: SupervisorBackupLocation = .local,
         core: LinuxContainer, image: Image, snapshots: SnapshotManager,
-        kernel: Kernel, initfs: Mount, runs: URL, config: URL,
+        kernel: Kernel, initfs: Mount, runs: URL, config: URL, ssl: URL? = nil,
         archiveRequest: Data, validationRequest: Data,
         maxArchiveBytes: UInt64, output: any Writer, errors: any Writer
     ) async throws {
@@ -63,7 +63,7 @@ enum SupervisorBackupPipeline {
         let workspace = try await storage.workspace(job: job.id, slug: slug, location: location)
         let archiveWorkspace = workspace.appendingPathComponent("output", isDirectory: true)
         try await archive(core: core, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                          runs: runs, workspace: archiveWorkspace, config: config, request: archiveRequest,
+                          runs: runs, workspace: archiveWorkspace, config: config, ssl: ssl, request: archiveRequest,
                           output: output, errors: errors)
         let seal = try SupervisorRestorePipeline.seal(archiveWorkspace, maximumBytes: maxArchiveBytes)
         let validationOutput = ArchiveHelper.ValidationOutput()

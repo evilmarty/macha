@@ -53,12 +53,20 @@ enum SupervisorSetup {
         try checkPrivate(root)
         guard try readRecord(root)?.state == .initializing else { throw SupervisorSetupError.invalidState }
         if mkdirat(root, "config", 0o700) != 0 && errno != EEXIST { throw posixError() }
-        let config = openat(root, "config", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let wrapper = openat(root, "config", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard wrapper >= 0 else { throw SupervisorSetupError.invalidDirectory }
+        defer { close(wrapper) }
+        try checkPrivate(wrapper)
+        let path = try SupervisorConfigurationLayout.configuration(directory: directory)
+        let separated = path.lastPathComponent == "homeassistant"
+        let config = separated ? openat(wrapper, "homeassistant", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                               : dup(wrapper)
         guard config >= 0 else { throw SupervisorSetupError.invalidDirectory }
         defer { close(config) }
         try checkPrivate(config)
-        if mkdirat(config, ".macha-ssl", 0o700) != 0 && errno != EEXIST { throw posixError() }
-        let ssl = openat(config, ".macha-ssl", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let sslParent = separated ? wrapper : config
+        if mkdirat(sslParent, ".macha-ssl", 0o700) != 0 && errno != EEXIST { throw posixError() }
+        let ssl = openat(sslParent, ".macha-ssl", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard ssl >= 0 else { throw SupervisorSetupError.invalidDirectory }
         defer { close(ssl) }
         try checkPrivate(ssl)
@@ -81,7 +89,9 @@ enum SupervisorSetup {
             }
             guard fcntl(existing, F_FULLFSYNC) == 0 else { throw posixError() }
         }
-        guard fsync(ssl) == 0, fsync(config) == 0, fsync(root) == 0 else { throw posixError() }
+        guard fsync(ssl) == 0, fsync(config) == 0, fsync(wrapper) == 0, fsync(root) == 0 else {
+            throw posixError()
+        }
     }
 
     // Call only after Core has cleanly stopped and its guest has shut down.
@@ -91,7 +101,8 @@ enum SupervisorSetup {
         try checkPrivate(root)
         guard try readRecord(root)?.state == .initializing else { throw SupervisorSetupError.invalidState }
 
-        let config = openat(root, "config", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let config = open(try SupervisorConfigurationLayout.configuration(directory: directory).path,
+                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard config >= 0 else { throw SupervisorSetupError.backupSelectionNotPersisted }
         defer { close(config) }
         try checkPrivate(config)

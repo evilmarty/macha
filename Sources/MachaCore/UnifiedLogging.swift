@@ -60,7 +60,7 @@ final class FileLogFollower: @unchecked Sendable {
         let inode: ino_t
     }
 
-    private let url: URL
+    private let url: @Sendable () -> URL
     private let lines: LogLineBuffer
     private let reportError: @Sendable (Error) -> Void
     private var handle: FileHandle?
@@ -72,6 +72,13 @@ final class FileLogFollower: @unchecked Sendable {
     private var lastError: String?
 
     init(url: URL, emit: @escaping @Sendable (String) -> Void,
+         reportError: @escaping @Sendable (Error) -> Void) {
+        self.url = { url }
+        self.lines = LogLineBuffer(emit: emit)
+        self.reportError = reportError
+    }
+
+    init(url: @escaping @Sendable () -> URL, emit: @escaping @Sendable (String) -> Void,
          reportError: @escaping @Sendable (Error) -> Void) {
         self.url = url
         self.lines = LogLineBuffer(emit: emit)
@@ -107,7 +114,7 @@ final class FileLogFollower: @unchecked Sendable {
     }
 
     func poll() throws {
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        let fd = open(url().path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
         if fd < 0 {
             guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
             initialized = true

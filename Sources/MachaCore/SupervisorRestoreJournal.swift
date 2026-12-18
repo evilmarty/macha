@@ -166,6 +166,24 @@ struct SupervisorRestoreJournal {
             }
             guard errno == ENOENT else { throw posixError() }
         }
+        if try SupervisorConfigurationLayout.configuration(directory: directory).lastPathComponent == "homeassistant" {
+            let data = try openChild("homeassistant", parent: candidate)
+            defer { close(data) }
+            let ssl = try openChild(".macha-ssl", parent: candidate)
+            defer { close(ssl) }
+            try checkPrivate(data)
+            try checkPrivate(ssl)
+            guard Set(try names(candidate)) == Set(["homeassistant", ".macha-ssl"]) else {
+                throw SupervisorRestoreJournalError.invalidDirectory
+            }
+            for name in [".HA_RESTORE", ".HA_RESTORE_RESULT"] {
+                var info = stat()
+                if fstatat(data, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+                    throw SupervisorRestoreJournalError.invalidDirectory
+                }
+                guard errno == ENOENT else { throw posixError() }
+            }
+        }
         try syncTree(candidate, device: rootIdentity.device, depth: 0)
         guard fsync(parent) == 0, fsync(root) == 0 else { throw posixError() }
         let record = Record(version: 1, job: job, parent: parentIdentity,

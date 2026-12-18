@@ -38,6 +38,16 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         schema:
           key: str?
         """.utf8).write(to: source.appendingPathComponent("config.yaml"))
+        let unsupported = fixture.appendingPathComponent("unsupported")
+        try FileManager.default.createDirectory(at: unsupported, withIntermediateDirectories: false)
+        try Data("""
+        name: Unsupported
+        slug: unsupported
+        version: "1"
+        arch: [aarch64]
+        image: ghcr.io/example/app
+        hassio_role: sensitive-example
+        """.utf8).write(to: unsupported.appendingPathComponent("config.yaml"))
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
             if arguments.first == "clone", let destination = arguments.last {
                 try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
@@ -51,12 +61,22 @@ final class SupervisorAppsEndpointTests: XCTestCase {
                                                 attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let supervisorLog = try SupervisorLog(directory: directory.appendingPathComponent("supervisor-log"))
         let runtime = SupervisorAppRuntime(
             registry: registry, data: appData, launch: { _, _ in EndpointAppGuest() },
             resolve: { _ in "sha256:" + String(repeating: "a", count: 64) }, report: { _ in }
         )
         try await runtime.activate()
-        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs, report: { message in
+            do { try supervisorLog.record(message) }
+            catch { XCTFail("Unable to record app metadata rejection") }
+        })
+
+        let rejected = await endpoint.response(to: request("/store/addons/core_unsupported/install", method: "POST"))
+        XCTAssertEqual(rejected.status, 400)
+        let rejectionLog = try supervisorLog.read()
+        XCTAssertTrue(rejectionLog.contains("App core_unsupported install rejected"))
+        XCTAssertFalse(rejectionLog.contains("sensitive-example"))
 
         let install = await endpoint.response(to: request("/store/addons/core_example/install", method: "POST"))
         XCTAssertEqual(install.status, 200)

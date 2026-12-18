@@ -16,6 +16,7 @@ from homeassistant.const import __version__
 WORKSPACE = "/run/macha-backup-work"
 ARCHIVE = "/run/macha-backup-source/archive.tar"
 ORIGINAL_SSL = "/run/macha-original-ssl"
+TARGET_SSL = "/run/macha-target-ssl"
 INSTRUCTION = ".HA_RESTORE"
 RESULT = ".HA_RESTORE_RESULT"
 MAX_REQUEST_SIZE = 64 * 1024
@@ -30,10 +31,11 @@ def main():
     if len(raw) > MAX_REQUEST_SIZE:
         raise ValueError("Restore request exceeds the maximum size")
     request = json.loads(raw)
-    if (not isinstance(request, dict) or set(request) != {"password", "restore_database", "restore_ssl"}
+    if (not isinstance(request, dict) or set(request) != {"password", "restore_database", "restore_ssl", "separate_ssl"}
             or (request["password"] is not None and not isinstance(request["password"], str))
             or not isinstance(request["restore_database"], bool)
-            or not isinstance(request["restore_ssl"], bool)):
+            or not isinstance(request["restore_ssl"], bool)
+            or not isinstance(request["separate_ssl"], bool)):
         raise ValueError("Invalid restore request")
     archive = os.open(ARCHIVE, os.O_RDONLY | os.O_NOFOLLOW)
     try:
@@ -83,9 +85,13 @@ def main():
                 result = json.load(result_file)
             if not isinstance(result, dict) or result.get("success") is not True:
                 raise RuntimeError("Home Assistant could not restore the candidate")
-            ssl_destination = Path(WORKSPACE) / ".macha-ssl"
+            ssl_destination = Path(TARGET_SSL) if request["separate_ssl"] else Path(WORKSPACE) / ".macha-ssl"
+            if request["separate_ssl"]:
+                if not ssl_destination.is_dir() or any(ssl_destination.iterdir()):
+                    raise ValueError("Invalid SSL restore destination")
             if request["restore_ssl"]:
-                ssl_destination.mkdir(mode=0o700)
+                if not request["separate_ssl"]:
+                    ssl_destination.mkdir(mode=0o700)
                 with SecureTarArchive(ARCHIVE, mode="r") as outer:
                     members = {os.path.normpath(item.name): item for item in outer.tar.getmembers()}
                     metadata_file = outer.tar.extractfile(members["backup.json"])
@@ -100,7 +106,8 @@ def main():
                                        password=request["password"]) as ssl:
                         ssl.extractall(path=ssl_destination, filter="tar")
             else:
-                shutil.copytree(ORIGINAL_SSL, ssl_destination, symlinks=True)
+                shutil.copytree(ORIGINAL_SSL, ssl_destination, symlinks=True,
+                                dirs_exist_ok=request["separate_ssl"])
         finally:
             if owned_instruction:
                 try:

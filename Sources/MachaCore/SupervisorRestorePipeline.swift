@@ -154,13 +154,15 @@ enum SupervisorRestorePipeline {
         try journal.begin(job: job.id)
         let candidate = try SupervisorRestoreCandidate.prepare(directory: directory, job: job.id,
                                                                 preserveDatabase: !restoreDatabase)
+        let separated = try SupervisorConfigurationLayout.configuration(directory: directory).lastPathComponent == "homeassistant"
         let request = try JSONEncoder().encode(RestoreRequest(password: validated.password,
                                                                restoreDatabase: restoreDatabase,
-                                                               restoreSSL: restoreSSL))
+                                                               restoreSSL: restoreSSL, separateSSL: separated))
         try await IsolatedBackupHelper.run(
             .restore, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
             runs: runs, workspace: candidate, source: validated.directory,
-            sslSource: directory.appendingPathComponent("config/.macha-ssl"), request: request,
+            sslSource: directory.appendingPathComponent("config/.macha-ssl"),
+            separateConfiguration: separated, request: request,
             output: output, errors: errors
         )
         guard try seal(validated.directory, maximumBytes: validated.maxArchiveBytes) == validated.seal else {
@@ -200,11 +202,13 @@ enum SupervisorRestorePipeline {
         let password: String?
         let restoreDatabase: Bool
         let restoreSSL: Bool
+        let separateSSL: Bool
 
         enum CodingKeys: String, CodingKey {
             case password
             case restoreDatabase = "restore_database"
             case restoreSSL = "restore_ssl"
+            case separateSSL = "separate_ssl"
         }
 
         func encode(to encoder: any Encoder) throws {
@@ -212,6 +216,7 @@ enum SupervisorRestorePipeline {
             try container.encode(password, forKey: .password)
             try container.encode(restoreDatabase, forKey: .restoreDatabase)
             try container.encode(restoreSSL, forKey: .restoreSSL)
+            try container.encode(separateSSL, forKey: .separateSSL)
         }
     }
 

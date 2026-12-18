@@ -9,7 +9,8 @@ public final class LogStore: Writer, @unchecked Sendable {
     private let lock = NSLock()
     private let directory: URL
     private let kind: Kind
-    public let coreLogURL: URL?
+    private let coreLogProvider: (@Sendable () -> URL)?
+    public var coreLogURL: URL? { coreLogProvider?() }
     private let maxBytes: UInt64
     private let generations: Int
     private let outputLines: LogLineBuffer
@@ -21,19 +22,34 @@ public final class LogStore: Writer, @unchecked Sendable {
                       fileError: UnifiedLogging.reportFileError, followFile: true)
     }
 
+    convenience init(directory: URL, coreLogProvider: @escaping @Sendable () -> URL) throws {
+        try self.init(directory: directory, output: UnifiedLogging.writeOutput,
+                      fileOutput: UnifiedLogging.writeHomeAssistant,
+                      fileError: UnifiedLogging.reportFileError, followFile: true,
+                      coreLogProvider: coreLogProvider)
+    }
+
     init(directory: URL, coreLog: URL? = nil, maxBytes: UInt64 = 1_048_576, generations: Int = 3,
          output: @escaping @Sendable (String) -> Void,
          fileOutput: @escaping @Sendable (String) -> Void,
          fileError: @escaping @Sendable (Error) -> Void, followFile: Bool,
-         kind: Kind = .core) throws {
+         kind: Kind = .core, coreLogProvider: (@Sendable () -> URL)? = nil) throws {
         precondition(maxBytes > 0 && maxBytes <= UInt64(Int.max) && generations > 0)
         self.directory = directory
         self.kind = kind
-        self.coreLogURL = coreLog
+        let provider: (@Sendable () -> URL)?
+        if let coreLogProvider {
+            provider = coreLogProvider
+        } else if let coreLog {
+            provider = { @Sendable in coreLog }
+        } else {
+            provider = nil
+        }
+        self.coreLogProvider = provider
         self.maxBytes = maxBytes
         self.generations = generations
         outputLines = LogLineBuffer(emit: output)
-        fileFollower = coreLog.map { FileLogFollower(url: $0, emit: fileOutput, reportError: fileError) }
+        fileFollower = provider.map { FileLogFollower(url: $0, emit: fileOutput, reportError: fileError) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if followFile { fileFollower?.start() }
     }

@@ -6,6 +6,7 @@ struct SupervisorRouter: Sendable {
     let downloads: SupervisorBackupDownloadEndpoint
     let status: SupervisorStatusEndpoint?
     let apps: SupervisorAppsEndpoint?
+    let coreCheck: SupervisorCoreCheckEndpoint?
     let listings: SupervisorBackupListingEndpoint?
     let createBackup: SupervisorBackupCreateEndpoint?
     let restoreBackup: SupervisorBackupRestoreEndpoint?
@@ -15,6 +16,7 @@ struct SupervisorRouter: Sendable {
     init(logs: SupervisorLogEndpoint, jobs: SupervisorJobEndpoint,
          downloads: SupervisorBackupDownloadEndpoint, status: SupervisorStatusEndpoint? = nil,
          apps: SupervisorAppsEndpoint? = nil,
+         coreCheck: SupervisorCoreCheckEndpoint? = nil,
          listings: SupervisorBackupListingEndpoint? = nil,
          createBackup: SupervisorBackupCreateEndpoint? = nil,
          restoreBackup: SupervisorBackupRestoreEndpoint? = nil,
@@ -25,6 +27,7 @@ struct SupervisorRouter: Sendable {
         self.downloads = downloads
         self.status = status
         self.apps = apps
+        self.coreCheck = coreCheck
         self.listings = listings
         self.createBackup = createBackup
         self.restoreBackup = restoreBackup
@@ -44,6 +47,9 @@ struct SupervisorRouter: Sendable {
             return await apps.response(to: request)
         }
         switch url.path {
+        case "/core/check":
+            guard let coreCheck else { return .error(503, "Supervisor operation is not available") }
+            return await coreCheck.response(to: request)
         case "/supervisor/ping", "/supervisor/update", "/supervisor/options", "/core/options",
              "/info", "/core/info", "/supervisor/info", "/os/info", "/host/info", "/network/info",
              "/store", "/addons", "/mounts", "/ingress/panels", "/discovery", "/resolution/info":

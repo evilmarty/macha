@@ -2,6 +2,7 @@ import contextlib
 import importlib.metadata
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -158,6 +159,18 @@ class ArchiveHelperTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsafe symbolic link"):
             self.run_helper()
         self.assertFalse((self.work / "archive.tar").exists())
+
+    def test_separated_ssl_is_archived_without_access_to_it_in_config(self):
+        ssl = self.source.parent / "ssl"
+        ssl.mkdir()
+        (ssl / "certificate.pem").write_text("synthetic")
+        self.env["SEPARATE_SSL"] = ssl
+        self.request["include_ssl"] = True
+        calls = []
+        self.env["atomic_contents_add"] = lambda **kwargs: calls.append(kwargs)
+        with patch.dict(os.environ, {"MACHA_SEPARATE_SSL": "1"}):
+            self.run_helper()
+        self.assertEqual([call["origin_path"] for call in calls], [self.source, ssl])
 
 
 if __name__ == "__main__":

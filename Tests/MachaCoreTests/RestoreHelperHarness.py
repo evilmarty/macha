@@ -39,11 +39,12 @@ class RestoreHelperTests(unittest.TestCase):
         main.__globals__["WORKSPACE"] = str(self.candidate)
         main.__globals__["ORIGINAL_SSL"] = str(self.ssl)
 
-    def invoke(self, restore, password="synthetic", restore_ssl=False):
+    def invoke(self, restore, password="synthetic", restore_ssl=False, separate_ssl=False):
         main.__globals__["restore_backup"] = restore
         previous = sys.stdin
         sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(json.dumps({
-            "password": password, "restore_database": False, "restore_ssl": restore_ssl
+            "password": password, "restore_database": False, "restore_ssl": restore_ssl,
+            "separate_ssl": separate_ssl
         }).encode()))
         try:
             with contextlib.redirect_stdout(io.StringIO()):
@@ -70,6 +71,19 @@ class RestoreHelperTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "restore failed"):
             self.invoke(restore)
         self.assertEqual(list(self.candidate.iterdir()), [])
+
+    def test_preserves_ssl_in_separate_candidate_mount(self):
+        target = self.root / "target-ssl"
+        target.mkdir()
+        main.__globals__["TARGET_SSL"] = str(target)
+
+        def restore(path):
+            (Path(path) / ".HA_RESTORE_RESULT").write_text('{"success":true}')
+            return True
+
+        self.invoke(restore, separate_ssl=True)
+        self.assertEqual((target / "certificate.pem").read_text(), "original")
+        self.assertFalse((self.candidate / ".macha-ssl").exists())
 
     def test_selected_ssl_folder_is_restored_from_archive(self):
         nested = io.BytesIO()

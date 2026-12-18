@@ -166,7 +166,9 @@ actor SupervisorBackupStorage {
             throw SupervisorBackupStorageError.invalidArchive
         }
         let destination = directory(for: location)
-        guard try !Self.names(in: destination).contains(where: { $0.hasPrefix("\(slug)-") }) else {
+        guard try !Self.names(in: destination).contains(where: {
+            location == .local ? Self.parsedSlug(from: $0) == slug : $0.hasPrefix("\(slug)-")
+        }) else {
             throw POSIXError(.EEXIST)
         }
         guard fcntl(archive, F_FULLFSYNC) == 0 else { throw Self.posixError() }
@@ -518,7 +520,13 @@ actor SupervisorBackupStorage {
         let fd = directory(for: location)
         var result: Set<String> = []
         for name in try Self.names(in: fd) {
-            let slug = try Self.slug(from: name)
+            let slug: String
+            if location == .local {
+                guard let parsed = Self.parsedSlug(from: name) else { continue }
+                slug = parsed
+            } else {
+                slug = try Self.slug(from: name)
+            }
             guard result.insert(slug).inserted else { throw SupervisorBackupStorageError.invalidArchive }
             let archive = try Self.openArchive(name, directory: fd)
             close(archive)
@@ -604,7 +612,9 @@ actor SupervisorBackupStorage {
 
     private func archiveName(slug: String, directory: Int32) throws -> String {
         try Self.checkSlug(slug)
-        let matches = try Self.names(in: directory).filter { $0.hasPrefix("\(slug)-") }
+        let matches = try Self.names(in: directory).filter {
+            directory == localFD ? Self.parsedSlug(from: $0) == slug : $0.hasPrefix("\(slug)-")
+        }
         guard matches.count <= 1 else { throw SupervisorBackupStorageError.invalidArchive }
         guard let name = matches.first else { throw POSIXError(.ENOENT) }
         guard try Self.slug(from: name) == slug else { throw SupervisorBackupStorageError.invalidArchive }
@@ -612,20 +622,22 @@ actor SupervisorBackupStorage {
     }
 
     private static func slug(from name: String) throws -> String {
+        guard let slug = parsedSlug(from: name) else { throw SupervisorBackupStorageError.invalidArchive }
+        return slug
+    }
+
+    private static func parsedSlug(from name: String) -> String? {
         guard name.utf8.count == 49, name.hasSuffix(".tar") else {
-            throw SupervisorBackupStorageError.invalidArchive
+            return nil
         }
         let parts = name.dropLast(4).split(separator: "-", maxSplits: 1)
         guard parts.count == 2, let job = UUID(uuidString: String(parts[1])),
               name == archiveName(slug: String(parts[0]), job: job) else {
-            throw SupervisorBackupStorageError.invalidArchive
+            return nil
         }
         let slug = String(parts[0])
-        do {
-            try checkSlug(slug)
-        } catch {
-            throw SupervisorBackupStorageError.invalidArchive
-        }
+        guard slug.utf8.count == 8,
+              slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
         return slug
     }
 

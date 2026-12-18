@@ -55,22 +55,25 @@ actor SupervisorRuntimeSession {
         guard let maximumArchiveBytes = Int64(exactly: limits.archiveBytes), maximumArchiveBytes > 0 else {
             throw SupervisorHTTPTransportError.invalidAddress
         }
+        let configuration = try SupervisorConfigurationLayout.configuration(directory: directory)
         let uploads = directory.appendingPathComponent("uploads", isDirectory: true)
         try FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        let service = SupervisorBackupService(
-            jobs: jobs, storage: storage, log: log, status: status, apps: apps, core: core,
-            image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-            directory: directory, limits: limits, output: output, errors: errors, notify: notify,
-            stopCore: stopCore, restartCore: restartCore, finalizeRestore: finalizeRestore,
-            restoreNeedsAttention: restoreNeedsAttention
-        )
         var template = Array("/tmp/macha-sv-XXXXXXXX".utf8CString)
         guard let path = mkdtemp(&template) else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         let socketDirectory = URL(fileURLWithPath: String(cString: path), isDirectory: true)
         let coreProxy = SupervisorCoreAPIProxy(socket: socketDirectory.appendingPathComponent("core.sock"))
+        let service = SupervisorBackupService(
+            jobs: jobs, storage: storage, log: log, status: status, apps: apps, core: core,
+            image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
+            directory: directory, config: configuration,
+            limits: limits, output: output, errors: errors, notify: notify,
+            checkCore: { await coreProxy.response(to: $0) },
+            stopCore: stopCore, restartCore: restartCore, finalizeRestore: finalizeRestore,
+            restoreNeedsAttention: restoreNeedsAttention
+        )
         do {
             let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("apps/runtime"))
             let appData = try SupervisorAppData(directory: directory.appendingPathComponent("apps/data"))
@@ -82,6 +85,7 @@ actor SupervisorRuntimeSession {
             let factory = SupervisorAppVMFactory(
                 store: store, snapshots: snapshots, kernel: kernel, initfs: initfs,
                 runs: directory.appendingPathComponent("runs"), output: output, errors: errors, appLogs: appLogs,
+                sharedDirectory: directory,
                 handler: { request in await service.router.response(to: request) },
                 coreHandler: { request in await coreProxy.response(to: request) },
                 coreSocket: socketDirectory.appendingPathComponent("core.sock"),
@@ -111,7 +115,10 @@ actor SupervisorRuntimeSession {
                     catch { NSLog("macha: unable to write app runtime warning") }
                 }
             )
-            await apps.attach(runtime: appRuntime, jobs: appJobs, logs: appLogs)
+            await apps.attach(runtime: appRuntime, jobs: appJobs, logs: appLogs, report: { message in
+                do { try log.record(message) }
+                catch { NSLog("macha: unable to write app metadata warning") }
+            })
             let transport = try await SupervisorHTTPTransport.startPrivateSocket(
                 directory: socketDirectory,
                 uploads: .init(directory: uploads, maximumArchiveBytes: maximumArchiveBytes)
@@ -138,6 +145,7 @@ actor SupervisorRuntimeSession {
         try await appRuntime.suspend()
         try await coreProxy.stop()
         try await transport.stop()
+        await service.detachApps()
         try Self.removeSocketDirectory(socketDirectory)
         stopped = true
     }

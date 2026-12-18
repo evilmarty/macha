@@ -22,6 +22,7 @@ from securetar import SecureTarArchive, atomic_contents_add
 
 WORKSPACE = Path("/run/macha-backup-work")
 SOURCE = Path("/run/macha-backup-source")
+SEPARATE_SSL = Path("/run/macha-original-ssl")
 ARCHIVE = "archive.tar"
 MAX_REQUEST_SIZE = 64 * 1024
 
@@ -88,7 +89,7 @@ def main():
                     raise ValueError("Archive source contains an unsupported file type")
 
     validate_source(SOURCE, lambda path: should_exclude(PurePath("data") / path))
-    ssl_source = SOURCE / ".macha-ssl"
+    ssl_source = SEPARATE_SSL if os.environ.get("MACHA_SEPARATE_SSL") == "1" else SOURCE / ".macha-ssl"
     if request["include_ssl"]:
         validate_source(ssl_source, lambda _: False)
     metadata = {

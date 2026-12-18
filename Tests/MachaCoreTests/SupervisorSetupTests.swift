@@ -56,6 +56,19 @@ final class SupervisorSetupTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: configuration), Data("changed".utf8))
     }
 
+    func testInterruptedInitializationCanResumeAfterLayoutMigration() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
+        try SupervisorSetup.prepareConfiguration(directory: directory)
+        try SupervisorConfigurationLayout.migrate(directory: directory)
+        try SupervisorSetup.prepareConfiguration(directory: directory)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: directory.appendingPathComponent("config/configuration.yaml").path))
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("config/homeassistant/configuration.yaml")),
+                       Data("default_config:\nhassio:\n".utf8))
+    }
+
     func testInvalidAndSymlinkStateFailClosed() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

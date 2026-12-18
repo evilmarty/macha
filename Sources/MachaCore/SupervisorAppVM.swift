@@ -14,6 +14,7 @@ struct SupervisorAppVMFactory: Sendable {
     let output: any Writer
     let errors: any Writer
     var appLogs: SupervisorAppLogs? = nil
+    var sharedDirectory: URL? = nil
     let handler: SupervisorHTTPTransport.Handler
     let coreHandler: SupervisorHTTPTransport.Handler
     let coreSocket: URL?
@@ -133,7 +134,15 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         config.hostname = record.slug.replacingOccurrences(of: "_", with: "-")
         config.interfaces = [interface]
         let volume = try SupervisorAppData.volume(in: data)
-        config.mounts.append(.block(format: "ext4", source: volume.path, destination: "/data", options: []))
+        let mappings = record.mappings ?? []
+        let dataDestination = mappings.first(where: { $0.folder == .data })?.destination ?? "/data"
+        config.mounts.append(.block(format: "ext4", source: volume.path, destination: dataDestination, options: []))
+        for mapping in mappings where mapping.folder != .data {
+            guard let sharedDirectory = factory.sharedDirectory else {
+                throw SupervisorAppRuntimeError.unavailable
+            }
+            config.mounts.append(try SupervisorSharedFolders.mount(mapping, in: sharedDirectory, slug: record.slug))
+        }
         if let dns = interface.ipv4Gateway { config.dns = DNS(nameservers: [dns.description]) }
         let vmm = VZVirtualMachineManager(kernel: factory.kernel, initialFilesystem: factory.initfs)
         let container = try LinuxContainer(
@@ -146,7 +155,7 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         try await container.create()
         try Task.checkCancellation()
         try await container.withVirtualMachineInstance { vm in
-            guard let disk = vm.mounts[id]?.first(where: { $0.destination == "/data" }) else {
+            guard let disk = vm.mounts[id]?.first(where: { $0.destination == dataDestination }) else {
                 throw RuntimeError.startup("App data disk was not attached")
             }
             let agent = try await vm.dialAgent()

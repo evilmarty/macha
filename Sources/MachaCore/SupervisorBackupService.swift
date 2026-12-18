@@ -21,8 +21,9 @@ struct SupervisorBackupService: Sendable {
         status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
-        directory: URL, limits: Limits, output: any Writer, errors: any Writer,
+        directory: URL, config: URL, limits: Limits, output: any Writer, errors: any Writer,
         notify: @escaping @Sendable (SupervisorJob) async throws -> Void,
+        checkCore: @escaping SupervisorHTTPTransport.Handler,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         finalizeRestore: @escaping @Sendable (SupervisorJob) async throws -> Void,
@@ -31,7 +32,8 @@ struct SupervisorBackupService: Sendable {
         let backups = SupervisorBackupCoordinator(jobs: jobs, notify: notify)
         let restores = SupervisorRestoreCoordinator(jobs: jobs, attention: restoreNeedsAttention, notify: notify)
         let runs = directory.appendingPathComponent("runs", isDirectory: true)
-        let config = directory.appendingPathComponent("config", isDirectory: true)
+        let ssl = config.lastPathComponent == "homeassistant"
+            ? directory.appendingPathComponent("config/.macha-ssl", isDirectory: true) : nil
         let importer = SupervisorBackupImporter(
             jobs: jobs, storage: storage, maxArchiveBytes: limits.archiveBytes,
             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs, errors: errors
@@ -40,11 +42,15 @@ struct SupervisorBackupService: Sendable {
         router = SupervisorRouter(
             logs: SupervisorLogEndpoint(log: log), jobs: SupervisorJobEndpoint(jobs: jobs),
             downloads: SupervisorBackupDownloadEndpoint(storage: storage), status: status, apps: apps,
+            coreCheck: SupervisorCoreCheckEndpoint(check: checkCore, report: { message in
+                do { try log.record(message) }
+                catch { NSLog("macha: unable to write Core check log") }
+            }),
             listings: SupervisorBackupListingEndpoint(storage: storage),
             createBackup: SupervisorBackupCreateEndpoint { options in
                 try await backups.startBackup(
                     options: options, storage: storage, core: core, image: image, snapshots: snapshots,
-                    kernel: kernel, initfs: initfs, runs: runs, config: config,
+                    kernel: kernel, initfs: initfs, runs: runs, config: config, ssl: ssl,
                     maxEntries: limits.entries, maxBytes: limits.expandedBytes,
                     maxArchiveBytes: limits.archiveBytes, output: output, errors: errors
                 )
@@ -124,5 +130,9 @@ struct SupervisorBackupService: Sendable {
         try await backups.retryNotifications()
         try await restores.retryNotifications()
         try await apps.retryJobNotifications()
+    }
+
+    func detachApps() async {
+        await apps.detach()
     }
 }

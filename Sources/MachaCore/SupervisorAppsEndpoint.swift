@@ -121,6 +121,7 @@ actor SupervisorAppsEndpoint {
     private let stateFile: URL
     private let repositoryDirectory: URL
     private let runGit: @Sendable ([String]) async throws -> Void
+    private var report: @Sendable (String) -> Void = { _ in }
     private var runtime: SupervisorAppRuntime?
     private var appJobs: SupervisorAppJobs?
     private var appLogs: SupervisorAppLogs?
@@ -138,10 +139,19 @@ actor SupervisorAppsEndpoint {
         )
     }
 
-    func attach(runtime: SupervisorAppRuntime, jobs: SupervisorAppJobs, logs: SupervisorAppLogs) {
+    func attach(runtime: SupervisorAppRuntime, jobs: SupervisorAppJobs, logs: SupervisorAppLogs,
+                report: @escaping @Sendable (String) -> Void = { _ in }) {
         self.runtime = runtime
         self.appJobs = jobs
         self.appLogs = logs
+        self.report = report
+    }
+
+    func detach() {
+        runtime = nil
+        appJobs = nil
+        appLogs = nil
+        report = { _ in }
     }
 
     func retryJobNotifications() async throws {
@@ -489,6 +499,7 @@ actor SupervisorAppsEndpoint {
         } catch SupervisorAppRegistryError.invalidTransition {
             return .error(409, "App cannot change state")
         } catch let error as SupervisorAppDefinitionError {
+            report("App \(slug) \(action) rejected due to invalid or unsupported metadata.")
             return .error(400, error.localizedDescription)
         } catch let error as SupervisorAppOptionsError {
             return .error(400, error.localizedDescription)

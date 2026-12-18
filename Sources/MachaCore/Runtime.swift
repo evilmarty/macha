@@ -133,8 +133,12 @@ public actor MachaRuntime: SupervisorRuntime {
             throw RuntimeError.anotherInstance
         }
         do {
-            logs = try LogStore(directory: directory.appendingPathComponent("logs"),
-                                coreLog: directory.appendingPathComponent("config/home-assistant.log"))
+            logs = try LogStore(directory: directory.appendingPathComponent("logs"), coreLogProvider: {
+                let marker = directory.appendingPathComponent(".macha-config-layout")
+                let path = FileManager.default.fileExists(atPath: marker.path)
+                    ? "config/homeassistant/home-assistant.log" : "config/home-assistant.log"
+                return directory.appendingPathComponent(path)
+            })
             supervisorLog = try SupervisorLog(directory: directory.appendingPathComponent("logs"))
             lockFD = fd
             let settings = URLSessionConfiguration.ephemeral
@@ -195,7 +199,11 @@ public actor MachaRuntime: SupervisorRuntime {
                 let fenceState = try fence.inspect()
                 if fenceState == .sameBoot { throw SupervisorGuestFenceError.rebootRequired }
                 if decision == .initialize {
+                    try SupervisorConfigurationLayout.resumeIfNeeded(directory: directory)
                     try SupervisorSetup.prepareConfiguration(directory: directory)
+                }
+                if try SupervisorRestoreJournal(directory: directory).inspect() == .none {
+                    try SupervisorConfigurationLayout.migrate(directory: directory)
                 }
                 let runs = directory.appendingPathComponent("runs", isDirectory: true)
                 let jobsDirectory = directory.appendingPathComponent("jobs", isDirectory: true)
@@ -395,8 +403,13 @@ public actor MachaRuntime: SupervisorRuntime {
             config.process.stdout = logs
             config.process.stderr = logs
             config.interfaces = [interface]
-            config.mounts.append(.share(source: directory.appendingPathComponent("config").path, destination: "/config"))
+            config.mounts.append(.share(source: try SupervisorConfigurationLayout.configuration(directory: directory).path,
+                                        destination: "/config"))
             config.mounts.append(.share(source: directory.appendingPathComponent("config/.macha-ssl").path, destination: "/ssl"))
+            for folder in [SupervisorAppMapping.Folder.share, .media] {
+                let source = try SupervisorSharedFolders.prepare(folder, in: directory)
+                config.mounts.append(.share(source: source.path, destination: "/\(folder.rawValue)"))
+            }
             if let gateway = interface.ipv4Gateway { config.dns = DNS(nameservers: [gateway.description]) }
             let vmm = VZVirtualMachineManager(kernel: session.kernel, initialFilesystem: session.initfs)
             let container = try LinuxContainer(id, rootfs: rootfs, vmm: vmm,
@@ -780,7 +793,8 @@ public actor MachaRuntime: SupervisorRuntime {
     }
 
     private func configuredPorts() throws -> [UInt16]? {
-        let file = directory.appendingPathComponent("config/.storage/http")
+        let file = try SupervisorConfigurationLayout.configuration(directory: directory)
+            .appendingPathComponent(".storage/http")
         let data: Data
         do {
             data = try Data(contentsOf: file)

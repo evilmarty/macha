@@ -59,8 +59,11 @@ Normal quit attempts a graceful stop; forced termination, crashes and power loss
 cannot guarantee one.
 If cleanup fails, the app reports the error before offering to quit anyway.
 
-Data belongs to macha under `~/Library/Application Support/macha/`. The `config`
-directory is Core's persistent `/config`; temporary VM root files are separate.
+Data belongs to macha under `~/Library/Application Support/macha/`. Core's
+persistent `/config` is stored in `config/homeassistant`, separately from SSL
+certificates in `config/.macha-ssl`; temporary VM root files are separate.
+Existing supervised installations are migrated when started. Older macha
+versions do not understand this layout.
 The three most recent captured stdout/stderr files retain up to 1 MiB each.
 Core's own `home-assistant.log` is managed separately by Home Assistant.
 The three most recent Supervisor lifecycle logs under `logs/supervisor*.log`
@@ -80,7 +83,14 @@ available from each app's logs; Supervisor logs include lifecycle and job
 outcomes. App output and options may contain sensitive information.
 
 The runtime rejects apps that require unsupported capabilities such as host
-networking, device access, ingress, mapped host folders, or services. App
+networking, device access, ingress, some mapped folders, or services. String and
+object mappings support `share`, `media`, `ssl`, `backup`, `config`,
+`homeassistant_config`, `app_config`, and `all_app_configs` (including legacy
+app-config aliases), with read-only or read-write permissions. The private
+`data` volume is always writable and can be mapped to a custom path. The `backup`
+mapping exposes local backup archives, not private work or cloud storage.
+Public app configurations are separate from private app data. `share`, `media`,
+and public app configurations are not included in backups. App
 options support a subset of Supervisor schemas; device and secret-reference
 options are not supported. Boot and automatic-update settings are not yet
 supported, and apps are stopped when macha shuts down. Changed options take

@@ -57,13 +57,21 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         try await Self.runDisposableSupervisedInstance(example: true)
     }
 
-    private static func runDisposableSupervisedInstance(example: Bool) async throws {
+    func testFileEditorIngressLifecycle() async throws {
+        guard ProcessInfo.processInfo.environment["MACHA_FILE_EDITOR_VM_TEST"] == "1" else {
+            throw XCTSkip("Set MACHA_FILE_EDITOR_VM_TEST=1 to test File Editor.")
+        }
+        try await Self.runDisposableSupervisedInstance(example: false, fileEditor: true)
+    }
+
+    private static func runDisposableSupervisedInstance(example: Bool, fileEditor: Bool = false) async throws {
         guard let parent = ProcessInfo.processInfo.environment["MACHA_APP_VM_TEST_DIR"],
               let assets = ProcessInfo.processInfo.environment["MACHA_SUPERVISED_ASSETS_DIR"] else {
             throw XCTSkip("Set MACHA_APP_VM_TEST_DIR and MACHA_SUPERVISED_ASSETS_DIR to run this test.")
         }
         let directory = URL(fileURLWithPath: parent, isDirectory: true)
-            .appendingPathComponent(example ? "example-app-validation" : "core-mapping-validation", isDirectory: true)
+            .appendingPathComponent(fileEditor ? "file-editor-validation" :
+                                    (example ? "example-app-validation" : "core-mapping-validation"), isDirectory: true)
         guard mkdir(directory.path, 0o700) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
@@ -94,10 +102,10 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let preferences = example ? try MachaPreferences(defaults: defaults) : nil
+        let preferences = (example || fileEditor) ? try MachaPreferences(defaults: defaults) : nil
         let runtime = try MachaRuntime(directory: directory, supervisedActivation: true, hostPortOverride: 18123,
                                        preferences: preferences,
-                                       repositoryPreferences: example ? .suite(suite) : nil)
+                                       repositoryPreferences: (example || fileEditor) ? .suite(suite) : nil)
         safeToRemove = false
         do {
             _ = try await runtime.start(report: { _ in })
@@ -105,8 +113,8 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 atPath: directory.appendingPathComponent("config/configuration.yaml").path))
             XCTAssertFalse(FileManager.default.fileExists(
                 atPath: directory.appendingPathComponent("config/.macha-ssl").path))
-            if example {
-                try await Self.verifyExampleApp(directory: directory)
+            if example || fileEditor {
+                try await Self.verifyApp(directory: directory, fileEditor: fileEditor)
                 XCTAssertEqual(defaults.stringArray(forKey: "AppRepositories"), [])
                 try await Self.stopWhenAvailable(runtime)
                 safeToRemove = true
@@ -135,7 +143,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         }
     }
 
-    private static func verifyExampleApp(directory: URL) async throws {
+    private static func verifyApp(directory: URL, fileEditor: Bool) async throws {
         let base = try XCTUnwrap(URL(string: "http://127.0.0.1:18123/"))
         var ready = false
         for _ in 0..<90 {
@@ -213,6 +221,74 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 throw RuntimeError.startup("Home Assistant rejected example app request \(path)")
             }
             return result
+        }
+        if fileEditor {
+            let slug = "core_configurator"
+            _ = try await request("/store/addons/\(slug)/install", method: "post")
+            _ = try await request("/addons/\(slug)/start", method: "post")
+            id += 1
+            try await send(["id": id, "type": "supervisor/ingress/info", "slug": slug])
+            let info = try await receive()
+            let result = try XCTUnwrap(info["result"] as? [String: Any])
+            let ingressURL = try XCTUnwrap(result["ingress_url"] as? String)
+            id += 1
+            try await send(["id": id, "type": "supervisor/ingress/session", "slug": slug])
+            let sessionResult = try await receive()
+            let session = try XCTUnwrap((sessionResult["result"] as? [String: Any])?["session"] as? String)
+            let endpoint = try XCTUnwrap(URL(string: ingressURL, relativeTo: base)?.absoluteURL)
+            let (_, denied) = try await URLSession.shared.data(from: endpoint)
+            XCTAssertEqual((denied as? HTTPURLResponse)?.statusCode, 401)
+            var homepage = URLRequest(url: endpoint)
+            homepage.setValue("ingress_session=\(session)", forHTTPHeaderField: "Cookie")
+            var homepageData = Data()
+            var status = 0
+            for _ in 0..<90 {
+                let (data, response) = try await URLSession.shared.data(for: homepage)
+                status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 200 { homepageData = data; break }
+                try await Task.sleep(for: .seconds(1))
+            }
+            XCTAssertEqual(status, 200)
+            XCTAssertTrue(String(decoding: homepageData, as: UTF8.self).contains("configurator"))
+            var save = URLRequest(url: endpoint.appendingPathComponent("api/save"))
+            save.httpMethod = "POST"
+            save.setValue("ingress_session=\(session)", forHTTPHeaderField: "Cookie")
+            save.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            var form = URLComponents()
+            form.queryItems = [URLQueryItem(name: "filename", value: "/homeassistant/ingress-test.txt"),
+                               URLQueryItem(name: "text", value: "File Editor ingress test")]
+            save.httpBody = Data(try XCTUnwrap(form.percentEncodedQuery).utf8)
+            let (saveData, saveResponse) = try await URLSession.shared.data(for: save)
+            XCTAssertEqual((saveResponse as? HTTPURLResponse)?.statusCode, 200)
+            let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: saveData) as? [String: Any])
+            XCTAssertEqual(saved["error"] as? Bool, false)
+            XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("config/ingress-test.txt"),
+                                      encoding: .utf8), "File Editor ingress test")
+            var file = URLComponents(url: endpoint.appendingPathComponent("api/file"), resolvingAgainstBaseURL: true)
+            file?.queryItems = [URLQueryItem(name: "filename", value: "/homeassistant/ingress-test.txt")]
+            var read = URLRequest(url: try XCTUnwrap(file?.url))
+            read.setValue("ingress_session=\(session)", forHTTPHeaderField: "Cookie")
+            let (readData, readResponse) = try await URLSession.shared.data(for: read)
+            XCTAssertEqual((readResponse as? HTTPURLResponse)?.statusCode, 200)
+            XCTAssertEqual(String(decoding: readData, as: UTF8.self), "File Editor ingress test")
+            _ = try await request("/addons/\(slug)/stop", method: "post")
+            let (_, stopped) = try await URLSession.shared.data(for: homepage)
+            XCTAssertEqual((stopped as? HTTPURLResponse)?.statusCode, 503)
+            _ = try await request("/addons/\(slug)/start", method: "post")
+            _ = try await request("/addons/\(slug)/restart", method: "post")
+            var restartedStatus = 0
+            for _ in 0..<90 {
+                let (_, response) = try await URLSession.shared.data(for: read)
+                restartedStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if restartedStatus == 200 { break }
+                try await Task.sleep(for: .seconds(1))
+            }
+            XCTAssertEqual(restartedStatus, 200)
+            _ = try await request("/addons/\(slug)/stop", method: "post")
+            _ = try await request("/addons/\(slug)/uninstall", method: "post")
+            let (_, removed) = try await URLSession.shared.data(for: homepage)
+            XCTAssertEqual((removed as? HTTPURLResponse)?.statusCode, 404)
+            return
         }
         let repository = try await request("/store/repositories", method: "post", body: [
             "repository": "https://github.com/home-assistant/apps-example"

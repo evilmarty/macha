@@ -24,6 +24,7 @@ struct SupervisorAppDefinition: Sendable {
     let homeAssistantAPI: Bool
     let environment: [String: String]
     let ports: [SupervisorAppPort]
+    let ingress: SupervisorAppIngress?
     let useInit: Bool
     let mappings: [SupervisorAppMapping]
 
@@ -54,7 +55,7 @@ struct SupervisorAppDefinition: Sendable {
             throw SupervisorAppDefinitionError.invalid("image")
         }
         for field in ["host_network", "host_pid", "host_ipc", "host_uts", "host_dbus", "full_access",
-                      "docker_api", "auth_api", "ingress", "audio", "video", "gpio", "usb", "uart",
+                      "docker_api", "auth_api", "audio", "video", "gpio", "usb", "uart",
                       "devicetree", "kernel_modules", "realtime", "udev", "tmpfs", "stdin", "journald"] {
             if try Self.boolean(field, in: configuration, default: false) {
                 throw SupervisorAppDefinitionError.unsupported(field)
@@ -65,6 +66,25 @@ struct SupervisorAppDefinition: Sendable {
                 guard let list = value as? [Any] else { throw SupervisorAppDefinitionError.invalid(field) }
                 if !list.isEmpty { throw SupervisorAppDefinitionError.unsupported(field) }
             }
+        }
+        let ingress: SupervisorAppIngress?
+        if try Self.boolean("ingress", in: configuration, default: false) {
+            guard try !Self.boolean("ingress_stream", in: configuration, default: false) else {
+                throw SupervisorAppDefinitionError.unsupported("streaming ingress uploads")
+            }
+            let rawPort = configuration["ingress_port"] ?? 8099
+            guard let number = rawPort as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  number.doubleValue.rounded(.towardZero) == number.doubleValue,
+                  let port = UInt16(exactly: number.int64Value), port > 0 else {
+                throw SupervisorAppDefinitionError.unsupported("dynamic or invalid ingress port")
+            }
+            guard configuration["ingress_entry"] == nil || configuration["ingress_entry"] is String else {
+                throw SupervisorAppDefinitionError.invalid("ingress entry")
+            }
+            ingress = SupervisorAppIngress(port: port, entry: configuration["ingress_entry"] as? String ?? "",
+                                           admin: try Self.boolean("panel_admin", in: configuration, default: true))
+        } else {
+            ingress = nil
         }
         var mappings: [SupervisorAppMapping] = []
         if let value = configuration["map"] {
@@ -161,6 +181,9 @@ struct SupervisorAppDefinition: Sendable {
                 ports.append(SupervisorAppPort(host: host, guest: guest))
             }
         }
+        if let ingress, ports.contains(where: { $0.guest == ingress.port }) {
+            throw SupervisorAppDefinitionError.unsupported("exposing an ingress port")
+        }
         self.slug = slug
         self.image = "\(imageName):\(version)"
         self.version = version
@@ -178,6 +201,7 @@ struct SupervisorAppDefinition: Sendable {
         homeAssistantAPI = try Self.boolean("homeassistant_api", in: configuration, default: false)
         self.environment = environment
         self.ports = ports
+        self.ingress = ingress
         useInit = try Self.boolean("init", in: configuration, default: true)
         self.mappings = mappings
         guard SupervisorAppRegistry.valid(record(imageDigest: "sha256:" + String(repeating: "0", count: 64))) else {
@@ -189,7 +213,8 @@ struct SupervisorAppDefinition: Sendable {
         SupervisorAppRecord(slug: slug, image: image, imageDigest: imageDigest, version: version, options: options,
                             optionsSchema: optionsSchema, supervisorAPI: supervisorAPI, supervisorRole: supervisorRole,
                             homeAssistantAPI: homeAssistantAPI,
-                            environment: environment, ports: ports, useInit: useInit, mappings: mappings, state: .stopped)
+                            environment: environment, ports: ports, ingress: ingress,
+                            useInit: useInit, mappings: mappings, state: .stopped)
     }
 
     private static func boolean(_ key: String, in configuration: [String: Any], default fallback: Bool) throws -> Bool {

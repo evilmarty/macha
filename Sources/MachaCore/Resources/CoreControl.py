@@ -88,12 +88,22 @@ async def execute(request):
                     return
                 if operation == "event":
                     command = {"id": 1, "type": "supervisor/event", "data": request["data"]}
+                elif operation == "ingress_user":
+                    command = {"id": 1, "type": "config/auth/list"}
                 else:
                     command = {"id": 1, "type": "backup/" + operation}
                 await websocket.send_json(command)
                 result = await websocket.receive_json()
                 if result.get("id") != 1 or result.get("success") is not True:
                     raise RuntimeError("Core rejected the Supervisor command")
+                if operation == "ingress_user":
+                    users = result.get("result")
+                    if not isinstance(users, list):
+                        raise RuntimeError("Core returned invalid users")
+                    user = next((item for item in users if item.get("id") == request["user_id"]), None)
+                    if user is None:
+                        return None
+                    return {key: user.get(key) for key in ("id", "name", "username", "group_ids", "is_active")}
 
 
 def main():
@@ -110,12 +120,15 @@ def main():
         valid = set(request) == {"operation"}
     elif request.get("operation") == "event":
         valid = set(request) == {"operation", "data"} and isinstance(request["data"], dict)
+    elif request.get("operation") == "ingress_user":
+        valid = (set(request) == {"operation", "user_id"} and isinstance(request["user_id"], str)
+                 and 0 < len(request["user_id"]) <= 128)
     else:
         valid = False
     if not valid:
         raise ValueError("Invalid Core command")
-    asyncio.run(execute(request))
-    print('{"ok":true}', flush=True)
+    result = asyncio.run(execute(request))
+    print(json.dumps({"user": result} if request["operation"] == "ingress_user" else {"ok": True}), flush=True)
 
 
 if __name__ == "__main__":

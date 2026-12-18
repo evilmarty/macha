@@ -132,6 +132,7 @@ actor SupervisorAppsEndpoint {
     private var runtime: SupervisorAppRuntime?
     private var appJobs: SupervisorAppJobs?
     private var appLogs: SupervisorAppLogs?
+    private var ingress: SupervisorIngress?
 
     init(directory: URL, repositoryPreferences: RepositoryPreferences? = nil,
          runGit: @escaping @Sendable ([String]) async throws -> Void = SupervisorAppsEndpoint.runGit) throws {
@@ -155,10 +156,12 @@ actor SupervisorAppsEndpoint {
     }
 
     func attach(runtime: SupervisorAppRuntime, jobs: SupervisorAppJobs, logs: SupervisorAppLogs,
+                ingress: SupervisorIngress? = nil,
                 report: @escaping @Sendable (String) -> Void = { _ in }) {
         self.runtime = runtime
         self.appJobs = jobs
         self.appLogs = logs
+        self.ingress = ingress
         self.report = report
     }
 
@@ -166,6 +169,7 @@ actor SupervisorAppsEndpoint {
         runtime = nil
         appJobs = nil
         appLogs = nil
+        ingress = nil
         report = { _ in }
     }
 
@@ -262,7 +266,13 @@ actor SupervisorAppsEndpoint {
                 }
                 if parts[2] == "info" {
                     let record = try await runtime?.registry.get(parts[1])
-                    let details = try record.map { try Self.installedDetails($0, app: app) } ?? app.uninstalledDetails
+                    var details = try record.map { try Self.installedDetails($0, app: app) } ?? app.uninstalledDetails
+                    if let record, let ingressInfo = record.ingress, let ingress,
+                       let url = try await ingress.url(for: record) {
+                        details["ingress_entry"] = String(url.dropLast(ingressInfo.entry.count + 1))
+                        details["ingress_url"] = url
+                        details["ingress_port"] = ingressInfo.port
+                    }
                     return try json(["result": "ok", "data": details])
                 }
                 return appResource(parts[2], app: app)
@@ -531,7 +541,11 @@ actor SupervisorAppsEndpoint {
                     work = { try await runtime.restart(slug) }
                 default:
                     kind = .appRemove
-                    work = { try await runtime.remove(slug, removeData: removeConfig) }
+                    let ingress = self.ingress
+                    work = {
+                        try await runtime.remove(slug, removeData: removeConfig)
+                        await ingress?.revoke(slug)
+                    }
                 }
             case "options":
                 guard let existing else { return .error(404, "App not found") }

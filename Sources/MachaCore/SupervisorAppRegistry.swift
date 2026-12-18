@@ -10,6 +10,12 @@ struct SupervisorAppPort: Codable, Equatable, Sendable {
     let guest: UInt16
 }
 
+struct SupervisorAppIngress: Codable, Equatable, Sendable {
+    let port: UInt16
+    let entry: String
+    let admin: Bool
+}
+
 struct SupervisorAppMapping: Codable, Equatable, Sendable {
     enum Folder: String, Codable, Sendable {
         case share, media, ssl, backup, data
@@ -63,6 +69,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     let homeAssistantAPI: Bool
     let environment: [String: String]
     let ports: [SupervisorAppPort]
+    let ingress: SupervisorAppIngress?
     let useInit: Bool
     let mappings: [SupervisorAppMapping]?
     var state: State
@@ -71,6 +78,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
          optionsSchema: Data? = nil, supervisorAPI: Bool = false, supervisorRole: SupervisorAppRole? = nil,
          homeAssistantAPI: Bool = false,
          environment: [String: String] = [:], ports: [SupervisorAppPort] = [],
+         ingress: SupervisorAppIngress? = nil,
          useInit: Bool = true, mappings: [SupervisorAppMapping]? = nil, state: State) {
         self.slug = slug
         self.image = image
@@ -83,6 +91,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
         self.homeAssistantAPI = homeAssistantAPI
         self.environment = environment
         self.ports = ports
+        self.ingress = ingress
         self.useInit = useInit
         self.mappings = mappings
         self.state = state
@@ -327,6 +336,16 @@ actor SupervisorAppRegistry {
 
     static func valid(_ app: SupervisorAppRecord) -> Bool {
         guard SupervisorAppRecord.validSlug(app.slug),
+              app.ingress.map({ ingress in
+                  ingress.port > 0 && ingress.entry.utf8.count <= 1024 &&
+                  !app.ports.contains(where: { $0.guest == ingress.port }) &&
+                  !ingress.entry.hasPrefix("/") && ingress.entry.utf8.allSatisfy({
+                      (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ||
+                          [45, 46, 47, 95, 126].contains($0)
+                  }) &&
+                  ingress.entry.split(separator: "/", omittingEmptySubsequences: false)
+                      .allSatisfy({ $0 != "." && $0 != ".." && !$0.contains("\\") })
+              }) ?? true,
               !app.image.isEmpty, app.image.utf8.count <= 1024,
               app.imageDigest.hasPrefix("sha256:"), app.imageDigest.utf8.count == 71,
               app.imageDigest.dropFirst(7).utf8.allSatisfy({

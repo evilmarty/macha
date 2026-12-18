@@ -315,6 +315,7 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
     private var task: Task<Void, Never>?
     private var upload: Upload?
     private let maximumBodySize = 64 * 1024
+    private var bodyLimit = 64 * 1024
 
     init(peer: SupervisorHTTPPeer, handler: @escaping SupervisorHTTPTransport.Handler,
          connections: SupervisorHTTPConnections, uploads: SupervisorHTTPTransport.UploadConfiguration?,
@@ -387,7 +388,15 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
             }
             let uploadRequest = head.method == .POST
                 && URLComponents(string: head.uri)?.path == "/backups/new/upload"
-            let maximum = uploadRequest ? (uploads?.maximumArchiveBytes ?? 0) + 16384 : Int64(maximumBodySize)
+            let ingressRequest: Bool
+            if case .privateSocket = peer {
+                ingressRequest = head.uri.hasPrefix("/ingress/") &&
+                    !["/ingress/session", "/ingress/validate_session", "/ingress/panels"].contains(head.uri)
+            } else {
+                ingressRequest = false
+            }
+            bodyLimit = ingressRequest ? 16 * 1024 * 1024 : maximumBodySize
+            let maximum = uploadRequest ? (uploads?.maximumArchiveBytes ?? 0) + 16384 : Int64(bodyLimit)
             let lengths = head.headers["content-length"]
             guard lengths.count <= 1,
                   lengths.first.map({ Int64($0).map { $0 >= 0 && $0 <= maximum } ?? false }) ?? true else {
@@ -407,6 +416,12 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                   ["last-event-id", "mcp-session-id", "mcp-protocol-version", "x-speech-content"]
                     .allSatisfy({ head.headers[$0].count <= 1 }) else {
                 respond(context.channel, .error(400, "Invalid request headers"))
+                return
+            }
+            if ingressRequest && ["cookie", "user-agent", "origin", "referer", "if-modified-since",
+                                  "if-none-match", "x-requested-with", "x-forwarded-for", "x-forwarded-host",
+                                  "x-forwarded-proto"].contains(where: { head.headers[$0].count > 1 }) {
+                respond(context.channel, .error(400, "Invalid ingress headers"))
                 return
             }
             if uploadRequest {
@@ -450,7 +465,7 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 receiveUpload(Data(data), channel: context.channel)
                 return
             }
-            guard request != nil, buffer.readableBytes <= maximumBodySize - body.count else {
+            guard request != nil, buffer.readableBytes <= bodyLimit - body.count else {
                 respond(context.channel, .error(413, "Request body too large"))
                 return
             }
@@ -468,8 +483,14 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 return
             }
             finished = true
+            var headerNames = ["last-event-id", "mcp-session-id", "mcp-protocol-version", "x-speech-content"]
+            if case .privateSocket = peer, request.uri.hasPrefix("/ingress/") {
+                headerNames += ["cookie", "user-agent", "origin", "referer", "if-modified-since",
+                                "if-none-match", "x-requested-with", "x-forwarded-for", "x-forwarded-host",
+                                "x-forwarded-proto"]
+            }
             let forwardHeaders = Dictionary(uniqueKeysWithValues:
-                ["last-event-id", "mcp-session-id", "mcp-protocol-version", "x-speech-content"]
+                headerNames
                     .compactMap { name in request.headers[name].first.map { (name, $0) } }
             )
             let message = SupervisorHTTPRequest(method: request.method.rawValue,

@@ -83,8 +83,11 @@ include lifecycle and job outcomes. App output and options may contain sensitive
 information.
 
 The runtime rejects apps that require unsupported capabilities such as host
-networking, device access, ingress, some mapped folders, or services. String and
-object mappings support `share`, `media`, `ssl`, `backup`, `config`,
+networking, device access, some mapped folders, or services. Ingress supports
+authenticated HTTP access from Home Assistant, including File Editor. Ingress
+WebSockets, streaming uploads, dynamic ports, and sidebar panels are not yet
+supported; HTTP requests and responses are limited to 16 MiB. String and object
+mappings support `share`, `media`, `ssl`, `backup`, `config`,
 `homeassistant_config`, `app_config`, and `all_app_configs` (including legacy
 app-config aliases), with read-only or read-write permissions. The private
 `data` volume is always writable and can be mapped to a custom path. The `backup`

@@ -168,7 +168,8 @@ actor SupervisorAppRuntime {
             options: original.options, optionsSchema: definition.optionsSchema,
             supervisorAPI: definition.supervisorAPI, supervisorRole: definition.supervisorRole,
             homeAssistantAPI: definition.homeAssistantAPI, environment: definition.environment,
-            ports: definition.ports, useInit: definition.useInit, mappings: definition.mappings, state: current.state
+            ports: definition.ports, ingress: definition.ingress, useInit: definition.useInit,
+            mappings: definition.mappings, state: current.state
         )
         try await registry.replace(replacement)
         if wasRunning { try await startReserved(slug) }

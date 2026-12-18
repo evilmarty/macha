@@ -6,6 +6,7 @@ struct SupervisorRouter: Sendable {
     let downloads: SupervisorBackupDownloadEndpoint
     let status: SupervisorStatusEndpoint?
     let apps: SupervisorAppsEndpoint?
+    let ingress: SupervisorIngress?
     let coreCheck: SupervisorCoreCheckEndpoint?
     let coreRestart: SupervisorCoreRestartEndpoint?
     let listings: SupervisorBackupListingEndpoint?
@@ -16,7 +17,7 @@ struct SupervisorRouter: Sendable {
 
     init(logs: SupervisorLogEndpoint, jobs: SupervisorJobEndpoint,
          downloads: SupervisorBackupDownloadEndpoint, status: SupervisorStatusEndpoint? = nil,
-         apps: SupervisorAppsEndpoint? = nil,
+         apps: SupervisorAppsEndpoint? = nil, ingress: SupervisorIngress? = nil,
          coreCheck: SupervisorCoreCheckEndpoint? = nil,
          coreRestart: SupervisorCoreRestartEndpoint? = nil,
          listings: SupervisorBackupListingEndpoint? = nil,
@@ -29,6 +30,7 @@ struct SupervisorRouter: Sendable {
         self.downloads = downloads
         self.status = status
         self.apps = apps
+        self.ingress = ingress
         self.coreCheck = coreCheck
         self.coreRestart = coreRestart
         self.listings = listings
@@ -39,6 +41,9 @@ struct SupervisorRouter: Sendable {
     }
 
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+        if request.target.hasPrefix("/ingress/"), let ingress {
+            return await ingress.response(to: request)
+        }
         guard let url = URLComponents(string: request.target),
               url.scheme == nil, url.host == nil,
               url.percentEncodedPath == url.path else {

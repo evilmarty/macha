@@ -117,13 +117,20 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         reservation = reserved
         guard let port = await reserved.port else { throw SupervisorHTTPTransportError.invalidAddress }
         let keys = ["SUPERVISOR", "SUPERVISOR_API", "SUPERVISOR_SOCKET", "SUPERVISOR_TOKEN", "HASSIO_TOKEN"]
-        let overridden = keys + Array(record.environment.keys)
+        let isFileEditor = record.slug == "core_configurator" &&
+            record.image.hasPrefix("ghcr.io/home-assistant/app-configurator:")
+        let overridden = keys + Array(record.environment.keys) + (isFileEditor ? ["HC_ALLOWED_NETWORKS"] : [])
         process.environmentVariables.removeAll { item in overridden.contains { item.hasPrefix($0 + "=") } }
-        process.environmentVariables += record.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+        process.environmentVariables += record.environment.sorted { $0.key < $1.key }
+            .filter { !isFileEditor || $0.key != "HC_ALLOWED_NETWORKS" }
+            .map { "\($0.key)=\($0.value)" }
         process.environmentVariables += [
             "SUPERVISOR=\(host):\(port)", "SUPERVISOR_API=http://\(host):\(port)",
             "SUPERVISOR_TOKEN=\(token)", "HASSIO_TOKEN=\(token)"
         ]
+        if isFileEditor {
+            process.environmentVariables.append("HC_ALLOWED_NETWORKS=127.0.0.1,\(host)")
+        }
         if let appLogs = factory.appLogs {
             let log = try await appLogs.store(for: record.slug)
             process.stdout = log

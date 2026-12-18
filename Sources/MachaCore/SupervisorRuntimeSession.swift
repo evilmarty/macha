@@ -18,13 +18,15 @@ actor SupervisorRuntimeSession {
     private let socketDirectory: URL
     private let transport: SupervisorHTTPTransport
     private let coreProxy: SupervisorCoreAPIProxy
+    private let ingress: SupervisorIngress
     private var stopped = false
 
     private init(jobs: SupervisorJobs, storage: SupervisorBackupStorage,
                  service: SupervisorBackupService, appRuntime: SupervisorAppRuntime,
                  image: Image, snapshots: SnapshotManager,
                  kernel: Kernel, initfs: Mount, socketDirectory: URL,
-                 transport: SupervisorHTTPTransport, coreProxy: SupervisorCoreAPIProxy) {
+                 transport: SupervisorHTTPTransport, coreProxy: SupervisorCoreAPIProxy,
+                 ingress: SupervisorIngress) {
         self.jobs = jobs
         self.storage = storage
         self.service = service
@@ -38,6 +40,7 @@ actor SupervisorRuntimeSession {
         coreSocket = socketDirectory.appendingPathComponent("core.sock")
         self.transport = transport
         self.coreProxy = coreProxy
+        self.ingress = ingress
     }
 
     static func start(
@@ -67,8 +70,13 @@ actor SupervisorRuntimeSession {
         }
         let socketDirectory = URL(fileURLWithPath: String(cString: path), isDirectory: true)
         let coreProxy = SupervisorCoreAPIProxy(socket: socketDirectory.appendingPathComponent("core.sock"))
+        let ingress = SupervisorIngress { id in
+            try await SupervisorIngressUserLookup.resolve(id, core: core,
+                                                           imageDigest: ArchiveHelper.supportedImageDigest,
+                                                           errors: errors)
+        }
         let service = SupervisorBackupService(
-            jobs: jobs, storage: storage, log: log, status: status, apps: apps, core: core,
+            jobs: jobs, storage: storage, log: log, status: status, apps: apps, ingress: ingress, core: core,
             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
             directory: directory, config: configuration,
             limits: limits, output: output, errors: errors, notify: notify,
@@ -130,7 +138,8 @@ actor SupervisorRuntimeSession {
                     catch { NSLog("macha: unable to write app runtime warning") }
                 }
             )
-            await apps.attach(runtime: appRuntime, jobs: appJobs, logs: appLogs, report: { message in
+            await ingress.attach(appRuntime)
+            await apps.attach(runtime: appRuntime, jobs: appJobs, logs: appLogs, ingress: ingress, report: { message in
                 do { try log.record(message) }
                 catch { NSLog("macha: unable to write app metadata warning") }
             })
@@ -142,7 +151,8 @@ actor SupervisorRuntimeSession {
             }
             return SupervisorRuntimeSession(jobs: jobs, storage: storage, service: service, appRuntime: appRuntime,
                                             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                                            socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy)
+                                            socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy,
+                                            ingress: ingress)
         } catch {
             let original = error
             do {
@@ -161,6 +171,7 @@ actor SupervisorRuntimeSession {
         try await coreProxy.stop()
         try await transport.stop()
         await service.detachApps()
+        await ingress.detach()
         try Self.removeSocketDirectory(socketDirectory)
         stopped = true
     }

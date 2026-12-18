@@ -18,7 +18,7 @@ struct SupervisorBackupService: Sendable {
 
     init(
         jobs: SupervisorJobs, storage: SupervisorBackupStorage, log: SupervisorLog,
-        status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
+        status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint, ingress: SupervisorIngress,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         directory: URL, config: URL, limits: Limits, output: any Writer, errors: any Writer,
@@ -41,7 +41,7 @@ struct SupervisorBackupService: Sendable {
         let remover = SupervisorBackupRemover(jobs: jobs, storage: storage)
         router = SupervisorRouter(
             logs: SupervisorLogEndpoint(log: log), jobs: SupervisorJobEndpoint(jobs: jobs),
-            downloads: SupervisorBackupDownloadEndpoint(storage: storage), status: status, apps: apps,
+            downloads: SupervisorBackupDownloadEndpoint(storage: storage), status: status, apps: apps, ingress: ingress,
             coreCheck: SupervisorCoreCheckEndpoint(check: checkCore, report: { message in
                 do { try log.record(message) }
                 catch { NSLog("macha: unable to write Core check log") }

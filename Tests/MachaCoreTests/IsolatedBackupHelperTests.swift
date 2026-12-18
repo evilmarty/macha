@@ -15,33 +15,31 @@ final class IsolatedBackupHelperTests: XCTestCase {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
         }
-        XCTAssertNoThrow(try IsolatedBackupHelper.validateMounts(
-            .archive, runs: runs, workspace: workspace, source: source
-        ))
-        XCTAssertThrowsError(try IsolatedBackupHelper.validateMounts(
-            .archive, runs: runs, workspace: workspace, source: nil
-        ))
-        XCTAssertThrowsError(try IsolatedBackupHelper.validateMounts(
-            .archive, runs: runs, workspace: root, source: source
-        ))
         let candidate = workspace.appendingPathComponent("candidate")
         try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         XCTAssertNoThrow(try IsolatedBackupHelper.validateMounts(
-            .restore, runs: runs, workspace: candidate, source: source
+            runs: runs, workspace: candidate, source: source
+        ))
+        XCTAssertThrowsError(try IsolatedBackupHelper.validateMounts(
+            runs: runs, workspace: candidate, source: nil
+        ))
+        XCTAssertThrowsError(try IsolatedBackupHelper.validateMounts(
+            runs: runs, workspace: candidate, source: workspace
         ))
         try Data().write(to: workspace.appendingPathComponent("unexpected"))
         XCTAssertThrowsError(try IsolatedBackupHelper.validateMounts(
-            .restore, runs: runs, workspace: candidate, source: source
+            runs: runs, workspace: candidate, source: source
         ))
+        try FileManager.default.removeItem(at: workspace.appendingPathComponent("unexpected"))
         let link = root.appendingPathComponent("link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
         XCTAssertThrowsError(try IsolatedBackupHelper.validateMounts(
-            .archive, runs: runs, workspace: workspace, source: link
+            runs: runs, workspace: candidate, source: link
         ))
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: source.path)
         XCTAssertThrowsError(try IsolatedBackupHelper.validateMounts(
-            .archive, runs: runs, workspace: workspace, source: source
+            runs: runs, workspace: candidate, source: source
         ))
     }
 }

@@ -143,19 +143,18 @@ final class SecureTarReader {
         guard !overflow1, !overflow2, ciphertextSize == UInt64(remaining) else {
             throw Error.invalidEncryption
         }
-        var root = [UInt8](repeating: 0, count: 32)
-        defer { root.withUnsafeMutableBytes { sodium_memzero($0.baseAddress, $0.count) } }
         let salt = Array(initialization[0..<16])
-        let result = password.withCString { passwordBytes in
-            crypto_pwhash(&root, UInt64(root.count), passwordBytes, UInt64(password.utf8.count),
-                          salt, 8, 16 * 1024 * 1024, crypto_pwhash_alg_argon2id13())
+        guard var root = SecureTarV3.rootKey(password: password, salt: salt) else { throw Error.invalidEncryption }
+        defer { root.withUnsafeMutableBytes { sodium_memzero($0.baseAddress, $0.count) } }
+        guard var validation = SecureTarV3.derive(root: root, salt: Array(initialization[16..<32])) else {
+            throw Error.invalidEncryption
         }
-        guard result == 0 else { throw Error.invalidEncryption }
-        var validation = try derive(root: root, salt: Array(initialization[16..<32]))
         defer { validation.withUnsafeMutableBytes { sodium_memzero($0.baseAddress, $0.count) } }
         let expected = Array(initialization[32..<64])
         guard sodium_memcmp(validation, expected, validation.count) == 0 else { throw Error.invalidPassword }
-        var key = try derive(root: root, salt: Array(initialization[64..<80]))
+        guard var key = SecureTarV3.derive(root: root, salt: Array(initialization[64..<80])) else {
+            throw Error.invalidEncryption
+        }
         defer { key.withUnsafeMutableBytes { sodium_memzero($0.baseAddress, $0.count) } }
         let header = Array(initialization[80..<104])
         guard crypto_secretstream_xchacha20poly1305_init_pull(&stream, header, key) == 0 else {
@@ -165,13 +164,4 @@ final class SecureTarReader {
         plaintextRemaining = size
     }
 
-    private func derive(root: [UInt8], salt: [UInt8]) throws -> [UInt8] {
-        var output = [UInt8](repeating: 0, count: 32)
-        let personal = Array("SecureTarv3".utf8) + [UInt8](repeating: 0, count: 5)
-        guard crypto_generichash_blake2b_salt_personal(&output, output.count, nil, 0,
-                                                       root, root.count, salt, personal) == 0 else {
-            throw Error.invalidEncryption
-        }
-        return output
-    }
 }

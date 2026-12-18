@@ -32,11 +32,11 @@ let package = Package(
                 .product(name: "Clibsodium", package: "swift-sodium"),
                 .product(name: "Yams", package: "Yams")
             ],
-            resources: [.copy("Resources/ArchiveHelper.py"), .copy("Resources/RestoreHelper.py")]
+            resources: [.copy("Resources/RestoreHelper.py")]
         ),
         .executableTarget(name: "Macha", dependencies: ["MachaCore"]),
         .testTarget(name: "MachaCoreTests", dependencies: ["MachaCore"],
-                    resources: [.copy("ArchiveHelperHarness.py"), .copy("RestoreHelperHarness.py")]),
+                    resources: [.copy("RestoreHelperHarness.py")]),
         .testTarget(name: "MachaTests", dependencies: ["Macha", "MachaCore"])
     ]
 )

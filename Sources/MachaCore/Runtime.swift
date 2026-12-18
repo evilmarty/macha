@@ -649,6 +649,11 @@ public actor MachaRuntime: SupervisorRuntime {
         return session.service.router
     }
 
+    func supervisorCoreSocketForTesting() throws -> URL {
+        guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
+        return session.coreSocket
+    }
+
     func appRuntimeForTesting() throws -> (SupervisorAppRuntime, String) {
         guard let session = supervisorSession, let network = supervisorNetwork else {
             throw RuntimeError.exitedDuringStartup

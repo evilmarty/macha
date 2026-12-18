@@ -15,17 +15,14 @@ enum SupervisorBackupPipeline {
     }
 
     // The caller must persist a running job before invoking this and retain it
-    // for recovery if SupervisorBackupHookFailure or an isolated helper
-    // cleanup failure is thrown.
+    // for recovery if SupervisorBackupHookFailure or archive cleanup fails.
     static func archive(
-        coreSocket: URL, image: Image, snapshots: SnapshotManager,
-        kernel: Kernel, initfs: Mount, runs: URL, workspace: URL, config: URL, ssl: URL? = nil,
-        request: Data, output: any Writer, errors: any Writer
+        coreSocket: URL, image: Image, workspace: URL, config: URL, ssl: URL? = nil,
+        request: Data, maxArchiveBytes: UInt64
     ) async throws {
-        try IsolatedBackupHelper.validateMounts(.archive, runs: runs, workspace: workspace, source: config)
         let imageDigest = try await image.descriptor(for: .current).digest
-        _ = try ArchiveHelper.process(imageDigest: imageDigest, request: request,
-                                      output: output, errors: errors)
+        guard imageDigest == ArchiveHelper.supportedImageDigest else { throw ArchiveHelper.Error.unsupportedImage }
+        guard request.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
         try await SupervisorBackupHooks.perform(
             start: {
                 _ = try await CoreSupervisorControl.run(
@@ -34,11 +31,9 @@ enum SupervisorBackupPipeline {
                 )
             },
             archive: {
-                try await IsolatedBackupHelper.run(
-                    .archive, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                    runs: runs, workspace: workspace, source: config, sslSource: ssl, request: request,
-                    output: output, errors: errors
-                )
+                try await BackupArchiveCreator.createWithTimeout(
+                    workspace: workspace, source: config, ssl: ssl, request: request,
+                    maximumBytes: maxArchiveBytes)
             },
             end: {
                 _ = try await CoreSupervisorControl.run(
@@ -54,17 +49,15 @@ enum SupervisorBackupPipeline {
     static func create(
         job: SupervisorJob, slug: String, storage: SupervisorBackupStorage,
         location: SupervisorBackupLocation = .local,
-        coreSocket: URL, image: Image, snapshots: SnapshotManager,
-        kernel: Kernel, initfs: Mount, runs: URL, config: URL, ssl: URL? = nil,
+        coreSocket: URL, image: Image, config: URL, ssl: URL? = nil,
         archiveRequest: Data, validationRequest: Data,
-        maxArchiveBytes: UInt64, output: any Writer, errors: any Writer
+        maxArchiveBytes: UInt64
     ) async throws {
         guard job.kind == .backup, job.state == .running else { throw Error.invalidJob }
         let workspace = try await storage.workspace(job: job.id, slug: slug, location: location)
         let archiveWorkspace = workspace.appendingPathComponent("output", isDirectory: true)
-        try await archive(coreSocket: coreSocket, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                          runs: runs, workspace: archiveWorkspace, config: config, ssl: ssl, request: archiveRequest,
-                          output: output, errors: errors)
+        try await archive(coreSocket: coreSocket, image: image, workspace: archiveWorkspace, config: config,
+                          ssl: ssl, request: archiveRequest, maxArchiveBytes: maxArchiveBytes)
         let seal = try SupervisorRestorePipeline.seal(archiveWorkspace, maximumBytes: maxArchiveBytes)
         guard validationRequest.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
         let request = try JSONDecoder().decode(SupervisorRestorePipeline.ValidationRequest.self, from: validationRequest)

@@ -151,7 +151,7 @@ enum SupervisorRestorePipeline {
                                                                restoreDatabase: restoreDatabase,
                                                                restoreSSL: restoreSSL, separateSSL: true))
         try await IsolatedBackupHelper.run(
-            .restore, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
+            image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
             runs: runs, workspace: candidate, source: validated.directory,
             sslSource: directory.appendingPathComponent("ssl"),
             separateConfiguration: true, request: request,

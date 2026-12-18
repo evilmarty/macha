@@ -1,0 +1,267 @@
+import Darwin
+import Foundation
+
+enum BackupArchiveCreator {
+    enum Error: LocalizedError {
+        case invalidRequest
+        case invalidDirectory
+        case archiveTooLarge
+        case timedOut
+        case writeFailed
+        case cleanup(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidRequest: "Invalid backup archive request."
+            case .invalidDirectory: "Invalid backup archive directory."
+            case .archiveTooLarge: "The backup archive exceeds its maximum size."
+            case .timedOut: "The backup archive timed out."
+            case .writeFailed: "The backup archive could not be written."
+            case .cleanup(let message): "The backup archive could not be cleaned up: \(message)"
+            }
+        }
+    }
+
+    static func createWithTimeout(workspace: URL, source: URL, ssl: URL?, request: Data,
+                                  maximumBytes: UInt64) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                try create(workspace: workspace, source: source, ssl: ssl, request: request,
+                           maximumBytes: maximumBytes)
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(600))
+                throw Error.timedOut
+            }
+            defer { group.cancelAll() }
+            guard try await group.next() != nil else { throw Error.writeFailed }
+        }
+    }
+
+    private struct Request: Decodable {
+        let name: String
+        let slug: String
+        let date: String
+        let extra: [String: SupervisorBackupExtraValue]
+        let password: String?
+        let includeDatabase: Bool
+        let includeSSL: Bool
+
+        enum CodingKeys: String, CodingKey, CaseIterable {
+            case name, slug, date, extra, password
+            case includeDatabase = "include_database"
+            case includeSSL = "include_ssl"
+        }
+
+        init(from decoder: any Decoder) throws {
+            let all = try decoder.container(keyedBy: AnyKey.self)
+            guard Set(all.allKeys.map(\.stringValue)) == Set(CodingKeys.allCases.map(\.rawValue)) else {
+                throw Error.invalidRequest
+            }
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            name = try values.decode(String.self, forKey: .name)
+            slug = try values.decode(String.self, forKey: .slug)
+            date = try values.decode(String.self, forKey: .date)
+            extra = try values.decode([String: SupervisorBackupExtraValue].self, forKey: .extra)
+            password = try values.decodeIfPresent(String.self, forKey: .password)
+            includeDatabase = try values.decode(Bool.self, forKey: .includeDatabase)
+            includeSSL = try values.decode(Bool.self, forKey: .includeSSL)
+            guard !name.isEmpty, !date.isEmpty, slug.utf8.count == 8,
+                  slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                throw Error.invalidRequest
+            }
+        }
+    }
+
+    private struct AnyKey: CodingKey {
+        let stringValue: String
+        let intValue: Int?
+        init?(stringValue: String) { self.stringValue = stringValue; intValue = nil }
+        init?(intValue: Int) { self.stringValue = String(intValue); self.intValue = intValue }
+    }
+
+    static func create(workspace: URL, source: URL, ssl: URL?, request: Data,
+                       maximumBytes: UInt64) throws {
+        guard request.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
+        let input = try JSONDecoder().decode(Request.self, from: request)
+        let outputPath = workspace.resolvingSymlinksInPath().standardizedFileURL.path
+        let sourcePath = source.resolvingSymlinksInPath().standardizedFileURL.path
+        guard disjoint(outputPath, sourcePath) else { throw Error.invalidDirectory }
+        if input.includeSSL, let ssl {
+            let sslPath = ssl.resolvingSymlinksInPath().standardizedFileURL.path
+            guard disjoint(sslPath, sourcePath), disjoint(sslPath, outputPath) else { throw Error.invalidDirectory }
+        }
+        let outputDirectory = try openDirectory(workspace)
+        defer { close(outputDirectory) }
+        let sourceDirectory = try openDirectory(source)
+        defer { close(sourceDirectory) }
+        let sslDirectory: Int32?
+        if input.includeSSL {
+            if let ssl {
+                sslDirectory = try openDirectory(ssl)
+            } else {
+                let fd = openat(sourceDirectory, ".macha-ssl", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                guard fd >= 0 else { throw posix() }
+                sslDirectory = fd
+            }
+        } else {
+            sslDirectory = nil
+        }
+        defer { if let sslDirectory { close(sslDirectory) } }
+        let fd = openat(outputDirectory, "archive.tar", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw posix() }
+        defer { close(fd) }
+        do {
+            let output = Output(fd: fd, limit: maximumBytes)
+            let metadata: [String: Any] = [
+                "compressed": true, "date": input.date,
+                "extra": input.extra.mapValues { value -> Any in
+                    switch value {
+                    case .string(let value): value
+                    case .boolean(let value): value
+                    }
+                },
+                "folders": input.includeSSL ? ["ssl"] : [],
+                "homeassistant": ["exclude_database": !input.includeDatabase,
+                                  "version": MachaRuntime.supervisedCoreVersion],
+                "name": input.name, "protected": input.password != nil, "slug": input.slug,
+                "type": "partial", "version": 2
+            ]
+            let document = try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys])
+            try output.member(name: "./backup.json", bytes: document)
+            try output.component(name: "./homeassistant.tar.gz", password: input.password) { writer in
+                try BackupArchiveSource.add(directory: sourceDirectory, name: "data",
+                                            excludeDatabase: !input.includeDatabase,
+                                            excludeConfigurationPaths: true, to: writer)
+            }
+            if let sslDirectory {
+                try output.component(name: "./ssl.tar.gz", password: input.password) { writer in
+                    try BackupArchiveSource.add(directory: sslDirectory, name: ".", excludeDatabase: false,
+                                                excludeConfigurationPaths: false, to: writer)
+                }
+            }
+            try output.write(Data(repeating: 0, count: 1024))
+            guard fsync(fd) == 0, fsync(outputDirectory) == 0 else { throw posix() }
+        } catch {
+            let original = error
+            guard unlinkat(outputDirectory, "archive.tar", 0) == 0, fsync(outputDirectory) == 0 else {
+                throw Error.cleanup("\(original.localizedDescription); \(posix().localizedDescription)")
+            }
+            throw original
+        }
+    }
+
+    final class Output {
+        let fd: Int32
+        let limit: UInt64
+        var offset: UInt64 = 0
+
+        init(fd: Int32, limit: UInt64) { self.fd = fd; self.limit = limit }
+
+        func write(_ data: Data) throws {
+            try Task.checkCancellation()
+            let (end, overflow) = offset.addingReportingOverflow(UInt64(data.count))
+            guard !overflow, end <= limit, end <= UInt64(Int64.max) else { throw Error.archiveTooLarge }
+            try writeAt(data, position: offset)
+            offset = end
+        }
+
+        func writeAt(_ data: Data, position: UInt64) throws {
+            try data.withUnsafeBytes { bytes in
+                var written = 0
+                while written < bytes.count {
+                    try Task.checkCancellation()
+                    let count = pwrite(fd, bytes.baseAddress!.advanced(by: written), bytes.count - written,
+                                       off_t(position) + off_t(written))
+                    if count < 0 && errno == EINTR { continue }
+                    if count < 0 { throw posix() }
+                    guard count > 0 else { throw Error.writeFailed }
+                    written += count
+                }
+            }
+        }
+
+        func member(name: String, bytes: Data) throws {
+            try write(header(name: name, size: UInt64(bytes.count)))
+            try write(bytes)
+            try padding(bytes.count)
+        }
+
+        func component(name: String, password: String?, contents: (BackupTarWriter) throws -> Void) throws {
+            let headerPosition = offset
+            try write(header(name: name, size: 0))
+            let start = offset
+            let encryptor: SecureTarWriter?
+            if let password {
+                encryptor = try SecureTarWriter(password: password, write: write) { size in
+                    var bigEndian = size.bigEndian
+                    try withUnsafeBytes(of: &bigEndian) { try self.writeAt(Data($0), position: start + 16) }
+                }
+            } else {
+                encryptor = nil
+            }
+            let writer = try BackupTarWriter { bytes in
+                if let encryptor { try encryptor.append(bytes) } else { try self.write(bytes) }
+            }
+            try contents(writer)
+            try writer.finish()
+            try encryptor?.finish()
+            let size = offset - start
+            try writeAt(header(name: name, size: size), position: headerPosition)
+            try padding(Int(size % 512))
+        }
+
+        func padding(_ size: Int) throws {
+            let padding = (512 - size % 512) % 512
+            if padding > 0 { try write(Data(repeating: 0, count: padding)) }
+        }
+
+        func header(name: String, size: UInt64) throws -> Data {
+            guard name.utf8.count < 100 else { throw Error.writeFailed }
+            var bytes = [UInt8](repeating: 0, count: 512)
+            bytes.replaceSubrange(0..<name.utf8.count, with: name.utf8)
+            func octal(_ value: UInt64, _ range: Range<Int>) throws {
+                let text = String(value, radix: 8)
+                guard text.count < range.count else { throw Error.writeFailed }
+                let field = String(repeating: "0", count: range.count - 1 - text.count) + text + "\0"
+                bytes.replaceSubrange(range, with: field.utf8)
+            }
+            try octal(0o600, 100..<108)
+            try octal(0, 108..<116)
+            try octal(0, 116..<124)
+            if size < 0o100000000000 {
+                try octal(size, 124..<136)
+            } else {
+                var number = size
+                for index in (124..<136).reversed() { bytes[index] = UInt8(truncatingIfNeeded: number); number >>= 8 }
+                bytes[124] |= 0x80
+            }
+            try octal(UInt64(Date().timeIntervalSince1970), 136..<148)
+            bytes.replaceSubrange(148..<156, with: repeatElement(32, count: 8))
+            bytes[156] = 48
+            bytes.replaceSubrange(257..<265, with: Array("ustar\0".utf8) + Array("00".utf8))
+            let checksum = bytes.reduce(UInt64(0)) { $0 + UInt64($1) }
+            try octal(checksum, 148..<156)
+            return Data(bytes)
+        }
+    }
+
+    private static func openDirectory(_ url: URL) throws -> Int32 {
+        let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw posix() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o077 == 0 else {
+            close(fd)
+            throw Error.invalidDirectory
+        }
+        return fd
+    }
+
+    private static func disjoint(_ first: String, _ second: String) -> Bool {
+        first != second && !first.hasPrefix(second + "/") && !second.hasPrefix(first + "/")
+    }
+
+    private static func posix() -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+}

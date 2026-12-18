@@ -29,28 +29,11 @@ enum ArchiveHelper {
         }
     }
 
-    static func source() throws -> String {
-        try source(named: "ArchiveHelper")
-    }
-
     static func restoreSource() throws -> String {
-        try source(named: "RestoreHelper")
-    }
-
-    private static func source(named name: String) throws -> String {
-        guard let url = Bundle.module.url(forResource: name, withExtension: "py") else {
+        guard let url = Bundle.module.url(forResource: "RestoreHelper", withExtension: "py") else {
             throw CocoaError(.fileNoSuchFile)
         }
         return try String(contentsOf: url, encoding: .utf8)
-    }
-
-    // The caller must launch this in a separate guest created from the checked image,
-    // with a read-only live configuration mount and a private output mount.
-    // The caller must bracket this process with Core's backup hooks.
-    static func process(imageDigest: String, request: Data,
-                        output: any Writer, errors: any Writer) throws -> LinuxProcessConfiguration {
-        try process(imageDigest: imageDigest, request: request, output: output, errors: errors,
-                    source: source())
     }
 
     // The candidate is isolated and writable; the already validated archive

@@ -102,6 +102,103 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         }
     }
 
+    func testDisposableSupervisedBackupLifecycle() async throws {
+        guard let parent = ProcessInfo.processInfo.environment["MACHA_APP_VM_TEST_DIR"],
+              let assets = ProcessInfo.processInfo.environment["MACHA_SUPERVISED_ASSETS_DIR"] else {
+            throw XCTSkip("Set MACHA_APP_VM_TEST_DIR and MACHA_SUPERVISED_ASSETS_DIR to run this test.")
+        }
+        let directory = URL(fileURLWithPath: parent, isDirectory: true)
+            .appendingPathComponent("backup-lifecycle", isDirectory: true)
+        guard mkdir(directory.path, 0o700) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        var safeToRemove = true
+        defer { if safeToRemove { try? FileManager.default.removeItem(at: directory) } }
+        try Self.copyDisposableAssets(from: URL(fileURLWithPath: assets, isDirectory: true), to: directory)
+        guard try SupervisorSetup.prepare(directory: directory) == .initialize else {
+            throw SupervisorSetupError.invalidState
+        }
+        try SupervisorSetup.prepareConfiguration(directory: directory)
+        let storage = directory.appendingPathComponent("config/.storage")
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let selection = """
+        {"version":1,"minor_version":9,"key":"backup","data":{"backups":[],"config":{
+          "agents":{},"automatic_backups_configured":false,
+          "create_backup":{"agent_ids":["hassio.local"],"include_addons":null,"include_all_addons":false,
+                           "include_database":true,"include_folders":null,"name":null,"password":null},
+          "last_attempted_automatic_backup":null,"last_completed_automatic_backup":null,
+          "last_completed_automatic_backup_size":null,"retention":{"copies":null,"days":null},
+          "schedule":{"days":[],"recurrence":"never","time":null}
+        }}}
+        """
+        try Data(selection.utf8).write(to: storage.appendingPathComponent("backup"))
+        try SupervisorSetup.finish(directory: directory)
+        let runtime = try MachaRuntime(directory: directory, supervisedActivation: true, hostPortOverride: 18123)
+        safeToRemove = false
+        do {
+            _ = try await runtime.start(report: { _ in })
+            var ready = false
+            for _ in 0..<90 {
+                if let (_, response) = try? await URLSession.shared.data(
+                    from: URL(string: "http://127.0.0.1:18123/api/onboarding")!
+                ), (response as? HTTPURLResponse)?.statusCode == 200 {
+                    ready = true
+                    break
+                }
+                try await Task.sleep(for: .seconds(1))
+            }
+            guard ready else { throw RuntimeError.startup("Disposable Core did not become ready") }
+            let router = try await runtime.supervisorRouterForTesting()
+            _ = try await CoreSupervisorControl.run(
+                socket: runtime.supervisorCoreSocketForTesting(), imageDigest: ArchiveHelper.supportedImageDigest,
+                request: Data(#"{"operation":"wait_running"}"#.utf8), timeoutSeconds: 180)
+            let body = Data("""
+            {"name":"Fixture","password":"fixture-password","compressed":true,"background":true,
+             "homeassistant":true,"folders":["ssl"],"location":[".local"]}
+            """.utf8)
+            let started = await router.response(to: SupervisorHTTPRequest(
+                method: "POST", target: "/backups/new/partial", range: nil, body: body))
+            guard started.status == 200, case .data(let startedData) = started.body,
+                  let envelope = try JSONSerialization.jsonObject(with: startedData) as? [String: Any],
+                  let values = envelope["data"] as? [String: Any], let id = values["job_id"] as? String else {
+                throw RuntimeError.startup("Backup job could not be started")
+            }
+            var finished: [String: Any]?
+            for _ in 0..<120 {
+                let result = await router.response(to: SupervisorHTTPRequest(
+                    method: "GET", target: "/jobs/" + id.replacingOccurrences(of: "-", with: ""),
+                    range: nil, body: Data()))
+                if case .data(let bytes) = result.body,
+                   let envelope = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                   let job = envelope["data"] as? [String: Any], job["done"] as? Bool == true {
+                    finished = job
+                    break
+                }
+                try await Task.sleep(for: .seconds(1))
+            }
+            let job = try XCTUnwrap(finished)
+            XCTAssertEqual((job["errors"] as? [Any])?.count, 0)
+            let slug = try XCTUnwrap(job["reference"] as? String)
+            let listing = await router.response(to: SupervisorHTTPRequest(
+                method: "GET", target: "/backups/\(slug)/info", range: nil, body: Data()))
+            XCTAssertEqual(listing.status, 200)
+            try await Self.stopWhenAvailable(runtime)
+            safeToRemove = true
+        } catch {
+            let original = error
+            do {
+                try await Self.stopWhenAvailable(runtime)
+                let boot = try SupervisorGuestFence.currentBoot()
+                let fence = SupervisorGuestFence(directory: directory, boot: boot)
+                safeToRemove = try fence.inspect() == .clear
+            } catch {
+                throw RuntimeError.cleanup("\(original.localizedDescription); test cleanup failed: \(error.localizedDescription)")
+            }
+            throw original
+        }
+    }
+
     func testExampleRepositoryAndAppLifecycle() async throws {
         guard ProcessInfo.processInfo.environment["MACHA_EXAMPLE_VM_TEST"] == "1" else {
             throw XCTSkip("Set MACHA_EXAMPLE_VM_TEST=1 to test the real example repository and app.")
@@ -751,6 +848,14 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                                                     attributes: [.posixPermissions: 0o700])
         }
         try Data("default_config:\n".utf8).write(to: config.appendingPathComponent("configuration.yaml"))
+        var state: UInt32 = 0x12345678
+        let large = Data((0..<1_100_000).map { _ in
+            state ^= state << 13
+            state ^= state >> 17
+            state ^= state << 5
+            return UInt8(truncatingIfNeeded: state)
+        })
+        try large.write(to: config.appendingPathComponent("fixture-密碼.bin"))
         try Data("fixture certificate".utf8).write(to: ssl.appendingPathComponent("cert.pem"))
         let store = try ImageStore(path: directory.appendingPathComponent("images"))
         let reference = "ghcr.io/home-assistant/home-assistant@\(ArchiveHelper.supportedImageDigest)"
@@ -777,35 +882,35 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                     "extra": [:] as [String: String], "password": password as Any? ?? NSNull(),
                     "include_database": false, "include_ssl": true
                 ])
-                try await IsolatedBackupHelper.run(
-                    .archive, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                    runs: runs, workspace: work, source: config, sslSource: ssl,
-                    request: request, output: Console(), errors: Console()
-                )
+                try await BackupArchiveCreator.createWithTimeout(
+                    workspace: work, source: config, ssl: ssl, request: request,
+                    maximumBytes: 32 * 1024 * 1024)
                 let inspection = try SupervisorBackupMetadataInspector.inspect(
                     workspace: work, maxArchiveBytes: 32 * 1024 * 1024)
                 XCTAssertEqual(inspection.metadata.slug, "12345678")
                 XCTAssertEqual(inspection.metadata.folders, ["ssl"])
                 let validated = try BackupArchiveValidator.validate(
-                    workspace: work, seal: inspection.seal, password: password, maxEntries: 1000, maxBytes: 1_000_000)
+                    workspace: work, seal: inspection.seal, password: password, maxEntries: 1000, maxBytes: 4_000_000)
                 XCTAssertEqual(validated.slug, "12345678")
                 XCTAssertTrue(validated.sslPresent)
                 let job = SupervisorJob(id: UUID(), kind: .restore, created: Date(), version: 1,
                                         state: .running, reference: nil, error: nil)
                 _ = try await SupervisorRestorePipeline.validate(
                     job: job, slug: "12345678", image: image, archive: work, password: password,
-                    maxEntries: 1000, maxBytes: 1_000_000, maxArchiveBytes: 32 * 1024 * 1024)
+                    maxEntries: 1000, maxBytes: 4_000_000, maxArchiveBytes: 32 * 1024 * 1024)
                 let restore = try JSONSerialization.data(withJSONObject: [
                     "password": password as Any? ?? NSNull(), "restore_database": false,
                     "restore_ssl": true, "separate_ssl": true
                 ])
                 try await IsolatedBackupHelper.run(
-                    .restore, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
+                    image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
                     runs: runs, workspace: candidate, source: work, sslSource: ssl,
                     separateConfiguration: true, request: restore, output: Console(), errors: Console()
                 )
                 XCTAssertEqual(try Data(contentsOf: candidate.appendingPathComponent("homeassistant/configuration.yaml")),
                                Data("default_config:\n".utf8))
+                XCTAssertEqual(try Data(contentsOf: candidate.appendingPathComponent("homeassistant/fixture-密碼.bin")),
+                               large)
                 XCTAssertEqual(try Data(contentsOf: candidate.appendingPathComponent(".macha-ssl/cert.pem")),
                                Data("fixture certificate".utf8))
                 XCTAssertFalse(FileManager.default.fileExists(

@@ -19,23 +19,17 @@ enum IsolatedBackupHelperError: LocalizedError {
 }
 
 enum IsolatedBackupHelper {
-    enum Operation {
-        case archive
-        case restore
-    }
-
     // The caller must keep mount paths private and stable until this returns.
-    // Restore archives must be immutable; backup reads live data.
+    // Restore archives must be immutable.
     static func run(
-        _ operation: Operation, image: Image, snapshots: SnapshotManager,
+        image: Image, snapshots: SnapshotManager,
         kernel: Kernel, initfs: Mount, runs: URL, workspace: URL, source: URL?,
         sslSource: URL? = nil, separateConfiguration: Bool = false,
         request: Data, output: any Writer, errors: any Writer
     ) async throws {
-        try validateMounts(operation, runs: runs, workspace: workspace, source: source)
-        guard !separateConfiguration || operation == .restore else { throw IsolatedBackupHelperError.invalidMounts }
+        try validateMounts(runs: runs, workspace: workspace, source: source)
         if let sslSource {
-            guard operation == .restore || operation == .archive, let source else {
+            guard let source else {
                 throw IsolatedBackupHelperError.invalidMounts
             }
             try checkPrivateDirectory(sslSource)
@@ -47,26 +41,11 @@ enum IsolatedBackupHelper {
                   disjoint(sslPath, runsPath) else { throw IsolatedBackupHelperError.invalidMounts }
         }
         let imageDigest = try await image.descriptor(for: .current).digest
-        var process: LinuxProcessConfiguration
-        switch operation {
-        case .archive:
-            process = try ArchiveHelper.process(imageDigest: imageDigest, request: request,
-                                                output: output, errors: errors)
-        case .restore:
-            process = try ArchiveHelper.restoreProcess(imageDigest: imageDigest, request: request,
+        let process = try ArchiveHelper.restoreProcess(imageDigest: imageDigest, request: request,
                                                         output: output, errors: errors)
-        }
-        if operation == .archive, sslSource != nil {
-            process.environmentVariables.append("MACHA_SEPARATE_SSL=1")
-        }
-        let restoreMount: (Mount, String)?
-        if operation == .restore {
-            let parent = Mount.share(source: workspace.deletingLastPathComponent().path,
-                                     destination: "/run/macha-backup-parent")
-            restoreMount = (parent, try parent.tagHash)
-        } else {
-            restoreMount = nil
-        }
+        let parent = Mount.share(source: workspace.deletingLastPathComponent().path,
+                                 destination: "/run/macha-backup-parent")
+        let tag = try parent.tagHash
         try Task.checkCancellation()
         let identifier = UUID()
         let id = "macha-backup-\(identifier.uuidString.lowercased())"
@@ -75,23 +54,19 @@ enum IsolatedBackupHelper {
         let vmm = VZVirtualMachineManager(kernel: kernel, initialFilesystem: initfs)
         var config = LinuxContainer.Configuration()
         config.process = process
-        if let (parent, tag) = restoreMount {
-            config.mounts.append(parent)
-            let candidate = "/run/virtiofs/\(tag)/candidate"
-            if separateConfiguration {
-                try checkPrivateDirectory(workspace.appendingPathComponent("homeassistant"))
-                try checkPrivateDirectory(workspace.appendingPathComponent(".macha-ssl"))
-            }
-            config.mounts.append(.any(type: "none", source: separateConfiguration ? "\(candidate)/homeassistant" : candidate,
-                                      destination: "/run/macha-backup-work", options: ["bind"]))
-            if separateConfiguration {
-                config.mounts.append(.any(type: "none", source: "\(candidate)/.macha-ssl",
-                                          destination: "/run/macha-target-ssl", options: ["bind"]))
-            }
-            config.maskedPaths.append("/run/macha-backup-parent")
-        } else {
-            config.mounts.append(.share(source: workspace.path, destination: "/run/macha-backup-work"))
+        config.mounts.append(parent)
+        let candidate = "/run/virtiofs/\(tag)/candidate"
+        if separateConfiguration {
+            try checkPrivateDirectory(workspace.appendingPathComponent("homeassistant"))
+            try checkPrivateDirectory(workspace.appendingPathComponent(".macha-ssl"))
         }
+        config.mounts.append(.any(type: "none", source: separateConfiguration ? "\(candidate)/homeassistant" : candidate,
+                                  destination: "/run/macha-backup-work", options: ["bind"]))
+        if separateConfiguration {
+            config.mounts.append(.any(type: "none", source: "\(candidate)/.macha-ssl",
+                                      destination: "/run/macha-target-ssl", options: ["bind"]))
+        }
+        config.maskedPaths.append("/run/macha-backup-parent")
         if let source {
             config.mounts.append(.share(source: source.path, destination: "/run/macha-backup-source",
                                         options: ["ro"]))
@@ -161,24 +136,18 @@ enum IsolatedBackupHelper {
         try operationResult.get()
     }
 
-    static func validateMounts(_ operation: Operation, runs: URL, workspace: URL, source: URL?) throws {
+    static func validateMounts(runs: URL, workspace: URL, source: URL?) throws {
         try checkPrivateDirectory(runs)
         try checkPrivateDirectory(workspace)
         guard source != nil else { throw IsolatedBackupHelperError.invalidMounts }
         let runsPath = runs.resolvingSymlinksInPath().standardizedFileURL.path
-        let workspacePath = workspace.resolvingSymlinksInPath().standardizedFileURL.path
-        let mountPath: String
-        if operation == .restore {
-            let parent = workspace.deletingLastPathComponent()
-            try checkPrivateDirectory(parent)
-            guard workspace.lastPathComponent == "candidate",
-                  try FileManager.default.contentsOfDirectory(atPath: parent.path) == ["candidate"] else {
-                throw IsolatedBackupHelperError.invalidMounts
-            }
-            mountPath = parent.resolvingSymlinksInPath().standardizedFileURL.path
-        } else {
-            mountPath = workspacePath
+        let parent = workspace.deletingLastPathComponent()
+        try checkPrivateDirectory(parent)
+        guard workspace.lastPathComponent == "candidate",
+              try FileManager.default.contentsOfDirectory(atPath: parent.path) == ["candidate"] else {
+            throw IsolatedBackupHelperError.invalidMounts
         }
+        let mountPath = parent.resolvingSymlinksInPath().standardizedFileURL.path
         guard disjoint(runsPath, mountPath) else {
             throw IsolatedBackupHelperError.invalidMounts
         }

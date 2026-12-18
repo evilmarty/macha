@@ -47,12 +47,23 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
     }
 
     func testDisposableSupervisedInstanceMigratesAndRestarts() async throws {
+        try await Self.runDisposableSupervisedInstance(example: false)
+    }
+
+    func testExampleRepositoryAndAppLifecycle() async throws {
+        guard ProcessInfo.processInfo.environment["MACHA_EXAMPLE_VM_TEST"] == "1" else {
+            throw XCTSkip("Set MACHA_EXAMPLE_VM_TEST=1 to test the real example repository and app.")
+        }
+        try await Self.runDisposableSupervisedInstance(example: true)
+    }
+
+    private static func runDisposableSupervisedInstance(example: Bool) async throws {
         guard let parent = ProcessInfo.processInfo.environment["MACHA_APP_VM_TEST_DIR"],
               let assets = ProcessInfo.processInfo.environment["MACHA_SUPERVISED_ASSETS_DIR"] else {
             throw XCTSkip("Set MACHA_APP_VM_TEST_DIR and MACHA_SUPERVISED_ASSETS_DIR to run this test.")
         }
         let directory = URL(fileURLWithPath: parent, isDirectory: true)
-            .appendingPathComponent("core-mapping-validation", isDirectory: true)
+            .appendingPathComponent(example ? "example-app-validation" : "core-mapping-validation", isDirectory: true)
         guard mkdir(directory.path, 0o700) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
@@ -88,6 +99,12 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 atPath: directory.appendingPathComponent("config/homeassistant/configuration.yaml").path))
             XCTAssertFalse(FileManager.default.fileExists(
                 atPath: directory.appendingPathComponent("config/homeassistant/.macha-ssl").path))
+            if example {
+                try await Self.verifyExampleApp(directory: directory)
+                try await Self.stopWhenAvailable(runtime)
+                safeToRemove = true
+                return
+            }
             try await Self.verifyCoreRole(runtime: runtime)
             if ProcessInfo.processInfo.environment["MACHA_GIT_PULL_VM_TEST"] == "1" {
                 try await Self.verifyGitPull(runtime: runtime, directory: directory)
@@ -108,6 +125,141 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 throw RuntimeError.cleanup("\(original.localizedDescription); test cleanup failed: \(error.localizedDescription)")
             }
             throw original
+        }
+    }
+
+    private static func verifyExampleApp(directory: URL) async throws {
+        let base = try XCTUnwrap(URL(string: "http://127.0.0.1:18123/"))
+        var ready = false
+        for _ in 0..<90 {
+            do {
+                let (_, response) = try await URLSession.shared.data(from: base.appendingPathComponent("api/onboarding"))
+                if (response as? HTTPURLResponse)?.statusCode == 200 {
+                    ready = true
+                    break
+                }
+            } catch {
+                // Core's HTTP server may not be listening yet.
+            }
+            try await Task.sleep(for: .seconds(1))
+        }
+        guard ready else { throw RuntimeError.startup("Disposable Core did not become ready") }
+        func post(_ path: String, data: Data, contentType: String) async throws -> [String: Any] {
+            var request = URLRequest(url: base.appendingPathComponent(path))
+            request.httpMethod = "POST"
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+            request.httpBody = data
+            let (body, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let result = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+                throw RuntimeError.startup("Disposable Core authentication failed")
+            }
+            return result
+        }
+        let user = try await post("api/onboarding/users", data: JSONSerialization.data(withJSONObject: [
+            "name": "Example test", "username": "example-test", "password": UUID().uuidString,
+            "client_id": base.absoluteString, "language": "en"
+        ]), contentType: "application/json")
+        let authCode = try XCTUnwrap(user["auth_code"] as? String)
+        var form = URLComponents()
+        form.queryItems = [URLQueryItem(name: "grant_type", value: "authorization_code"),
+                           URLQueryItem(name: "code", value: authCode),
+                           URLQueryItem(name: "client_id", value: base.absoluteString)]
+        let token = try await post("auth/token", data: Data(try XCTUnwrap(form.percentEncodedQuery).utf8),
+                                   contentType: "application/x-www-form-urlencoded")
+        let accessToken = try XCTUnwrap(token["access_token"] as? String)
+        let socket = URLSession.shared.webSocketTask(with: try XCTUnwrap(URL(string: "ws://127.0.0.1:18123/api/websocket")))
+        socket.resume()
+        defer { socket.cancel(with: .goingAway, reason: nil) }
+        func receive() async throws -> [String: Any] {
+            let message = try await socket.receive()
+            let data: Data
+            switch message {
+            case .string(let value): data = Data(value.utf8)
+            case .data(let value): data = value
+            @unknown default: throw RuntimeError.startup("Unexpected Core websocket response")
+            }
+            guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw RuntimeError.startup("Invalid Core websocket response")
+            }
+            return value
+        }
+        func send(_ object: [String: Any]) async throws {
+            let data = try JSONSerialization.data(withJSONObject: object)
+            try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+        }
+        guard try await receive()["type"] as? String == "auth_required" else {
+            throw RuntimeError.startup("Core websocket did not request authentication")
+        }
+        try await send(["type": "auth", "access_token": accessToken])
+        guard try await receive()["type"] as? String == "auth_ok" else {
+            throw RuntimeError.startup("Core websocket authentication failed")
+        }
+        var id = 0
+        func request(_ path: String, method: String = "get", body: [String: Any] = [:]) async throws -> [String: Any] {
+            id += 1
+            try await send(["id": id, "type": "supervisor/api", "endpoint": path,
+                            "method": method, "data": body, "timeout": NSNull()])
+            let response = try await receive()
+            guard response["id"] as? Int == id, response["success"] as? Bool == true,
+                  let result = response["result"] as? [String: Any] else {
+                throw RuntimeError.startup("Home Assistant rejected example app request \(path)")
+            }
+            return result
+        }
+        let repository = try await request("/store/repositories", method: "post", body: [
+            "repository": "https://github.com/home-assistant/apps-example"
+        ])
+        let repositorySlug = try XCTUnwrap(repository["slug"] as? String)
+        let slug = "\(repositorySlug)_example"
+        let catalog = try await request("/store/addons")
+        let listed = try XCTUnwrap(catalog["addons"] as? [[String: Any]])
+        XCTAssertTrue(listed.contains { $0["slug"] as? String == slug })
+        _ = try await request("/store/addons/\(slug)/install", method: "post")
+        id += 1
+        try await send(["id": id, "type": "supervisor/ingress/info", "slug": slug])
+        let typedInfo = try await receive()
+        guard typedInfo["id"] as? Int == id, typedInfo["success"] as? Bool == true else {
+            throw RuntimeError.startup("Home Assistant could not decode example app details")
+        }
+        let validation = try await request("/addons/\(slug)/options/validate", method: "post",
+                                           body: ["message": "Example integration test"])
+        XCTAssertEqual(validation["valid"] as? Bool, true)
+        _ = try await request("/addons/\(slug)/options", method: "post",
+                              body: ["options": ["message": "Example integration test"]])
+        _ = try await request("/addons/\(slug)/start", method: "post")
+        let started = try await request("/addons/\(slug)/info")
+        XCTAssertEqual(started["state"] as? String, "started")
+        let output = directory.appendingPathComponent("share/example_app_output.txt")
+        for _ in 0..<90 {
+            if FileManager.default.fileExists(atPath: output.path) { break }
+            try await Task.sleep(for: .seconds(1))
+        }
+        XCTAssertEqual(try String(contentsOf: output, encoding: .utf8), "All done!\n")
+        var logRequest = URLRequest(url: base.appendingPathComponent("api/hassio/addons/\(slug)/logs"))
+        logRequest.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (logData, logResponse) = try await URLSession.shared.data(for: logRequest)
+        XCTAssertEqual((logResponse as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertTrue(String(decoding: logData, as: UTF8.self).contains("Example integration test"))
+        _ = try await request("/addons/\(slug)/restart", method: "post")
+        _ = try await request("/addons/\(slug)/stop", method: "post")
+        let stopped = try await request("/addons/\(slug)/info")
+        XCTAssertEqual(stopped["state"] as? String, "stopped")
+        _ = try await request("/addons/\(slug)/start", method: "post")
+        _ = try await request("/addons/\(slug)/uninstall", method: "post")
+        let installed = try await request("/addons")
+        XCTAssertFalse((try XCTUnwrap(installed["addons"] as? [[String: Any]])).contains {
+            $0["slug"] as? String == slug
+        })
+        _ = try await request("/store/repositories/\(repositorySlug)", method: "delete")
+        let repositories = try await request("/store")
+        XCTAssertFalse((try XCTUnwrap(repositories["repositories"] as? [[String: Any]])).contains {
+            $0["slug"] as? String == repositorySlug
+        })
+        let supervisorLog = try String(contentsOf: directory.appendingPathComponent("logs/supervisor.log"),
+                                       encoding: .utf8)
+        for operation in ["install", "configuration", "start", "restart", "stop", "removal"] {
+            XCTAssertTrue(supervisorLog.contains("App \(slug) \(operation) completed."), operation)
         }
     }
 

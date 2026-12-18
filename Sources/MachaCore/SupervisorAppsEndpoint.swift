@@ -924,6 +924,8 @@ actor SupervisorAppsEndpoint {
     }
 
     private func validDelete(_ request: SupervisorHTTPRequest) -> Bool {
-        request.method == "DELETE" && request.range == nil && request.body.isEmpty && request.upload == nil
+        let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
+        return request.method == "DELETE" && request.range == nil &&
+            (request.body.isEmpty || emptyObject) && request.upload == nil
     }
 }

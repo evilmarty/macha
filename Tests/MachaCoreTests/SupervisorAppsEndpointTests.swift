@@ -248,6 +248,20 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         }
     }
 
+    func testRepositoryDeletionAcceptsEmptyJSONFromHomeAssistant() async throws {
+        let endpoint = try makeEndpoint()
+        for body in ["", "{}"] {
+            let response = await endpoint.response(to: request(
+                "/store/repositories/12345678", method: "DELETE", body: body
+            ))
+            XCTAssertEqual(response.status, 404)
+        }
+        let invalid = await endpoint.response(to: request(
+            "/store/repositories/12345678", method: "DELETE", body: #"{"unexpected":true}"#
+        ))
+        XCTAssertEqual(invalid.status, 400)
+    }
+
     func testRouterDispatchesAppRoutesToCatalog() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

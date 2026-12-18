@@ -66,13 +66,12 @@ enum SupervisorBackupPipeline {
                           runs: runs, workspace: archiveWorkspace, config: config, ssl: ssl, request: archiveRequest,
                           output: output, errors: errors)
         let seal = try SupervisorRestorePipeline.seal(archiveWorkspace, maximumBytes: maxArchiveBytes)
-        let validationOutput = ArchiveHelper.ValidationOutput()
-        try await IsolatedBackupHelper.run(
-            .validate, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
-            workspace: archiveWorkspace, source: nil, request: validationRequest,
-            output: validationOutput, errors: errors
-        )
-        guard try JSONDecoder().decode(ValidationResult.self, from: validationOutput.data()).slug == slug else {
+        guard validationRequest.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
+        let request = try JSONDecoder().decode(SupervisorRestorePipeline.ValidationRequest.self, from: validationRequest)
+        let result = try await BackupArchiveValidator.validateWithTimeout(
+            workspace: archiveWorkspace, seal: seal, password: request.password,
+            maxEntries: request.maxEntries, maxBytes: request.maxBytes)
+        guard result.slug == slug else {
             throw Error.invalidValidationResult
         }
         let inspection = try SupervisorBackupMetadataInspector.inspect(
@@ -84,9 +83,4 @@ enum SupervisorBackupPipeline {
         try await storage.publishInspected(job: job.id, provisional: slug, location: location,
                                            inspection: inspection, maxArchiveBytes: maxArchiveBytes)
     }
-
-    private struct ValidationResult: Decodable {
-        let slug: String
-    }
-
 }

@@ -3,6 +3,16 @@ import XCTest
 @testable import MachaCore
 
 final class SupervisorRestorePipelineTests: XCTestCase {
+    func testBackupValidationRequestRetainsPasswordAndLimits() throws {
+        for password in [nil, "", "test-密碼"] as [String?] {
+            let input = try SupervisorRestorePipeline.validationInput(password: password, maxEntries: 23, maxBytes: 456)
+            let decoded = try JSONDecoder().decode(SupervisorRestorePipeline.ValidationRequest.self, from: input)
+            XCTAssertEqual(decoded.password, password)
+            XCTAssertEqual(decoded.maxEntries, 23)
+            XCTAssertEqual(decoded.maxBytes, 456)
+        }
+    }
+
     func testSealDetectsChangedContentsAndReplacedArchive() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

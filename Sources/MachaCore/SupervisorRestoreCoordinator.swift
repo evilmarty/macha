@@ -31,9 +31,7 @@ actor SupervisorRestoreCoordinator {
             validate: { job in
                 try await SupervisorRestorePipeline.stageAndValidate(
                     job: job, slug: slug, options: options, storage: storage, image: image,
-                    snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
-                    maxEntries: maxEntries, maxBytes: maxBytes, maxArchiveBytes: maxArchiveBytes,
-                    errors: errors
+                    maxEntries: maxEntries, maxBytes: maxBytes, maxArchiveBytes: maxArchiveBytes
                 )
             },
             stopCore: stopCore,

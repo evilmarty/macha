@@ -73,7 +73,9 @@ installations. Logs may contain sensitive information.
 New installations can create, download, upload, and restore Home Assistant
 backups. Backups read live configuration between Home Assistant's backup hooks;
 they are not point-in-time filesystem snapshots. Restoring stops and restarts
-Core. Native Home Assistant restores may discard extended attributes and
+Core. Backup validation runs on the host without writing decrypted contents to
+disk and bounds archive metadata in memory. Legacy SecureTar v1/v2 encryption
+is not authenticated. Native Home Assistant restores may discard extended attributes and
 symbolic links; backups accept only relative links to existing files within
 their source and reject other links. Temporary cloud-transfer copies expire
 after 48 hours.

@@ -56,9 +56,8 @@ enum SupervisorRestorePipeline {
 
     static func stageAndValidate(
         job: SupervisorJob, slug: String, options: SupervisorRestoreRequest,
-        storage: SupervisorBackupStorage, image: Image, snapshots: SnapshotManager,
-        kernel: Kernel, initfs: Mount, runs: URL, maxEntries: Int, maxBytes: Int64,
-        maxArchiveBytes: UInt64, errors: any Writer
+        storage: SupervisorBackupStorage, image: Image, maxEntries: Int, maxBytes: Int64,
+        maxArchiveBytes: UInt64
     ) async throws -> PreparedArchive {
         let stored = try await storage.metadata(slug: slug, location: options.location)
         let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: stored.document)
@@ -80,10 +79,9 @@ enum SupervisorRestorePipeline {
                 throw Error.changedArchive
             }
             let archive = try await validate(
-                job: job, slug: slug, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                runs: runs, archive: output,
+                job: job, slug: slug, image: image, archive: output,
                 password: options.password, maxEntries: maxEntries, maxBytes: maxBytes,
-                maxArchiveBytes: maxArchiveBytes, errors: errors
+                maxArchiveBytes: maxArchiveBytes
             )
             guard archive.seal == inspection.seal else { throw Error.changedArchive }
             let restoreDatabase = metadata.homeassistant.excludeDatabase == false
@@ -108,25 +106,22 @@ enum SupervisorRestorePipeline {
     // The caller must persist the job and keep the private archive workspace
     // unchanged and exclusively owned until restore or recovery finishes.
     static func validate(
-        job: SupervisorJob, slug: String, image: Image, snapshots: SnapshotManager,
-        kernel: Kernel, initfs: Mount, runs: URL, archive: URL, password: String?,
-        maxEntries: Int, maxBytes: Int64, maxArchiveBytes: UInt64, errors: any Writer
+        job: SupervisorJob, slug: String, image: Image, archive: URL, password: String?,
+        maxEntries: Int, maxBytes: Int64, maxArchiveBytes: UInt64
     ) async throws -> ValidatedArchive {
         guard job.kind == .restore, job.state == .running else { throw Error.invalidJob }
         guard maxEntries > 0, maxBytes >= 0, maxArchiveBytes > 0 else { throw Error.invalidLimits }
         let before = try seal(archive, maximumBytes: maxArchiveBytes)
-        let output = ArchiveHelper.ValidationOutput()
         let request = try validationInput(password: password, maxEntries: maxEntries, maxBytes: maxBytes)
-        try await IsolatedBackupHelper.run(
-            .validate, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-            runs: runs, workspace: archive, source: nil, request: request, output: output, errors: errors
-        )
-        let result = try JSONDecoder().decode(ValidationResult.self, from: output.data())
+        guard request.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
+        let imageDigest = try await image.descriptor(for: .current).digest
+        guard imageDigest == ArchiveHelper.supportedImageDigest else { throw ArchiveHelper.Error.unsupportedImage }
+        let result = try await BackupArchiveValidator.validateWithTimeout(
+            workspace: archive, seal: before, password: password, maxEntries: maxEntries, maxBytes: maxBytes)
         guard result.slug == slug else {
             throw Error.unexpectedBackup
         }
         guard try seal(archive, maximumBytes: maxArchiveBytes) == before else { throw Error.changedArchive }
-        let imageDigest = try await image.descriptor(for: .current).digest
         return ValidatedArchive(job: job.id, imageDigest: imageDigest, directory: archive,
                                 password: password, maxArchiveBytes: maxArchiveBytes,
                                 databasePresent: result.databasePresent, sslPresent: result.sslPresent, seal: before)
@@ -170,7 +165,7 @@ enum SupervisorRestorePipeline {
         try journal.commit(job: job.id)
     }
 
-    private struct ValidationRequest: Encodable {
+    struct ValidationRequest: Codable {
         let password: String?
         let maxEntries: Int
         let maxBytes: Int64
@@ -214,18 +209,6 @@ enum SupervisorRestorePipeline {
             try container.encode(restoreDatabase, forKey: .restoreDatabase)
             try container.encode(restoreSSL, forKey: .restoreSSL)
             try container.encode(separateSSL, forKey: .separateSSL)
-        }
-    }
-
-    private struct ValidationResult: Decodable {
-        let slug: String
-        let databasePresent: Bool
-        let sslPresent: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case slug
-            case databasePresent = "database_present"
-            case sslPresent = "ssl_present"
         }
     }
 

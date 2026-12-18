@@ -29,37 +29,8 @@ enum ArchiveHelper {
         }
     }
 
-    final class ValidationOutput: Writer, @unchecked Sendable {
-        private let lock = NSLock()
-        private let maximumSize: Int
-        private var value = Data()
-
-        init(maximumSize: Int = 4096) {
-            self.maximumSize = maximumSize
-        }
-
-        func write(_ data: Data) throws {
-            lock.lock()
-            defer { lock.unlock() }
-            guard data.count <= maximumSize - value.count else { throw Error.validationOutputTooLarge }
-            value.append(data)
-        }
-
-        func close() throws {}
-
-        func data() -> Data {
-            lock.lock()
-            defer { lock.unlock() }
-            return value
-        }
-    }
-
     static func source() throws -> String {
         try source(named: "ArchiveHelper")
-    }
-
-    static func restoreValidatorSource() throws -> String {
-        try source(named: "RestoreValidator")
     }
 
     static func restoreSource() throws -> String {
@@ -80,13 +51,6 @@ enum ArchiveHelper {
                         output: any Writer, errors: any Writer) throws -> LinuxProcessConfiguration {
         try process(imageDigest: imageDigest, request: request, output: output, errors: errors,
                     source: source())
-    }
-
-    // The archive must be an immutable private per-job mount in a separate guest.
-    static func restoreValidationProcess(imageDigest: String, request: Data,
-                                         output: any Writer, errors: any Writer) throws -> LinuxProcessConfiguration {
-        try process(imageDigest: imageDigest, request: request, output: output, errors: errors,
-                    source: restoreValidatorSource())
     }
 
     // The candidate is isolated and writable; the already validated archive

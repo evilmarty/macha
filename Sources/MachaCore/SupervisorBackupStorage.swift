@@ -144,7 +144,7 @@ actor SupervisorBackupStorage {
         return workURL.appendingPathComponent(name, isDirectory: true)
     }
 
-    // Archive validation and private guest shutdown must complete first.
+    // Archive validation and the archive guest shutdown must complete first.
     // Any failure here leaves the running job for explicit reconciliation.
     func publish(job: UUID, slug: String, location: SupervisorBackupLocation = .local) throws {
         guard !uploadsInFlight.contains(job) else { throw SupervisorBackupStorageError.inUse }

@@ -18,14 +18,8 @@ final class IsolatedBackupHelperTests: XCTestCase {
         XCTAssertNoThrow(try IsolatedBackupHelper.validateMounts(
             .archive, runs: runs, workspace: workspace, source: source
         ))
-        XCTAssertNoThrow(try IsolatedBackupHelper.validateMounts(
-            .validate, runs: runs, workspace: workspace, source: nil
-        ))
         XCTAssertThrowsError(try IsolatedBackupHelper.validateMounts(
             .archive, runs: runs, workspace: workspace, source: nil
-        ))
-        XCTAssertThrowsError(try IsolatedBackupHelper.validateMounts(
-            .validate, runs: runs, workspace: workspace, source: source
         ))
         XCTAssertThrowsError(try IsolatedBackupHelper.validateMounts(
             .archive, runs: runs, workspace: root, source: source

@@ -21,12 +21,11 @@ enum IsolatedBackupHelperError: LocalizedError {
 enum IsolatedBackupHelper {
     enum Operation {
         case archive
-        case validate
         case restore
     }
 
     // The caller must keep mount paths private and stable until this returns.
-    // Restore and validation archives must be immutable; backup reads live data.
+    // Restore archives must be immutable; backup reads live data.
     static func run(
         _ operation: Operation, image: Image, snapshots: SnapshotManager,
         kernel: Kernel, initfs: Mount, runs: URL, workspace: URL, source: URL?,
@@ -53,9 +52,6 @@ enum IsolatedBackupHelper {
         case .archive:
             process = try ArchiveHelper.process(imageDigest: imageDigest, request: request,
                                                 output: output, errors: errors)
-        case .validate:
-            process = try ArchiveHelper.restoreValidationProcess(imageDigest: imageDigest, request: request,
-                                                                 output: output, errors: errors)
         case .restore:
             process = try ArchiveHelper.restoreProcess(imageDigest: imageDigest, request: request,
                                                         output: output, errors: errors)
@@ -94,8 +90,7 @@ enum IsolatedBackupHelper {
             }
             config.maskedPaths.append("/run/macha-backup-parent")
         } else {
-            config.mounts.append(.share(source: workspace.path, destination: "/run/macha-backup-work",
-                                        options: operation == .validate ? ["ro"] : []))
+            config.mounts.append(.share(source: workspace.path, destination: "/run/macha-backup-work"))
         }
         if let source {
             config.mounts.append(.share(source: source.path, destination: "/run/macha-backup-source",
@@ -169,9 +164,7 @@ enum IsolatedBackupHelper {
     static func validateMounts(_ operation: Operation, runs: URL, workspace: URL, source: URL?) throws {
         try checkPrivateDirectory(runs)
         try checkPrivateDirectory(workspace)
-        guard (operation == .validate) == (source == nil) else {
-            throw IsolatedBackupHelperError.invalidMounts
-        }
+        guard source != nil else { throw IsolatedBackupHelperError.invalidMounts }
         let runsPath = runs.resolvingSymlinksInPath().standardizedFileURL.path
         let workspacePath = workspace.resolvingSymlinksInPath().standardizedFileURL.path
         let mountPath: String

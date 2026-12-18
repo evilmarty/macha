@@ -7,6 +7,7 @@ struct SupervisorRouter: Sendable {
     let status: SupervisorStatusEndpoint?
     let apps: SupervisorAppsEndpoint?
     let coreCheck: SupervisorCoreCheckEndpoint?
+    let coreRestart: SupervisorCoreRestartEndpoint?
     let listings: SupervisorBackupListingEndpoint?
     let createBackup: SupervisorBackupCreateEndpoint?
     let restoreBackup: SupervisorBackupRestoreEndpoint?
@@ -17,6 +18,7 @@ struct SupervisorRouter: Sendable {
          downloads: SupervisorBackupDownloadEndpoint, status: SupervisorStatusEndpoint? = nil,
          apps: SupervisorAppsEndpoint? = nil,
          coreCheck: SupervisorCoreCheckEndpoint? = nil,
+         coreRestart: SupervisorCoreRestartEndpoint? = nil,
          listings: SupervisorBackupListingEndpoint? = nil,
          createBackup: SupervisorBackupCreateEndpoint? = nil,
          restoreBackup: SupervisorBackupRestoreEndpoint? = nil,
@@ -28,6 +30,7 @@ struct SupervisorRouter: Sendable {
         self.status = status
         self.apps = apps
         self.coreCheck = coreCheck
+        self.coreRestart = coreRestart
         self.listings = listings
         self.createBackup = createBackup
         self.restoreBackup = restoreBackup
@@ -50,6 +53,9 @@ struct SupervisorRouter: Sendable {
         case "/core/check":
             guard let coreCheck else { return .error(503, "Supervisor operation is not available") }
             return await coreCheck.response(to: request)
+        case "/core/restart":
+            guard let coreRestart else { return .error(503, "Supervisor operation is not available") }
+            return await coreRestart.response(to: request)
         case "/supervisor/ping", "/supervisor/update", "/supervisor/options", "/core/options",
              "/info", "/core/info", "/supervisor/info", "/os/info", "/host/info", "/network/info",
              "/store", "/addons", "/mounts", "/ingress/panels", "/discovery", "/resolution/info":

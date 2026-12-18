@@ -24,6 +24,7 @@ struct SupervisorBackupService: Sendable {
         directory: URL, config: URL, limits: Limits, output: any Writer, errors: any Writer,
         notify: @escaping @Sendable (SupervisorJob) async throws -> Void,
         checkCore: @escaping SupervisorHTTPTransport.Handler,
+        restartRunningCore: @escaping @Sendable () async throws -> Void,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         finalizeRestore: @escaping @Sendable (SupervisorJob) async throws -> Void,
@@ -45,6 +46,10 @@ struct SupervisorBackupService: Sendable {
             coreCheck: SupervisorCoreCheckEndpoint(check: checkCore, report: { message in
                 do { try log.record(message) }
                 catch { NSLog("macha: unable to write Core check log") }
+            }),
+            coreRestart: SupervisorCoreRestartEndpoint(restart: restartRunningCore, report: { message in
+                do { try log.record(message) }
+                catch { NSLog("macha: unable to write Core restart log") }
             }),
             listings: SupervisorBackupListingEndpoint(storage: storage),
             createBackup: SupervisorBackupCreateEndpoint { options in

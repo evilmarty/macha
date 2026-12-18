@@ -88,6 +88,10 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 atPath: directory.appendingPathComponent("config/homeassistant/configuration.yaml").path))
             XCTAssertFalse(FileManager.default.fileExists(
                 atPath: directory.appendingPathComponent("config/homeassistant/.macha-ssl").path))
+            try await Self.verifyCoreRole(runtime: runtime)
+            if ProcessInfo.processInfo.environment["MACHA_GIT_PULL_VM_TEST"] == "1" {
+                try await Self.verifyGitPull(runtime: runtime, directory: directory)
+            }
             try await Self.stopWhenAvailable(runtime)
             _ = try await runtime.start(report: { _ in })
             try await Self.stopWhenAvailable(runtime)
@@ -104,6 +108,144 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 throw RuntimeError.cleanup("\(original.localizedDescription); test cleanup failed: \(error.localizedDescription)")
             }
             throw original
+        }
+    }
+
+    private static func verifyGitPull(runtime: MachaRuntime, directory: URL) async throws {
+        let (apps, _) = try await runtime.appRuntimeForTesting()
+        let repository = directory.appendingPathComponent("share/repository", isDirectory: true)
+        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
+        func git(_ arguments: [String]) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = ["-C", repository.path] + arguments
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { throw RuntimeError.startup("Git fixture setup failed") }
+        }
+        try git(["init", "--initial-branch=main"])
+        try git(["config", "user.name", "VM test"])
+        try git(["config", "user.email", "vm-test@example.invalid"])
+        let configuration = repository.appendingPathComponent("configuration.yaml")
+        try Data("default_config:\n".utf8).write(to: configuration)
+        try git(["add", "configuration.yaml"])
+        try git(["commit", "-m", "Initial fixture", "-m",
+                 "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"])
+
+        let clone = directory.appendingPathComponent("git-clone", isDirectory: true)
+        let cloneProcess = Process()
+        cloneProcess.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        cloneProcess.arguments = ["clone", "--quiet", "--no-hardlinks", repository.path, clone.path]
+        cloneProcess.standardOutput = FileHandle.nullDevice
+        cloneProcess.standardError = FileHandle.nullDevice
+        try cloneProcess.run()
+        cloneProcess.waitUntilExit()
+        guard cloneProcess.terminationStatus == 0 else { throw RuntimeError.startup("Git fixture clone failed") }
+        let setRemote = Process()
+        setRemote.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        setRemote.arguments = ["-C", clone.path, "remote", "set-url", "origin", "/share/repository"]
+        setRemote.standardOutput = FileHandle.nullDevice
+        setRemote.standardError = FileHandle.nullDevice
+        try setRemote.run()
+        setRemote.waitUntilExit()
+        guard setRemote.terminationStatus == 0 else { throw RuntimeError.startup("Git fixture remote failed") }
+        try Data("default_config:\n".utf8).write(
+            to: directory.appendingPathComponent("config/homeassistant/configuration.yaml"))
+        try FileManager.default.moveItem(at: clone.appendingPathComponent(".git"),
+                                         to: directory.appendingPathComponent("config/homeassistant/.git"))
+
+        let options: [String: Any] = [
+            "repository": "/share/repository", "git_branch": "main", "git_remote": "origin",
+            "auto_restart": true, "restart_ignore": [] as [String], "git_command": "pull", "git_prune": false,
+            "deployment_key": [] as [String], "deployment_user": "", "deployment_password": "",
+            "deployment_key_protocol": "rsa", "repeat": ["active": false, "interval": 300]
+        ]
+        let config: [String: Any] = [
+            "name": "Git Pull", "slug": "git_pull", "description": "Disposable test fixture",
+            "version": "9.1.1", "arch": ["aarch64"], "image": "ghcr.io/home-assistant/app-git-pull",
+            "hassio_api": true, "hassio_role": "homeassistant", "init": false, "map": ["config:rw", "share:ro"],
+            "options": options
+        ]
+        let catalog = directory.appendingPathComponent("apps/repositories/core")
+        try FileManager.default.createDirectory(at: catalog.appendingPathComponent(".git"),
+                                                withIntermediateDirectories: true)
+        let catalogApp = catalog.appendingPathComponent("git_pull")
+        try FileManager.default.createDirectory(at: catalogApp, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: config).write(to: catalogApp.appendingPathComponent("config.json"))
+        let definition = try SupervisorAppDefinition(slug: "core_git_pull", configuration: config)
+        try await apps.prepare(definition)
+        let log = directory.appendingPathComponent("apps/logs/core_git_pull/supervisor.log")
+        func failure(_ text: String) -> RuntimeError {
+            let errors = text.split(separator: "\n").suffix(80).joined(separator: "; ")
+                .replacingOccurrences(of: #"[0-9a-f]{64}"#, with: "<redacted>",
+                                      options: .regularExpression)
+            return .startup("Git Pull did not complete the expected operation: \(errors)")
+        }
+        func runAndWait(for expected: String) async throws {
+            try await apps.start("core_git_pull")
+            for _ in 0..<180 {
+                let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+                let state = try await apps.registry.get("core_git_pull")?.state
+                if state == .interrupted {
+                    guard text.contains(expected) else {
+                        throw failure(text)
+                    }
+                    return
+                }
+                try await Task.sleep(for: .seconds(1))
+            }
+            throw failure((try? String(contentsOf: log, encoding: .utf8)) ?? "")
+        }
+        try await runAndWait(for: "Nothing has changed.")
+        let supervisorLogURL = directory.appendingPathComponent("logs/supervisor.log")
+        let previousLog = try String(contentsOf: supervisorLogURL, encoding: .utf8)
+        try Data("default_config:\n# changed\n".utf8).write(to: configuration)
+        try git(["add", "configuration.yaml"])
+        try git(["commit", "-m", "Update fixture", "-m",
+                 "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"])
+        try await runAndWait(for: "Restart Home-Assistant")
+        let supervisorLog = try String(contentsOf: supervisorLogURL, encoding: .utf8)
+        for event in ["Core configuration check completed.", "Core restart completed."] {
+            guard supervisorLog.components(separatedBy: event).count > previousLog.components(separatedBy: event).count else {
+                throw RuntimeError.startup("Git Pull did not complete \(event)")
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("config/homeassistant/configuration.yaml")),
+                       Data("default_config:\n# changed\n".utf8))
+    }
+
+    private static func verifyCoreRole(runtime: MachaRuntime) async throws {
+        let router = try await runtime.supervisorRouterForTesting()
+        let token = try SupervisorAppGateway.makeToken()
+        let gateway = try await SupervisorAppGateway.start(
+            host: "127.0.0.1", port: 0, guest: "127.0.0.1", token: token,
+            slug: "core_git_pull", supervisorAPI: true, supervisorRole: .homeassistant,
+            handler: { await router.response(to: $0) }
+        )
+        do {
+            let selectedPort = await gateway.port
+            let port = try XCTUnwrap(selectedPort)
+            for path in ["/core/check", "/core/restart"] {
+                var response: HTTPURLResponse?
+                for attempt in 0..<40 {
+                    var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)\(path)")))
+                    request.httpMethod = "POST"
+                    request.timeoutInterval = 240
+                    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                    let (_, result) = try await URLSession.shared.data(for: request)
+                    response = result as? HTTPURLResponse
+                    if response?.statusCode != 409 { break }
+                    if attempt == 39 { break }
+                    try await Task.sleep(for: .milliseconds(250))
+                }
+                XCTAssertEqual(response?.statusCode, 200, path)
+            }
+            try await gateway.stop()
+        } catch {
+            try await gateway.stop()
+            throw error
         }
     }
 
@@ -236,7 +378,8 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 store: store, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
                 output: Console(), errors: Console(), appLogs: appLogs, handler: { _ in .error(404, "Not found") },
                 coreHandler: { _ in .error(404, "Not found") }, coreSocket: nil,
-                selfInfo: { record in await apps.selfInfo(for: record) }, report: { NSLog("%@", $0) }
+                selfInfo: { record in await apps.selfInfo(for: record) },
+                selfOptions: { record in await apps.selfOptions(for: record) }, report: { NSLog("%@", $0) }
             )
             let preparedRuntime = SupervisorAppRuntime(
                 registry: registry, data: data, launch: { try await factory.launch($0, data: $1) },

@@ -9,6 +9,11 @@ final class SupervisorJobsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let permit = try await jobs.beginLifecycleChange()
+        try await jobs.authorizeLifecycleChange(permit)
+        do {
+            try await jobs.authorizeLifecycleChange(UUID())
+            XCTFail("Authorized another lifecycle operation")
+        } catch SupervisorJobError.invalidTransition {}
         do {
             _ = try await jobs.start(.backup)
             XCTFail("Backup started during a lifecycle change")

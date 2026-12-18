@@ -1,6 +1,10 @@
 import Darwin
 import Foundation
 
+enum SupervisorAppRole: String, Codable, Sendable {
+    case `default`, homeassistant
+}
+
 struct SupervisorAppPort: Codable, Equatable, Sendable {
     let host: UInt16
     let guest: UInt16
@@ -55,6 +59,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     let options: Data
     let optionsSchema: Data?
     let supervisorAPI: Bool
+    let supervisorRole: SupervisorAppRole?
     let homeAssistantAPI: Bool
     let environment: [String: String]
     let ports: [SupervisorAppPort]
@@ -63,7 +68,8 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     var state: State
 
     init(slug: String, image: String, imageDigest: String, version: String, options: Data,
-         optionsSchema: Data? = nil, supervisorAPI: Bool = false, homeAssistantAPI: Bool = false,
+         optionsSchema: Data? = nil, supervisorAPI: Bool = false, supervisorRole: SupervisorAppRole? = nil,
+         homeAssistantAPI: Bool = false,
          environment: [String: String] = [:], ports: [SupervisorAppPort] = [],
          useInit: Bool = true, mappings: [SupervisorAppMapping]? = nil, state: State) {
         self.slug = slug
@@ -73,6 +79,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
         self.options = options
         self.optionsSchema = optionsSchema
         self.supervisorAPI = supervisorAPI
+        self.supervisorRole = supervisorRole
         self.homeAssistantAPI = homeAssistantAPI
         self.environment = environment
         self.ports = ports
@@ -223,7 +230,8 @@ actor SupervisorAppRegistry {
         let updated = SupervisorAppRecord(slug: record.slug, image: record.image, imageDigest: record.imageDigest,
                                           version: record.version, options: options,
                                           optionsSchema: record.optionsSchema,
-                                          supervisorAPI: record.supervisorAPI, homeAssistantAPI: record.homeAssistantAPI,
+                                          supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole,
+                                          homeAssistantAPI: record.homeAssistantAPI,
                                           environment: record.environment, ports: record.ports,
                                           useInit: record.useInit, mappings: record.mappings, state: record.state)
         guard Self.valid(updated) else { throw SupervisorAppRegistryError.invalidRecord }
@@ -332,7 +340,8 @@ actor SupervisorAppRegistry {
               app.environment.count <= 64,
               app.environment.allSatisfy({ key, value in
                   !key.isEmpty && key.utf8.count <= 128 &&
-                      !["SUPERVISOR", "SUPERVISOR_TOKEN", "HASSIO_TOKEN"].contains(key) &&
+                      !["SUPERVISOR", "SUPERVISOR_API", "SUPERVISOR_SOCKET",
+                        "SUPERVISOR_TOKEN", "HASSIO_TOKEN"].contains(key) &&
                       key.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) ||
                           (97...122).contains($0) || $0 == 95 } &&
                       value.utf8.count <= 4096 && !value.utf8.contains(0)

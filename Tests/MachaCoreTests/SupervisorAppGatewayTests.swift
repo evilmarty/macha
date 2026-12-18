@@ -81,6 +81,69 @@ final class SupervisorAppGatewayTests: XCTestCase {
         try await gateway.stop()
     }
 
+    func testAppCanReadOnlyItsOwnOptionsConfig() async throws {
+        let token = try SupervisorAppGateway.makeToken()
+        let gateway = try await SupervisorAppGateway.start(
+            host: "127.0.0.1", port: 0, guest: "127.0.0.1", token: token,
+            slug: "core_example", supervisorAPI: false,
+            selfOptionsHandler: { _ in
+                SupervisorHTTPResponse(status: 200, contentType: "application/json",
+                                       body: Data(#"{"result":"ok","data":{"enabled":true}}"#.utf8))
+            }, handler: { _ in .error(500, "Unexpected request") }
+        )
+        do {
+            let selectedPort = await gateway.port
+            let port = try XCTUnwrap(selectedPort)
+            let options = try await request(port: port, path: "/addons/self/options/config", token: token)
+            XCTAssertEqual(options.status, 200)
+            XCTAssertEqual(options.body, #"{"result":"ok","data":{"enabled":true}}"#)
+            for path in ["/addons/core_example/options/config", "/addons/core_other/options/config",
+                         "/addons/self/options/config?other=1"] {
+                let denied = try await request(port: port, path: path, token: token)
+                XCTAssertEqual(denied.status, 403, path)
+            }
+            let mutation = try await request(port: port, path: "/addons/self/options/config",
+                                             method: "POST", token: token)
+            XCTAssertEqual(mutation.status, 403)
+            try await gateway.stop()
+        } catch {
+            try await gateway.stop()
+            throw error
+        }
+    }
+
+    func testHomeAssistantRoleOnlyAllowsExplicitCoreOperations() async throws {
+        let token = try SupervisorAppGateway.makeToken()
+        for (api, role, expected) in [(true, SupervisorAppRole.homeassistant, 200),
+                                      (true, .default, 403), (false, .homeassistant, 403)] {
+            let gateway = try await SupervisorAppGateway.start(
+                host: "127.0.0.1", port: 0, guest: "127.0.0.1", token: token,
+                slug: "core_example", supervisorAPI: api, supervisorRole: role
+            ) { request in
+                SupervisorHTTPResponse(status: 200, contentType: "text/plain", body: Data(request.target.utf8))
+            }
+            do {
+                let selectedPort = await gateway.port
+                let port = try XCTUnwrap(selectedPort)
+                for path in ["/core/check", "/core/restart"] {
+                    let result = try await request(port: port, path: path, method: "POST", token: token)
+                    XCTAssertEqual(result.status, expected, path)
+                }
+                for path in ["/core/options", "/backups/new/partial", "/addons/core_other/stop",
+                             "/core/check?extra=1", "/core/%63heck"] {
+                    let result = try await request(port: port, path: path, method: "POST", token: token)
+                    XCTAssertEqual(result.status, 403, path)
+                }
+                let wrongMethod = try await request(port: port, path: "/core/check", token: token)
+                XCTAssertEqual(wrongMethod.status, 403)
+            } catch {
+                try await gateway.stop()
+                throw error
+            }
+            try await gateway.stop()
+        }
+    }
+
     func testCoreAPIAccessUsesAppPermissionAndPrivateProxy() async throws {
         let directory = URL(fileURLWithPath: "/tmp/macha-\(UUID().uuidString.lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,

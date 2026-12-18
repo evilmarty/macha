@@ -107,6 +107,21 @@ final class SupervisorAppDefinitionTests: XCTestCase {
                        ["enabled": true])
     }
 
+    func testHomeAssistantRoleIsPersistedAndOldRecordsDefaultToLeastPrivilege() throws {
+        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            "hassio_api": true, "hassio_role": "homeassistant"
+        ])
+        let record = definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
+        XCTAssertEqual(record.supervisorRole, .homeassistant)
+        let encoded = try JSONEncoder().encode(record)
+        XCTAssertEqual(try JSONDecoder().decode(SupervisorAppRecord.self, from: encoded), record)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        old.removeValue(forKey: "supervisorRole")
+        let decoded = try JSONDecoder().decode(SupervisorAppRecord.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertNil(decoded.supervisorRole)
+    }
+
     func testRejectsUnsupportedCapabilitiesAndInvalidPortMappings() throws {
         let base: [String: Any] = ["version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"]
         for (field, value) in [
@@ -124,6 +139,10 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         invalid = base
         invalid["environment"] = ["SUPERVISOR_TOKEN": "override"]
         XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: invalid))
+        for key in ["SUPERVISOR_API", "SUPERVISOR_SOCKET"] {
+            invalid["environment"] = [key: "override"]
+            XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: invalid))
+        }
     }
 
     func testRejectsUnsupportedImageAndArchitecture() {

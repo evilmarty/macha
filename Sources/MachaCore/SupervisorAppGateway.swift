@@ -20,13 +20,14 @@ actor SupervisorAppGateway {
     }
 
     static func start(host: String, port: Int, guest: String, token: String,
-                      slug: String, supervisorAPI: Bool,
+                      slug: String, supervisorAPI: Bool, supervisorRole: SupervisorAppRole = .default,
                       homeAssistantAPI: Bool = false,
                       coreSocket: URL? = nil,
                       coreHandler: @escaping SupervisorHTTPTransport.Handler = { _ in
                           .error(503, "Home Assistant API is unavailable")
                       },
                       selfInfoHandler: SupervisorHTTPTransport.Handler? = nil,
+                      selfOptionsHandler: SupervisorHTTPTransport.Handler? = nil,
                       handler: @escaping SupervisorHTTPTransport.Handler) async throws -> SupervisorAppGateway {
         guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppRegistryError.invalidRecord }
         let transport = try await SupervisorHTTPTransport.start(
@@ -36,12 +37,17 @@ actor SupervisorAppGateway {
             } : nil
         ) { request in
             guard let route = authorizedTarget(request, slug: slug, supervisorAPI: supervisorAPI,
-                                               homeAssistantAPI: homeAssistantAPI) else {
+                                               supervisorRole: supervisorRole, homeAssistantAPI: homeAssistantAPI) else {
                 return .error(403, "App operation is not permitted")
             }
             if request.target == "/addons/self/info", let selfInfoHandler {
                 guard request.upgrade == nil else { return .error(400, "Invalid app request") }
                 return await selfInfoHandler(request)
+            }
+            if request.target == "/addons/self/options/config" {
+                guard request.upgrade == nil else { return .error(400, "Invalid app request") }
+                guard let selfOptionsHandler else { return .error(503, "App configuration is unavailable") }
+                return await selfOptionsHandler(request)
             }
             let target: String
             let destination: SupervisorHTTPTransport.Handler
@@ -78,7 +84,8 @@ actor SupervisorAppGateway {
     }
 
     private static func authorizedTarget(_ request: SupervisorHTTPRequest, slug: String,
-                                         supervisorAPI: Bool, homeAssistantAPI: Bool) -> Route? {
+                                         supervisorAPI: Bool, supervisorRole: SupervisorAppRole,
+                                         homeAssistantAPI: Bool) -> Route? {
         guard request.range == nil, request.upload == nil,
               let components = URLComponents(string: request.target),
               components.scheme == nil, components.host == nil,
@@ -97,12 +104,19 @@ actor SupervisorAppGateway {
             let query = URLComponents(string: request.target)?.percentEncodedQuery.map { "?" + $0 } ?? ""
             return .core("/api/" + suffix + query)
         }
-        guard request.method == "GET", components.query == nil else { return nil }
+        guard components.query == nil else { return nil }
+        if request.method == "POST", supervisorAPI, supervisorRole == .homeassistant,
+           ["/core/check", "/core/restart"].contains(path) {
+            return .supervisor(path)
+        }
+        guard request.method == "GET" else { return nil }
         switch components.path {
         case "/supervisor/ping":
             return .supervisor(components.path)
         case "/addons/self/info":
             return .supervisor("/addons/\(slug)/info")
+        case "/addons/self/options/config":
+            return .supervisor("/addons/\(slug)/options/config")
         case "/info", "/core/info", "/supervisor/info":
             return supervisorAPI ? .supervisor(components.path) : nil
         default:

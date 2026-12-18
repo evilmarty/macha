@@ -92,11 +92,15 @@ mapping exposes local backup archives, not private work or cloud storage.
 Public app configurations are separate from private app data. `share`, `media`,
 and public app configurations are not included in backups. App
 options support a subset of Supervisor schemas; device and secret-reference
-options are not supported. Boot and automatic-update settings are not yet
+options are not supported. The `homeassistant` Supervisor API role currently
+permits Core configuration checks and restarts, not all Core operations; other
+elevated roles remain unsupported. Boot and automatic-update settings are not yet
 supported, and apps are stopped when macha shuts down. Changed options take
 effect in the app's data volume on its next start. App data is not yet
 included in backups; update requests requiring a backup are rejected. Removing
 an app preserves its data unless config removal is explicitly requested.
+Git Pull 9.1.1 cannot perform a fresh clone because its image lacks support for
+`chmod --reference`; an existing checkout can still be updated.
 
 If a Supervisor operation is interrupted, macha may require a Mac restart and
 manual intervention before retrying. Do not remove the configuration or safety

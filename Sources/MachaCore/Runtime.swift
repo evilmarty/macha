@@ -178,7 +178,7 @@ public actor MachaRuntime: SupervisorRuntime {
 
     private func startSupervised(
         report: @escaping @Sendable (RuntimeEvent) -> Void, decision: SupervisorSetup.Decision,
-        completingRestore requestedRestore: SupervisorJob?
+        completingRestore requestedRestore: SupervisorJob?, existingPermit: UUID? = nil
     ) async throws -> [String] {
         if let cleanupFailure { throw RuntimeError.cleanup(cleanupFailure) }
         guard active == nil, launchID == nil, cleanupTask == nil else { throw RuntimeError.alreadyRunning }
@@ -249,6 +249,10 @@ public actor MachaRuntime: SupervisorRuntime {
                         guard let self else { throw RuntimeError.exitedDuringStartup }
                         try await self.notifyCore(job, image: image)
                     },
+                    restartRunningCore: { [weak self] in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        try await self.restartRunningCore()
+                    },
                     stopCore: { [weak self] job in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
                         try await self.stopForRestore(job)
@@ -282,7 +286,11 @@ public actor MachaRuntime: SupervisorRuntime {
             if let restore, requestedRestore != nil {
                 try await session.jobs.authorizeRestoreLifecycle(restore.id)
             } else if restore == nil {
-                permit = try await session.jobs.beginLifecycleChange()
+                if let existingPermit {
+                    try await session.jobs.authorizeLifecycleChange(existingPermit)
+                } else {
+                    permit = try await session.jobs.beginLifecycleChange()
+                }
             }
             try SupervisorRestoreJournal.requireClearForStartup(directory: directory, completingRestore: restore)
             if decision == .initialize {
@@ -523,6 +531,47 @@ public actor MachaRuntime: SupervisorRuntime {
         try await stopActive(graceful: true)
         launchID = nil
     }
+
+    func restartRunningCore() async throws {
+        guard let session = supervisorSession, let report = reportEvent,
+              active != nil, launchID != nil, !isStarting, cleanupTask == nil else {
+            throw RuntimeError.exitedDuringStartup
+        }
+        let permit = try await session.jobs.beginLifecycleChange()
+        var stopped = false
+        do {
+            guard active != nil, launchID != nil, !isStarting else { throw RuntimeError.exitedDuringStartup }
+            try SupervisorRestoreJournal.requireClearForStartup(directory: directory, completingRestore: nil)
+            report(.progress("Restarting Core"))
+            stopped = true
+            try await stopActive(graceful: true)
+            launchID = nil
+            let endpoints = try await startSupervised(report: report, decision: .ready,
+                                                      completingRestore: nil, existingPermit: permit)
+            try await session.jobs.endLifecycleChange(permit)
+            report(.endpoints(endpoints))
+        } catch {
+            let original = error
+            do { try await session.jobs.endLifecycleChange(permit) }
+            catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
+            if stopped { report(.failed("Core restart failed. Open Logs for details.")) }
+            throw original
+        }
+    }
+
+    #if DEBUG
+    func supervisorRouterForTesting() throws -> SupervisorRouter {
+        guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
+        return session.service.router
+    }
+
+    func appRuntimeForTesting() throws -> (SupervisorAppRuntime, String) {
+        guard let session = supervisorSession, let network = supervisorNetwork else {
+            throw RuntimeError.exitedDuringStartup
+        }
+        return (session.appRuntime, network.gateway)
+    }
+    #endif
 
     private func restartForRestore(_ job: SupervisorJob) async throws {
         guard let report = reportEvent else { throw SupervisorJobError.invalidTransition }

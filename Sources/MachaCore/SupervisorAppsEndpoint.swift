@@ -622,6 +622,18 @@ actor SupervisorAppsEndpoint {
         }
     }
 
+    func selfOptions(for record: SupervisorAppRecord) -> SupervisorHTTPResponse {
+        do {
+            guard let options = try JSONSerialization.jsonObject(with: record.options) as? [String: Any] else {
+                throw SupervisorAppRegistryError.invalidRecord
+            }
+            return try json(["result": "ok", "data": options])
+        } catch {
+            NSLog("macha: unable to load app configuration")
+            return .error(500, "Unable to load app configuration")
+        }
+    }
+
     private func save(_ repositories: [Repository]) throws {
         let data = try JSONEncoder().encode(RepositoryState(version: 1, repositories: repositories))
         try data.write(to: stateFile, options: .atomic)

@@ -47,6 +47,7 @@ actor SupervisorRuntimeSession {
         store: ImageStore, image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         limits: SupervisorBackupService.Limits, output: any Writer, errors: any Writer,
         notify: @escaping @Sendable (SupervisorJob) async throws -> Void,
+        restartRunningCore: @escaping @Sendable () async throws -> Void,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         finalizeRestore: @escaping @Sendable (SupervisorJob) async throws -> Void,
@@ -71,6 +72,7 @@ actor SupervisorRuntimeSession {
             directory: directory, config: configuration,
             limits: limits, output: output, errors: errors, notify: notify,
             checkCore: { await coreProxy.response(to: $0) },
+            restartRunningCore: restartRunningCore,
             stopCore: stopCore, restartCore: restartCore, finalizeRestore: finalizeRestore,
             restoreNeedsAttention: restoreNeedsAttention
         )
@@ -98,6 +100,17 @@ actor SupervisorRuntimeSession {
                     } catch {
                         NSLog("macha: unable to read app state")
                         return .error(500, "Unable to load app information")
+                    }
+                },
+                selfOptions: { record in
+                    do {
+                        guard let current = try await registry.get(record.slug) else {
+                            return .error(404, "App not found")
+                        }
+                        return await apps.selfOptions(for: current)
+                    } catch {
+                        NSLog("macha: unable to read app state")
+                        return .error(500, "Unable to load app configuration")
                     }
                 },
                 report: { message in

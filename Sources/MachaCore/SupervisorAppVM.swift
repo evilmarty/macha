@@ -19,6 +19,7 @@ struct SupervisorAppVMFactory: Sendable {
     let coreHandler: SupervisorHTTPTransport.Handler
     let coreSocket: URL?
     let selfInfo: @Sendable (SupervisorAppRecord) async -> SupervisorHTTPResponse
+    let selfOptions: @Sendable (SupervisorAppRecord) async -> SupervisorHTTPResponse
     let report: @Sendable (String) -> Void
 
     func resolve(_ definition: SupervisorAppDefinition) async throws -> String {
@@ -106,19 +107,22 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         let token = try SupervisorAppGateway.makeToken()
         let reserved = try await SupervisorAppGateway.start(
             host: "127.0.0.1", port: 0, guest: address, token: token, slug: record.slug,
-            supervisorAPI: record.supervisorAPI, homeAssistantAPI: record.homeAssistantAPI,
+            supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole ?? .default,
+            homeAssistantAPI: record.homeAssistantAPI,
             coreSocket: factory.coreSocket,
             coreHandler: factory.coreHandler, selfInfoHandler: { _ in await factory.selfInfo(record) },
+            selfOptionsHandler: { _ in await factory.selfOptions(record) },
             handler: factory.handler
         )
         reservation = reserved
         guard let port = await reserved.port else { throw SupervisorHTTPTransportError.invalidAddress }
-        let keys = ["SUPERVISOR", "SUPERVISOR_TOKEN", "HASSIO_TOKEN"]
+        let keys = ["SUPERVISOR", "SUPERVISOR_API", "SUPERVISOR_SOCKET", "SUPERVISOR_TOKEN", "HASSIO_TOKEN"]
         let overridden = keys + Array(record.environment.keys)
         process.environmentVariables.removeAll { item in overridden.contains { item.hasPrefix($0 + "=") } }
         process.environmentVariables += record.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
         process.environmentVariables += [
-            "SUPERVISOR=\(host):\(port)", "SUPERVISOR_TOKEN=\(token)", "HASSIO_TOKEN=\(token)"
+            "SUPERVISOR=\(host):\(port)", "SUPERVISOR_API=http://\(host):\(port)",
+            "SUPERVISOR_TOKEN=\(token)", "HASSIO_TOKEN=\(token)"
         ]
         if let appLogs = factory.appLogs {
             let log = try await appLogs.store(for: record.slug)
@@ -225,9 +229,11 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         }
         gateway = try await SupervisorAppGateway.start(
             host: host, port: port, guest: address, token: token, slug: record.slug,
-            supervisorAPI: record.supervisorAPI, homeAssistantAPI: record.homeAssistantAPI,
+            supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole ?? .default,
+            homeAssistantAPI: record.homeAssistantAPI,
             coreSocket: factory.coreSocket,
             coreHandler: factory.coreHandler, selfInfoHandler: { _ in await factory.selfInfo(record) },
+            selfOptionsHandler: { _ in await factory.selfOptions(record) },
             handler: factory.handler
         )
         try await reserved.stop()

@@ -162,6 +162,12 @@ actor SupervisorJobs {
         lifecyclePermit = nil
     }
 
+    func authorizeLifecycleChange(_ permit: UUID) throws {
+        try ensureAvailable()
+        guard !recoveryRequired else { throw SupervisorJobError.recoveryRequired }
+        guard lifecyclePermit == permit, activeID == nil else { throw SupervisorJobError.invalidTransition }
+    }
+
     func authorizeRestoreLifecycle(_ id: UUID) throws {
         try ensureAvailable()
         guard !recoveryRequired else { throw SupervisorJobError.recoveryRequired }

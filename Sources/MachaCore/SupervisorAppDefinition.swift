@@ -20,6 +20,7 @@ struct SupervisorAppDefinition: Sendable {
     let options: Data
     let optionsSchema: Data?
     let supervisorAPI: Bool
+    let supervisorRole: SupervisorAppRole
     let homeAssistantAPI: Bool
     let environment: [String: String]
     let ports: [SupervisorAppPort]
@@ -104,9 +105,15 @@ struct SupervisorAppDefinition: Sendable {
             if !limits.isEmpty { throw SupervisorAppDefinitionError.unsupported("ulimits") }
         }
         if configuration["watchdog"] != nil { throw SupervisorAppDefinitionError.unsupported("watchdog") }
-        if let role = configuration["hassio_role"] {
-            guard let role = role as? String else { throw SupervisorAppDefinitionError.invalid("hassio_role") }
-            if role != "default" { throw SupervisorAppDefinitionError.unsupported("hassio_role \(role)") }
+        let role: SupervisorAppRole
+        if let value = configuration["hassio_role"] {
+            guard let value = value as? String else { throw SupervisorAppDefinitionError.invalid("hassio_role") }
+            guard let parsed = SupervisorAppRole(rawValue: value) else {
+                throw SupervisorAppDefinitionError.unsupported("hassio_role \(value)")
+            }
+            role = parsed
+        } else {
+            role = .default
         }
         if try !Self.boolean("supervisor_api_tcp", in: configuration, default: true) {
             throw SupervisorAppDefinitionError.unsupported("Supervisor API Unix socket")
@@ -167,6 +174,7 @@ struct SupervisorAppDefinition: Sendable {
             optionsSchema = nil
         }
         supervisorAPI = try Self.boolean("hassio_api", in: configuration, default: false)
+        supervisorRole = role
         homeAssistantAPI = try Self.boolean("homeassistant_api", in: configuration, default: false)
         self.environment = environment
         self.ports = ports
@@ -179,7 +187,8 @@ struct SupervisorAppDefinition: Sendable {
 
     func record(imageDigest: String) -> SupervisorAppRecord {
         SupervisorAppRecord(slug: slug, image: image, imageDigest: imageDigest, version: version, options: options,
-                            optionsSchema: optionsSchema, supervisorAPI: supervisorAPI, homeAssistantAPI: homeAssistantAPI,
+                            optionsSchema: optionsSchema, supervisorAPI: supervisorAPI, supervisorRole: supervisorRole,
+                            homeAssistantAPI: homeAssistantAPI,
                             environment: environment, ports: ports, useInit: useInit, mappings: mappings, state: .stopped)
     }
 

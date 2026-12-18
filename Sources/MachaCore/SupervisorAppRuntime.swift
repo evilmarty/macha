@@ -166,7 +166,7 @@ actor SupervisorAppRuntime {
         let replacement = SupervisorAppRecord(
             slug: slug, image: definition.image, imageDigest: digest, version: definition.version,
             options: original.options, optionsSchema: definition.optionsSchema,
-            supervisorAPI: definition.supervisorAPI,
+            supervisorAPI: definition.supervisorAPI, supervisorRole: definition.supervisorRole,
             homeAssistantAPI: definition.homeAssistantAPI, environment: definition.environment,
             ports: definition.ports, useInit: definition.useInit, mappings: definition.mappings, state: current.state
         )

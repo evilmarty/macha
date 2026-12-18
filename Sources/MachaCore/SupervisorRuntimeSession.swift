@@ -2,6 +2,10 @@ import Containerization
 import Darwin
 import Foundation
 
+struct SupervisorPanelNotificationError: LocalizedError {
+    var errorDescription: String? { "Home Assistant could not synchronize the app panel." }
+}
+
 // Owns the listener and service independently of the Core VM, so a restore
 // can restart Core without interrupting the Supervisor job that requested it.
 actor SupervisorRuntimeSession {
@@ -139,7 +143,14 @@ actor SupervisorRuntimeSession {
                 }
             )
             await ingress.attach(appRuntime)
-            await apps.attach(runtime: appRuntime, jobs: appJobs, logs: appLogs, ingress: ingress, report: { message in
+            await apps.attach(runtime: appRuntime, jobs: appJobs, logs: appLogs, ingress: ingress,
+                              notifyPanel: { slug, enabled in
+                let request = SupervisorHTTPRequest(method: enabled ? "POST" : "DELETE",
+                                                    target: "/api/hassio_push/panel/\(slug)", range: nil,
+                                                    body: Data())
+                let response = await coreProxy.response(to: request)
+                guard (200..<300).contains(response.status) else { throw SupervisorPanelNotificationError() }
+            }, report: { message in
                 do { try log.record(message) }
                 catch { NSLog("macha: unable to write app metadata warning") }
             })

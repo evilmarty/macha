@@ -79,7 +79,17 @@ actor SupervisorIngress {
                 guard request.method == "GET", target.query == nil else {
                     return .error(400, "Invalid ingress panels request")
                 }
-                return try json(["panels": [String: String]()])
+                guard let runtime else { throw SupervisorIngressError.unavailable }
+                let records = try await runtime.registry.all()
+                guard self.runtime === runtime else { throw SupervisorIngressError.unavailable }
+                var panels: [String: [String: Any]] = [:]
+                for record in records {
+                    if let ingress = record.ingress {
+                        panels[record.slug] = ["title": ingress.title, "icon": ingress.icon,
+                                               "admin": ingress.admin, "enable": ingress.panel]
+                    }
+                }
+                return try json(["panels": panels])
             }
             let destination = try await authorize(request)
             guard request.upgrade == nil else { return .error(501, "Ingress WebSocket is unavailable") }

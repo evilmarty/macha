@@ -81,8 +81,15 @@ struct SupervisorAppDefinition: Sendable {
             guard configuration["ingress_entry"] == nil || configuration["ingress_entry"] is String else {
                 throw SupervisorAppDefinitionError.invalid("ingress entry")
             }
+            guard configuration["panel_title"] == nil || configuration["panel_title"] is String,
+                  configuration["panel_icon"] == nil || configuration["panel_icon"] is String else {
+                throw SupervisorAppDefinitionError.invalid("panel")
+            }
             ingress = SupervisorAppIngress(port: port, entry: configuration["ingress_entry"] as? String ?? "",
-                                           admin: try Self.boolean("panel_admin", in: configuration, default: true))
+                                           admin: try Self.boolean("panel_admin", in: configuration, default: true),
+                                           title: configuration["panel_title"] as? String
+                                               ?? configuration["name"] as? String ?? slug,
+                                           icon: configuration["panel_icon"] as? String ?? "mdi:puzzle")
         } else {
             ingress = nil
         }

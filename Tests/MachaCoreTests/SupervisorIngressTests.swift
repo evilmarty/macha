@@ -3,6 +3,27 @@ import XCTest
 @testable import MachaCore
 
 final class SupervisorIngressTests: XCTestCase {
+    func testPanelConfigurationSurvivesRegistryReopen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let definition = try SupervisorAppDefinition(slug: "core_editor", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app", "ingress": true,
+            "name": "Editor", "panel_icon": "mdi:wrench"
+        ])
+        func save() async throws {
+            let registry = try SupervisorAppRegistry(directory: directory)
+            let record = definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
+            try await registry.register(record)
+            try await registry.configure(record.slug, options: Data(#"{"setting":true}"#.utf8), panel: true)
+        }
+        try await save()
+        let reopened = try SupervisorAppRegistry(directory: directory)
+        let record = try await reopened.get("core_editor")
+        XCTAssertEqual(record?.ingress?.panel, true)
+        XCTAssertEqual(record?.ingress?.title, "Editor")
+        XCTAssertEqual(record?.options, Data(#"{"setting":true}"#.utf8))
+    }
+
     func testSessionAndAppAuthorization() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
@@ -18,7 +39,8 @@ final class SupervisorIngressTests: XCTestCase {
         let ingress = SupervisorIngress { id in id == user.id ? user : nil }
         await ingress.attach(runtime)
         let definition = try SupervisorAppDefinition(slug: "core_editor", configuration: [
-            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app", "ingress": true
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app", "ingress": true,
+            "name": "Editor", "panel_icon": "mdi:wrench", "panel_admin": false
         ])
         let record = definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
         try await registry.register(record)
@@ -30,6 +52,27 @@ final class SupervisorIngressTests: XCTestCase {
             SupervisorHTTPRequest(method: method, target: target, range: nil, body: Data(body.utf8),
                                   forwardHeaders: cookie.map { ["cookie": $0] } ?? [:])
         }
+        func panel(_ response: SupervisorHTTPResponse) throws -> [String: Any] {
+            guard case .data(let data) = response.body,
+                  let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let result = envelope["data"] as? [String: Any],
+                  let panels = result["panels"] as? [String: [String: Any]],
+                  let editor = panels["core_editor"] else {
+                throw CocoaError(.coderInvalidValue)
+            }
+            return editor
+        }
+        let initialPanel = try panel(await ingress.response(to: request("/ingress/panels")))
+        XCTAssertEqual(initialPanel["title"] as? String, "Editor")
+        XCTAssertEqual(initialPanel["icon"] as? String, "mdi:wrench")
+        XCTAssertEqual(initialPanel["admin"] as? Bool, false)
+        XCTAssertEqual(initialPanel["enable"] as? Bool, false)
+        try await registry.configure(record.slug, options: Data(#"{"setting":true}"#.utf8), panel: true)
+        let enabledPanel = try panel(await ingress.response(to: request("/ingress/panels")))
+        XCTAssertEqual(enabledPanel["enable"] as? Bool, true)
+        let configured = try await registry.get(record.slug)
+        XCTAssertEqual(configured?.ingress?.icon, "mdi:wrench")
+        XCTAssertEqual(configured?.options, Data(#"{"setting":true}"#.utf8))
         let missing = await ingress.response(to: request(path))
         let invalid = await ingress.response(to: request(path, cookie: "ingress_session=invalid"))
         let malformed = await ingress.response(to: request("/ingress/session", method: "POST", body: "bad"))

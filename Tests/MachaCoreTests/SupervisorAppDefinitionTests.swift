@@ -52,13 +52,14 @@ final class SupervisorAppDefinitionTests: XCTestCase {
             "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app", "ingress": true
         ]
         let definition = try SupervisorAppDefinition(slug: "core_editor", configuration: base)
-        XCTAssertEqual(definition.ingress, .init(port: 8099, entry: "", admin: true))
+        XCTAssertEqual(definition.ingress, .init(port: 8099, entry: "", admin: true, title: "core_editor"))
         let record = definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
         XCTAssertEqual(try PropertyListDecoder().decode(SupervisorAppRecord.self,
                                                         from: PropertyListEncoder().encode(record)), record)
         for (key, value) in [
             ("ingress_port", 0 as Any), ("ingress_stream", true as Any),
-            ("ingress_entry", "../other" as Any), ("ports", ["8099/tcp": 8080] as Any)
+            ("ingress_entry", "../other" as Any), ("ports", ["8099/tcp": 8080] as Any),
+            ("panel_title", 42 as Any), ("panel_icon", "" as Any)
         ] {
             var invalid = base
             invalid[key] = value

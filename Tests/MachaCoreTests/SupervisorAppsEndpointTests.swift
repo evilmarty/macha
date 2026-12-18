@@ -20,7 +20,131 @@ private actor EndpointAppGuest: SupervisorAppGuest {
     func address() async throws -> String { "192.0.2.1" }
 }
 
+private actor PanelNotifications {
+    private var values: [String] = []
+    private var failNext = false
+    func failOnce() { failNext = true }
+    func add(_ slug: String, _ enabled: Bool) throws {
+        if failNext { failNext = false; throw SupervisorPanelNotificationError() }
+        values.append("\(slug):\(enabled)")
+    }
+    func all() -> [String] { values }
+}
+
 final class SupervisorAppsEndpointTests: XCTestCase {
+    func testIngressPanelOptionsPersistAndSynchronize() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = directory.appendingPathComponent("fixture")
+        let source = fixture.appendingPathComponent("editor")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
+                                                withIntermediateDirectories: true)
+        try Data("""
+        name: Editor
+        slug: editor
+        version: "1"
+        arch: [aarch64]
+        image: ghcr.io/example/app
+        ingress: true
+        panel_icon: mdi:wrench
+        panel_admin: false
+        schema:
+          key: str?
+        """.utf8).write(to: source.appendingPathComponent("config.yaml"))
+        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
+            if arguments.first == "clone", let destination = arguments.last {
+                try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
+            }
+        }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData, launch: { _, _ in EndpointAppGuest() },
+            resolve: { _ in "sha256:" + String(repeating: "a", count: 64) }, report: { _ in }
+        )
+        let ingress = SupervisorIngress { _ in nil }
+        let notifications = PanelNotifications()
+        try await runtime.activate()
+        await ingress.attach(runtime)
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs, ingress: ingress,
+                              notifyPanel: { slug, enabled in try await notifications.add(slug, enabled) })
+        let install = await endpoint.response(to: request("/store/addons/core_editor/install", method: "POST"))
+        XCTAssertEqual(install.status, 200)
+        await notifications.failOnce()
+        let failedPush = await endpoint.response(to: request(
+            "/addons/core_editor/options", method: "POST",
+            body: #"{"ingress_panel":true,"options":{"key":"value"}}"#
+        ))
+        XCTAssertEqual(failedPush.status, 502)
+        let afterFailure = try await registry.get("core_editor")
+        XCTAssertEqual(afterFailure?.ingress?.panel, true)
+        let enable = await endpoint.response(to: request(
+            "/addons/core_editor/options", method: "POST",
+            body: #"{"ingress_panel":true,"options":{"key":"value"}}"#
+        ))
+        XCTAssertEqual(enable.status, 200)
+        let detail = await endpoint.response(to: request("/addons/core_editor/info"))
+        let details = try XCTUnwrap(try data(detail)["data"] as? [String: Any])
+        XCTAssertEqual(details["ingress_panel"] as? Bool, true)
+        let saved = try await registry.get("core_editor")
+        XCTAssertEqual(saved?.ingress?.panel, true)
+        XCTAssertEqual(saved?.ingress?.title, "Editor")
+        XCTAssertEqual(saved?.ingress?.icon, "mdi:wrench")
+        XCTAssertEqual(try PropertyListDecoder().decode(SupervisorAppRecord.self,
+                                                        from: PropertyListEncoder().encode(XCTUnwrap(saved))),
+                       saved)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(saved?.options)) as? [String: String],
+                       ["key": "value"])
+        let invalid = await endpoint.response(to: request(
+            "/addons/core_editor/options", method: "POST", body: #"{"ingress_panel":"true"}"#
+        ))
+        XCTAssertEqual(invalid.status, 400)
+        try Data("""
+        name: Editor
+        slug: editor
+        version: "2"
+        arch: [aarch64]
+        image: ghcr.io/example/app
+        ingress: true
+        panel_title: Updated editor
+        panel_icon: mdi:pencil
+        panel_admin: false
+        schema:
+          key: str?
+        """.utf8).write(to: directory.appendingPathComponent("catalog/repositories/core/editor/config.yaml"))
+        let update = await endpoint.response(to: request("/store/addons/core_editor/update", method: "POST"))
+        XCTAssertEqual(update.status, 200)
+        let updated = try await registry.get("core_editor")
+        XCTAssertEqual(updated?.ingress?.panel, true)
+        XCTAssertEqual(updated?.ingress?.title, "Updated editor")
+        XCTAssertEqual(updated?.ingress?.icon, "mdi:pencil")
+        XCTAssertEqual(updated?.options, saved?.options)
+        let disable = await endpoint.response(to: request(
+            "/addons/core_editor/options", method: "POST", body: #"{"ingress_panel":false}"#
+        ))
+        XCTAssertEqual(disable.status, 200)
+        let disabled = try await registry.get("core_editor")
+        XCTAssertEqual(disabled?.ingress?.panel, false)
+        XCTAssertEqual(disabled?.options, saved?.options)
+        let enableAgain = await endpoint.response(to: request(
+            "/addons/core_editor/options", method: "POST", body: #"{"ingress_panel":true}"#
+        ))
+        XCTAssertEqual(enableAgain.status, 200)
+        let uninstall = await endpoint.response(to: request("/addons/core_editor/uninstall", method: "POST"))
+        XCTAssertEqual(uninstall.status, 200)
+        let sent = await notifications.all()
+        XCTAssertEqual(sent, ["core_editor:true", "core_editor:false", "core_editor:true",
+                              "core_editor:false", "core_editor:true", "core_editor:false"])
+        try await runtime.suspend()
+    }
+
     func testInstalledAppLifecycleAndLogsThroughSupervisorAPI() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -133,6 +133,7 @@ actor SupervisorAppsEndpoint {
     private var appJobs: SupervisorAppJobs?
     private var appLogs: SupervisorAppLogs?
     private var ingress: SupervisorIngress?
+    private var notifyPanel: (@Sendable (String, Bool) async throws -> Void)?
 
     init(directory: URL, repositoryPreferences: RepositoryPreferences? = nil,
          runGit: @escaping @Sendable ([String]) async throws -> Void = SupervisorAppsEndpoint.runGit) throws {
@@ -157,11 +158,13 @@ actor SupervisorAppsEndpoint {
 
     func attach(runtime: SupervisorAppRuntime, jobs: SupervisorAppJobs, logs: SupervisorAppLogs,
                 ingress: SupervisorIngress? = nil,
+         notifyPanel: (@Sendable (String, Bool) async throws -> Void)? = nil,
                 report: @escaping @Sendable (String) -> Void = { _ in }) {
         self.runtime = runtime
         self.appJobs = jobs
         self.appLogs = logs
         self.ingress = ingress
+        self.notifyPanel = notifyPanel
         self.report = report
     }
 
@@ -170,6 +173,7 @@ actor SupervisorAppsEndpoint {
         appJobs = nil
         appLogs = nil
         ingress = nil
+        notifyPanel = nil
         report = { _ in }
     }
 
@@ -443,7 +447,7 @@ actor SupervisorAppsEndpoint {
         value["ingress_entry"] = NSNull()
         value["ingress_url"] = NSNull()
         value["ingress_port"] = NSNull()
-        value["ingress_panel"] = false
+        value["ingress_panel"] = record.ingress?.panel ?? false
         value["audio_input"] = NSNull()
         value["audio_output"] = NSNull()
         value["ip_address"] = "0.0.0.0"
@@ -485,11 +489,6 @@ actor SupervisorAppsEndpoint {
         } else {
             return .error(400, "Invalid app request")
         }
-        func boolean(_ key: String, default fallback: Bool = false) -> Bool? {
-            guard let value = body[key] else { return fallback }
-            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
-            return number.boolValue
-        }
         do {
             let existing = try await runtime.registry.get(slug)
             let kind: SupervisorJob.Kind
@@ -498,8 +497,8 @@ actor SupervisorAppsEndpoint {
             switch action {
             case "install", "update":
                 guard Set(body.keys).isSubset(of: action == "update" ? ["background", "backup"] : ["background"]),
-                      let requestedBackground = boolean("background"),
-                      let backup = boolean("backup"), !backup else {
+                      let requestedBackground = Self.requestBoolean("background", in: body),
+                      let backup = Self.requestBoolean("backup", in: body), !backup else {
                     return .error(400, "Unsupported app operation options")
                 }
                 guard action == "install" ? existing == nil : existing != nil else {
@@ -518,14 +517,28 @@ actor SupervisorAppsEndpoint {
                 }
                 kind = action == "install" ? .appInstall : .appUpdate
                 background = requestedBackground
+                let notifyPanel = self.notifyPanel
+                if action == "update", existing?.ingress?.panel == true, notifyPanel == nil {
+                    return .error(503, "Panel synchronization is unavailable")
+                }
                 work = {
                     if action == "install" { try await runtime.prepare(definition) }
-                    else { try await runtime.update(definition) }
+                    else {
+                        try await runtime.update(definition)
+                        if let previous = existing?.ingress, previous.panel {
+                            let updated = try await runtime.registry.get(slug)?.ingress
+                            if updated != previous {
+                                guard let notifyPanel else { throw SupervisorAppRuntimeError.unavailable }
+                                try await notifyPanel(slug, false)
+                                if updated?.panel == true { try await notifyPanel(slug, true) }
+                            }
+                        }
+                    }
                 }
             case "start", "stop", "restart", "uninstall":
                 guard existing != nil else { return .error(404, "App not found") }
                 guard Set(body.keys).isSubset(of: action == "uninstall" ? ["remove_config"] : []),
-                      let removeConfig = boolean("remove_config") else {
+                      let removeConfig = Self.requestBoolean("remove_config", in: body) else {
                     return .error(400, "Unsupported app operation options")
                 }
                 background = false
@@ -542,25 +555,55 @@ actor SupervisorAppsEndpoint {
                 default:
                     kind = .appRemove
                     let ingress = self.ingress
+                    let notifyPanel = self.notifyPanel
+                    if existing?.ingress?.panel == true, notifyPanel == nil {
+                        return .error(503, "Panel synchronization is unavailable")
+                    }
                     work = {
                         try await runtime.remove(slug, removeData: removeConfig)
                         await ingress?.revoke(slug)
+                        if existing?.ingress?.panel == true {
+                            guard let notifyPanel else { throw SupervisorAppRuntimeError.unavailable }
+                            try await notifyPanel(slug, false)
+                        }
                     }
                 }
             case "options":
                 guard let existing else { return .error(404, "App not found") }
-                guard Set(body.keys) == ["options"], let options = body["options"] as? [String: Any],
-                      JSONSerialization.isValidJSONObject(options) else {
+                guard !body.isEmpty, Set(body.keys).isSubset(of: ["options", "ingress_panel"]),
+                      body["ingress_panel"] == nil || Self.requestBoolean("ingress_panel", in: body) != nil else {
                     return .error(400, "Unsupported app configuration")
                 }
-                guard let schema = try await optionsSchema(for: existing) else {
-                    return .error(400, "App options schema is unavailable")
+                let panel = body["ingress_panel"] == nil ? nil : Self.requestBoolean("ingress_panel", in: body)
+                let data: Data?
+                if let raw = body["options"] {
+                    guard let options = raw as? [String: Any], JSONSerialization.isValidJSONObject(options) else {
+                        return .error(400, "Unsupported app configuration")
+                    }
+                    guard let schema = try await optionsSchema(for: existing) else {
+                        return .error(400, "App options schema is unavailable")
+                    }
+                    try SupervisorAppOptions.validate(options, schema: schema)
+                    data = try JSONSerialization.data(withJSONObject: options, options: [.sortedKeys])
+                } else {
+                    data = nil
                 }
-                try SupervisorAppOptions.validate(options, schema: schema)
-                let data = try JSONSerialization.data(withJSONObject: options, options: [.sortedKeys])
+                guard panel == nil || existing.ingress != nil else {
+                    return .error(400, "App does not support ingress")
+                }
+                let notifyPanel = self.notifyPanel
+                guard panel == nil || notifyPanel != nil else {
+                    return .error(503, "Panel synchronization is unavailable")
+                }
                 kind = .appOptions
                 background = false
-                work = { try await runtime.configure(slug, options: data) }
+                work = {
+                    try await runtime.configure(slug, options: data, panel: panel)
+                    if let panel {
+                        guard let notifyPanel else { throw SupervisorAppRuntimeError.unavailable }
+                        try await notifyPanel(slug, panel)
+                    }
+                }
             default:
                 return .error(404, "App operation is not available")
             }
@@ -587,6 +630,8 @@ actor SupervisorAppsEndpoint {
             return .error(400, error.localizedDescription)
         } catch let error as SupervisorAppLogsError {
             return .error(409, error.localizedDescription)
+        } catch is SupervisorPanelNotificationError {
+            return .error(502, "App changed, but Home Assistant could not synchronize its sidebar panel")
         } catch SupervisorAppRuntimeError.unavailable {
             return .error(503, "App runtime is unavailable")
         } catch SupervisorAppRuntimeError.busy {
@@ -601,6 +646,12 @@ actor SupervisorAppsEndpoint {
             NSLog("macha: app operation failed")
             return .error(500, "App operation failed")
         }
+    }
+
+    private static func requestBoolean(_ key: String, in body: [String: Any]) -> Bool? {
+        guard let value = body[key] else { return false }
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
     }
 
     private func optionsSchema(for record: SupervisorAppRecord) async throws -> [String: Any]? {

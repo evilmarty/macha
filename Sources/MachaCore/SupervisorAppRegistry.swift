@@ -14,6 +14,19 @@ struct SupervisorAppIngress: Codable, Equatable, Sendable {
     let port: UInt16
     let entry: String
     let admin: Bool
+    let title: String
+    let icon: String
+    var panel: Bool
+
+    init(port: UInt16, entry: String, admin: Bool, title: String = "",
+         icon: String = "mdi:puzzle", panel: Bool = false) {
+        self.port = port
+        self.entry = entry
+        self.admin = admin
+        self.title = title
+        self.icon = icon
+        self.panel = panel
+    }
 }
 
 struct SupervisorAppMapping: Codable, Equatable, Sendable {
@@ -62,14 +75,14 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     let image: String
     let imageDigest: String
     let version: String
-    let options: Data
+    var options: Data
     let optionsSchema: Data?
     let supervisorAPI: Bool
     let supervisorRole: SupervisorAppRole?
     let homeAssistantAPI: Bool
     let environment: [String: String]
     let ports: [SupervisorAppPort]
-    let ingress: SupervisorAppIngress?
+    var ingress: SupervisorAppIngress?
     let useInit: Bool
     let mappings: [SupervisorAppMapping]?
     var state: State
@@ -230,22 +243,20 @@ actor SupervisorAppRegistry {
         try save(next)
     }
 
-    func setOptions(_ options: Data, for slug: String) throws {
+    func configure(_ slug: String, options: Data?, panel: Bool?) throws {
         try ensureAvailable()
-        guard let record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
+        guard var record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
         guard record.state == .stopped || record.state == .interrupted || record.state == .running else {
             throw SupervisorAppRegistryError.invalidTransition
         }
-        let updated = SupervisorAppRecord(slug: record.slug, image: record.image, imageDigest: record.imageDigest,
-                                          version: record.version, options: options,
-                                          optionsSchema: record.optionsSchema,
-                                          supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole,
-                                          homeAssistantAPI: record.homeAssistantAPI,
-                                          environment: record.environment, ports: record.ports,
-                                          useInit: record.useInit, mappings: record.mappings, state: record.state)
-        guard Self.valid(updated) else { throw SupervisorAppRegistryError.invalidRecord }
+        if let options { record.options = options }
+        if let panel {
+            guard record.ingress != nil else { throw SupervisorAppRegistryError.invalidTransition }
+            record.ingress?.panel = panel
+        }
+        guard Self.valid(record) else { throw SupervisorAppRegistryError.invalidRecord }
         var next = apps
-        next[slug] = updated
+        next[slug] = record
         try save(next)
     }
 
@@ -338,6 +349,10 @@ actor SupervisorAppRegistry {
         guard SupervisorAppRecord.validSlug(app.slug),
               app.ingress.map({ ingress in
                   ingress.port > 0 && ingress.entry.utf8.count <= 1024 &&
+                  ingress.title.utf8.count <= 256 && !ingress.title.unicodeScalars.contains(where: {
+                      CharacterSet.controlCharacters.contains($0)
+                  }) && !ingress.icon.isEmpty && ingress.icon.utf8.count <= 128 &&
+                  ingress.icon.utf8.allSatisfy({ (33...126).contains($0) }) &&
                   !app.ports.contains(where: { $0.guest == ingress.port }) &&
                   !ingress.entry.hasPrefix("/") && ingress.entry.utf8.allSatisfy({
                       (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ||

@@ -134,7 +134,7 @@ actor SupervisorAppRuntime {
         }
     }
 
-    func configure(_ slug: String, options: Data) async throws {
+    func configure(_ slug: String, options: Data? = nil, panel: Bool? = nil) async throws {
         let label = "App \(Self.logSlug(slug)) configuration"
         report("\(label) requested.")
         var completed = false
@@ -143,7 +143,7 @@ actor SupervisorAppRuntime {
         guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
         operations.insert(slug)
         defer { finishOperation(slug) }
-        try await registry.setOptions(options, for: slug)
+        try await registry.configure(slug, options: options, panel: panel)
         completed = true
     }
 
@@ -163,12 +163,14 @@ actor SupervisorAppRuntime {
         let wasRunning = active[slug] != nil
         if wasRunning { try await stopReserved(slug, graceful: true) }
         guard let current = try await registry.get(slug) else { throw SupervisorAppRegistryError.notFound }
+        var newIngress = definition.ingress
+        if original.ingress?.panel == true { newIngress?.panel = true }
         let replacement = SupervisorAppRecord(
             slug: slug, image: definition.image, imageDigest: digest, version: definition.version,
             options: original.options, optionsSchema: definition.optionsSchema,
             supervisorAPI: definition.supervisorAPI, supervisorRole: definition.supervisorRole,
             homeAssistantAPI: definition.homeAssistantAPI, environment: definition.environment,
-            ports: definition.ports, ingress: definition.ingress, useInit: definition.useInit,
+            ports: definition.ports, ingress: newIngress, useInit: definition.useInit,
             mappings: definition.mappings, state: current.state
         )
         try await registry.replace(replacement)

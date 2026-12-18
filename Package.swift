@@ -14,9 +14,11 @@ let package = Package(
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.1.0")
     ],
     targets: [
+        .target(name: "CBackupArchive", linkerSettings: [.linkedLibrary("archive")]),
         .target(
             name: "MachaCore",
             dependencies: [
+                "CBackupArchive",
                 .product(name: "Containerization", package: "containerization"),
                 .product(name: "ContainerizationEXT4", package: "containerization"),
                 .product(name: "ContainerizationExtras", package: "containerization"),
@@ -27,12 +29,12 @@ let package = Package(
                 .product(name: "Yams", package: "Yams")
             ],
             resources: [.copy("Resources/ArchiveHelper.py"), .copy("Resources/RestoreValidator.py"),
-                        .copy("Resources/RestoreHelper.py"), .copy("Resources/BackupMetadata.py")]
+                        .copy("Resources/RestoreHelper.py")]
         ),
         .executableTarget(name: "Macha", dependencies: ["MachaCore"]),
         .testTarget(name: "MachaCoreTests", dependencies: ["MachaCore"],
                     resources: [.copy("ArchiveHelperHarness.py"), .copy("RestoreValidatorHarness.py"),
-                                .copy("RestoreHelperHarness.py"), .copy("BackupMetadataHarness.py")]),
+                                .copy("RestoreHelperHarness.py")]),
         .testTarget(name: "MachaTests", dependencies: ["Macha", "MachaCore"])
     ]
 )

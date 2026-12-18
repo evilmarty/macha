@@ -66,10 +66,6 @@ enum ArchiveHelper {
         try source(named: "RestoreHelper")
     }
 
-    static func metadataSource() throws -> String {
-        try source(named: "BackupMetadata")
-    }
-
     private static func source(named name: String) throws -> String {
         guard let url = Bundle.module.url(forResource: name, withExtension: "py") else {
             throw CocoaError(.fileNoSuchFile)
@@ -99,12 +95,6 @@ enum ArchiveHelper {
                                output: any Writer, errors: any Writer) throws -> LinuxProcessConfiguration {
         try process(imageDigest: imageDigest, request: request, output: output, errors: errors,
                     source: restoreSource())
-    }
-
-    static func metadataProcess(imageDigest: String, output: any Writer,
-                                errors: any Writer) throws -> LinuxProcessConfiguration {
-        try process(imageDigest: imageDigest, request: Data(), output: output, errors: errors,
-                    source: metadataSource())
     }
 
     private static func process(imageDigest: String, request: Data, output: any Writer,

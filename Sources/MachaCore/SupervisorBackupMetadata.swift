@@ -1,4 +1,3 @@
-import Containerization
 import Foundation
 
 struct SupervisorBackupMetadata: Decodable, Sendable {
@@ -50,20 +49,12 @@ enum SupervisorBackupMetadataInspector {
         case changedArchive
     }
 
-    static func inspect(
-        image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
-        runs: URL, workspace: URL, maxArchiveBytes: UInt64, errors: any Writer
-    ) async throws -> Result {
+    static func inspect(workspace: URL, maxArchiveBytes: UInt64) throws -> Result {
         let before = try SupervisorRestorePipeline.seal(workspace, maximumBytes: maxArchiveBytes)
-        let output = ArchiveHelper.ValidationOutput(maximumSize: 512 * 1024)
-        try await IsolatedBackupHelper.run(
-            .metadata, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-            runs: runs, workspace: workspace, source: nil, request: Data(), output: output, errors: errors
-        )
+        let document = try BackupMetadataReader.read(workspace: workspace, seal: before)
         guard try SupervisorRestorePipeline.seal(workspace, maximumBytes: maxArchiveBytes) == before else {
             throw Error.changedArchive
         }
-        let document = output.data()
         return Result(metadata: try JSONDecoder().decode(SupervisorBackupMetadata.self, from: document),
                       document: document, seal: before)
     }

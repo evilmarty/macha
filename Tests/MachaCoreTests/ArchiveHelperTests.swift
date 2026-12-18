@@ -84,22 +84,4 @@ final class ArchiveHelperTests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, 0, String(decoding: data, as: UTF8.self))
     }
 
-    func testMetadataInspectionRejectsIncompleteAndUnsupportedArchives() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let helper = directory.appendingPathComponent("BackupMetadata.py")
-        try ArchiveHelper.metadataSource().write(to: helper, atomically: true, encoding: .utf8)
-        let harness = try XCTUnwrap(Bundle.module.url(forResource: "BackupMetadataHarness", withExtension: "py"))
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = [harness.path, helper.path]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = output
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0, String(decoding: data, as: UTF8.self))
-    }
 }

@@ -35,10 +35,7 @@ struct SupervisorBackupService: Sendable {
         let restores = SupervisorRestoreCoordinator(jobs: jobs, attention: restoreNeedsAttention, notify: notify)
         let runs = directory.appendingPathComponent("runs", isDirectory: true)
         let ssl = directory.appendingPathComponent("ssl", isDirectory: true)
-        let importer = SupervisorBackupImporter(
-            jobs: jobs, storage: storage, maxArchiveBytes: limits.archiveBytes,
-            image: image, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs, errors: errors
-        )
+        let importer = SupervisorBackupImporter(jobs: jobs, storage: storage, maxArchiveBytes: limits.archiveBytes)
         let remover = SupervisorBackupRemover(jobs: jobs, storage: storage)
         router = SupervisorRouter(
             logs: SupervisorLogEndpoint(log: log), jobs: SupervisorJobEndpoint(jobs: jobs),

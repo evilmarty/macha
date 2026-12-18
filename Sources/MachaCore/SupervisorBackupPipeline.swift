@@ -75,10 +75,8 @@ enum SupervisorBackupPipeline {
         guard try JSONDecoder().decode(ValidationResult.self, from: validationOutput.data()).slug == slug else {
             throw Error.invalidValidationResult
         }
-        let inspection = try await SupervisorBackupMetadataInspector.inspect(
-            image: image, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
-            workspace: archiveWorkspace, maxArchiveBytes: maxArchiveBytes, errors: errors
-        )
+        let inspection = try SupervisorBackupMetadataInspector.inspect(
+            workspace: archiveWorkspace, maxArchiveBytes: maxArchiveBytes)
         guard inspection.metadata.slug == slug, inspection.seal == seal else {
             throw Error.invalidValidationResult
         }

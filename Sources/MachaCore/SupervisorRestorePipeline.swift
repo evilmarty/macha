@@ -72,10 +72,8 @@ enum SupervisorRestorePipeline {
             try await storage.stageStoredArchive(job: job.id, slug: slug, location: options.location,
                                                  maxArchiveBytes: maxArchiveBytes)
             let output = workspace.appendingPathComponent("output", isDirectory: true)
-            let inspection = try await SupervisorBackupMetadataInspector.inspect(
-                image: image, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
-                workspace: output, maxArchiveBytes: maxArchiveBytes, errors: errors
-            )
+            let inspection = try SupervisorBackupMetadataInspector.inspect(
+                workspace: output, maxArchiveBytes: maxArchiveBytes)
             guard inspection.metadata.protected == metadata.protected,
                   inspection.seal.size == stored.size,
                   try SupervisorBackupMetadata.compatible(stored.document, inspection.document) else {

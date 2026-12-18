@@ -748,6 +748,10 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 runs: runs, workspace: work, source: config, sslSource: ssl,
                 request: request, output: Console(), errors: Console()
             )
+            let inspection = try SupervisorBackupMetadataInspector.inspect(
+                workspace: work, maxArchiveBytes: 32 * 1024 * 1024)
+            XCTAssertEqual(inspection.metadata.slug, "12345678")
+            XCTAssertEqual(inspection.metadata.folders, ["ssl"])
             let restore = Data(#"{"password":null,"restore_database":false,"restore_ssl":true,"separate_ssl":true}"#.utf8)
             try await IsolatedBackupHelper.run(
                 .restore, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,

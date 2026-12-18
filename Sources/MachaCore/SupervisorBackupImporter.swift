@@ -1,4 +1,3 @@
-import Containerization
 import Foundation
 
 struct SupervisorBackupImporter: Sendable {
@@ -17,14 +16,9 @@ struct SupervisorBackupImporter: Sendable {
         self.inspect = inspect
     }
 
-    init(jobs: SupervisorJobs, storage: SupervisorBackupStorage, maxArchiveBytes: UInt64,
-         image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
-         runs: URL, errors: any Writer) {
+    init(jobs: SupervisorJobs, storage: SupervisorBackupStorage, maxArchiveBytes: UInt64) {
         self.init(jobs: jobs, storage: storage, maxArchiveBytes: maxArchiveBytes) { workspace in
-            try await SupervisorBackupMetadataInspector.inspect(
-                image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                runs: runs, workspace: workspace, maxArchiveBytes: maxArchiveBytes, errors: errors
-            )
+            try SupervisorBackupMetadataInspector.inspect(workspace: workspace, maxArchiveBytes: maxArchiveBytes)
         }
     }
 

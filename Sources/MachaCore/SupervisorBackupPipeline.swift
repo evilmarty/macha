@@ -18,7 +18,7 @@ enum SupervisorBackupPipeline {
     // for recovery if SupervisorBackupHookFailure or an isolated helper
     // cleanup failure is thrown.
     static func archive(
-        core: LinuxContainer, image: Image, snapshots: SnapshotManager,
+        coreSocket: URL, image: Image, snapshots: SnapshotManager,
         kernel: Kernel, initfs: Mount, runs: URL, workspace: URL, config: URL, ssl: URL? = nil,
         request: Data, output: any Writer, errors: any Writer
     ) async throws {
@@ -28,9 +28,9 @@ enum SupervisorBackupPipeline {
                                       output: output, errors: errors)
         try await SupervisorBackupHooks.perform(
             start: {
-                try await CoreSupervisorControl.run(
-                    in: core, imageDigest: imageDigest,
-                    request: Data(#"{"operation":"start"}"#.utf8), output: output, errors: errors
+                _ = try await CoreSupervisorControl.run(
+                    socket: coreSocket, imageDigest: imageDigest,
+                    request: Data(#"{"operation":"start"}"#.utf8)
                 )
             },
             archive: {
@@ -41,9 +41,9 @@ enum SupervisorBackupPipeline {
                 )
             },
             end: {
-                try await CoreSupervisorControl.run(
-                    in: core, imageDigest: imageDigest,
-                    request: Data(#"{"operation":"end"}"#.utf8), output: output, errors: errors
+                _ = try await CoreSupervisorControl.run(
+                    socket: coreSocket, imageDigest: imageDigest,
+                    request: Data(#"{"operation":"end"}"#.utf8)
                 )
             }
         )
@@ -54,7 +54,7 @@ enum SupervisorBackupPipeline {
     static func create(
         job: SupervisorJob, slug: String, storage: SupervisorBackupStorage,
         location: SupervisorBackupLocation = .local,
-        core: LinuxContainer, image: Image, snapshots: SnapshotManager,
+        coreSocket: URL, image: Image, snapshots: SnapshotManager,
         kernel: Kernel, initfs: Mount, runs: URL, config: URL, ssl: URL? = nil,
         archiveRequest: Data, validationRequest: Data,
         maxArchiveBytes: UInt64, output: any Writer, errors: any Writer
@@ -62,7 +62,7 @@ enum SupervisorBackupPipeline {
         guard job.kind == .backup, job.state == .running else { throw Error.invalidJob }
         let workspace = try await storage.workspace(job: job.id, slug: slug, location: location)
         let archiveWorkspace = workspace.appendingPathComponent("output", isDirectory: true)
-        try await archive(core: core, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
+        try await archive(coreSocket: coreSocket, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
                           runs: runs, workspace: archiveWorkspace, config: config, ssl: ssl, request: archiveRequest,
                           output: output, errors: errors)
         let seal = try SupervisorRestorePipeline.seal(archiveWorkspace, maximumBytes: maxArchiveBytes)

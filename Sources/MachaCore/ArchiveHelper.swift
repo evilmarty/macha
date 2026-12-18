@@ -62,10 +62,6 @@ enum ArchiveHelper {
         try source(named: "RestoreValidator")
     }
 
-    static func coreControlSource() throws -> String {
-        try source(named: "CoreControl")
-    }
-
     static func restoreSource() throws -> String {
         try source(named: "RestoreHelper")
     }
@@ -95,13 +91,6 @@ enum ArchiveHelper {
                                          output: any Writer, errors: any Writer) throws -> LinuxProcessConfiguration {
         try process(imageDigest: imageDigest, request: request, output: output, errors: errors,
                     source: restoreValidatorSource())
-    }
-
-    // The guest must run Core with the private Supervisor socket at /tmp/macha-core.sock.
-    static func coreControlProcess(imageDigest: String, request: Data,
-                                   output: any Writer, errors: any Writer) throws -> LinuxProcessConfiguration {
-        try process(imageDigest: imageDigest, request: request, output: output, errors: errors,
-                    source: coreControlSource())
     }
 
     // The candidate is isolated and writable; the already validated archive

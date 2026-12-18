@@ -334,11 +334,11 @@ public actor MachaRuntime: SupervisorRuntime {
                 guard restore == nil else { throw SupervisorRestoreJournalError.recoveryRequired }
                 report(.progress("Initializing Supervisor backup settings"))
                 _ = try await launchSupervisedGuest(session, generation: generation, initializing: true, restore: nil)
-                guard let container = active?.container else { throw RuntimeError.exitedDuringStartup }
-                try await CoreSupervisorControl.run(
-                    in: container, imageDigest: ArchiveHelper.supportedImageDigest,
+                _ = try currentCore()
+                _ = try await CoreSupervisorControl.run(
+                    socket: session.coreSocket, imageDigest: ArchiveHelper.supportedImageDigest,
                     request: Data(#"{"operation":"initialize_backup"}"#.utf8),
-                    output: logs, errors: logs, timeoutSeconds: 210
+                    timeoutSeconds: 210
                 )
                 try await stopActive(graceful: true, requireSuccessfulExit: true)
                 try SupervisorSetup.finish(directory: directory)
@@ -366,10 +366,11 @@ public actor MachaRuntime: SupervisorRuntime {
             try await waitForHTTP(port: port, generation: generation)
             try checkStartup(generation)
             if restore != nil {
-                try await CoreSupervisorControl.run(
-                    in: currentCore(), imageDigest: ArchiveHelper.supportedImageDigest,
+                _ = try currentCore()
+                _ = try await CoreSupervisorControl.run(
+                    socket: session.coreSocket, imageDigest: ArchiveHelper.supportedImageDigest,
                     request: Data(#"{"operation":"wait_running"}"#.utf8),
-                    output: logs, errors: logs, timeoutSeconds: 210
+                    timeoutSeconds: 210
                 )
                 try checkStartup(generation)
             }
@@ -559,9 +560,10 @@ public actor MachaRuntime: SupervisorRuntime {
 
     private func notifyCore(_ job: SupervisorJob, image: Image) async throws {
         let digest = try await image.descriptor(for: .current).digest
-        try await CoreSupervisorControl.run(in: currentCore(), imageDigest: digest,
-                                            request: SupervisorJobEndpoint.event(for: job),
-                                            output: logs, errors: logs)
+        _ = try currentCore()
+        guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
+        _ = try await CoreSupervisorControl.run(socket: session.coreSocket, imageDigest: digest,
+                                                request: SupervisorJobEndpoint.event(for: job))
     }
 
     private func retrySupervisorNotifications(_ session: SupervisorRuntimeSession, generation: UUID) async {

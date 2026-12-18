@@ -27,14 +27,12 @@ let package = Package(
                 .product(name: "Yams", package: "Yams")
             ],
             resources: [.copy("Resources/ArchiveHelper.py"), .copy("Resources/RestoreValidator.py"),
-                        .copy("Resources/CoreControl.py"),
                         .copy("Resources/RestoreHelper.py"), .copy("Resources/BackupMetadata.py")]
         ),
         .executableTarget(name: "Macha", dependencies: ["MachaCore"]),
         .testTarget(name: "MachaCoreTests", dependencies: ["MachaCore"],
                     resources: [.copy("ArchiveHelperHarness.py"), .copy("RestoreValidatorHarness.py"),
-                                .copy("RestoreHelperHarness.py"), .copy("BackupMetadataHarness.py"),
-                                .copy("CoreControlHarness.py")]),
+                                .copy("RestoreHelperHarness.py"), .copy("BackupMetadataHarness.py")]),
         .testTarget(name: "MachaTests", dependencies: ["Macha", "MachaCore"])
     ]
 )

@@ -31,6 +31,7 @@ actor SupervisorBackupCoordinator {
     func startBackup(
         options: SupervisorBackupRequest, storage: SupervisorBackupStorage,
         core: @escaping @Sendable () async throws -> LinuxContainer,
+        coreSocket: URL,
         image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         runs: URL, config: URL, ssl: URL? = nil, maxEntries: Int, maxBytes: Int64,
         maxArchiveBytes: UInt64, output: any Writer, errors: any Writer
@@ -41,7 +42,7 @@ actor SupervisorBackupCoordinator {
             password: options.password, maxEntries: maxEntries, maxBytes: maxBytes
         )
         return try await startBackup(
-            slug: slug, storage: storage, location: options.locations[0], core: core,
+            slug: slug, storage: storage, location: options.locations[0], core: core, coreSocket: coreSocket,
             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
             config: config, ssl: ssl, archiveRequest: archiveRequest, validationRequest: validationRequest,
             maxArchiveBytes: maxArchiveBytes, output: output, errors: errors
@@ -51,15 +52,16 @@ actor SupervisorBackupCoordinator {
     func startBackup(
         slug: String, storage: SupervisorBackupStorage, location: SupervisorBackupLocation = .local,
         core: @escaping @Sendable () async throws -> LinuxContainer,
+        coreSocket: URL,
         image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         runs: URL, config: URL, ssl: URL? = nil, archiveRequest: Data,
         validationRequest: Data, maxArchiveBytes: UInt64, output: any Writer, errors: any Writer
     ) async throws -> SupervisorJob {
         try await startBackup({ job in
-            let currentCore = try await core()
+            _ = try await core()
             _ = try await storage.createWorkspace(job: job.id, slug: slug, location: location)
             try await SupervisorBackupPipeline.create(
-                job: job, slug: slug, storage: storage, location: location, core: currentCore, image: image,
+                job: job, slug: slug, storage: storage, location: location, coreSocket: coreSocket, image: image,
                 snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
                 config: config, ssl: ssl, archiveRequest: archiveRequest,
                 validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes,

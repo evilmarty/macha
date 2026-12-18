@@ -75,14 +75,15 @@ actor SupervisorRuntimeSession {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         let socketDirectory = URL(fileURLWithPath: String(cString: path), isDirectory: true)
-        let coreProxy = SupervisorCoreAPIProxy(socket: socketDirectory.appendingPathComponent("core.sock"))
+        let coreSocket = socketDirectory.appendingPathComponent("core.sock")
+        let coreProxy = SupervisorCoreAPIProxy(socket: coreSocket)
         let ingress = SupervisorIngress { id in
-            try await SupervisorIngressUserLookup.resolve(id, core: core,
-                                                           imageDigest: ArchiveHelper.supportedImageDigest,
-                                                           errors: errors)
+            try await SupervisorIngressUserLookup.resolve(id, core: core, socket: coreSocket,
+                                                           imageDigest: ArchiveHelper.supportedImageDigest)
         }
         let service = SupervisorBackupService(
             jobs: jobs, storage: storage, log: log, status: status, apps: apps, ingress: ingress, core: core,
+            coreSocket: coreSocket,
             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
             directory: directory, config: configuration,
             limits: limits, output: output, errors: errors, notify: notify,

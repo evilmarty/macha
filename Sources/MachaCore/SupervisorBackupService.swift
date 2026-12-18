@@ -20,6 +20,7 @@ struct SupervisorBackupService: Sendable {
         jobs: SupervisorJobs, storage: SupervisorBackupStorage, log: SupervisorLog,
         status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint, ingress: SupervisorIngress,
         core: @escaping @Sendable () async throws -> LinuxContainer,
+        coreSocket: URL,
         image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         directory: URL, config: URL, limits: Limits, output: any Writer, errors: any Writer,
         notify: @escaping @Sendable (SupervisorJob) async throws -> Void,
@@ -53,7 +54,8 @@ struct SupervisorBackupService: Sendable {
             listings: SupervisorBackupListingEndpoint(storage: storage),
             createBackup: SupervisorBackupCreateEndpoint { options in
                 try await backups.startBackup(
-                    options: options, storage: storage, core: core, image: image, snapshots: snapshots,
+                    options: options, storage: storage, core: core, coreSocket: coreSocket,
+                    image: image, snapshots: snapshots,
                     kernel: kernel, initfs: initfs, runs: runs, config: config, ssl: ssl,
                     maxEntries: limits.entries, maxBytes: limits.expandedBytes,
                     maxArchiveBytes: limits.archiveBytes, output: output, errors: errors

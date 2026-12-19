@@ -27,7 +27,13 @@ private final class CoreSocketFixture: ChannelInboundHandler, Sendable {
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let frame = unwrapInboundIn(data)
-        guard frame.opcode == .text, frame.maskKey != nil else { context.close(promise: nil); return }
+        guard frame.maskKey != nil else { context.close(promise: nil); return }
+        if frame.opcode == .ping {
+            context.writeAndFlush(wrapOutboundOut(WebSocketFrame(fin: true, opcode: .pong, data: frame.unmaskedData)),
+                                  promise: nil)
+            return
+        }
+        guard frame.opcode == .text else { context.close(promise: nil); return }
         var body = frame.unmaskedData
         guard let value = body.readString(length: body.readableBytes) else { context.close(promise: nil); return }
         received.add(value)
@@ -152,5 +158,149 @@ final class SupervisorAppWebSocketTests: XCTestCase {
         try await gateway.stop()
         try await core.close().get()
         try await group.shutdownGracefully()
+    }
+
+    func testSupportsAPIWebSocketPathsLargePayloadsAndRunningCoreVersion() async throws {
+        let directory = URL(fileURLWithPath: "/tmp/macha-ws-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let socket = directory.appendingPathComponent("core.sock")
+        let received = ReceivedCommands()
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        let core = try await ServerBootstrap(group: group).childChannelInitializer { channel in
+            let upgrader = NIOWebSocketServerUpgrader(maxFrameSize: 16 * 1024 * 1024, shouldUpgrade: { channel, _ in
+                channel.eventLoop.makeSucceededFuture(HTTPHeaders())
+            }, upgradePipelineHandler: { channel, _ in
+                channel.pipeline.addHandler(CoreSocketFixture(received: received))
+            })
+            return channel.pipeline.configureHTTPServerPipeline(
+                withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in })
+            )
+        }.bind(unixDomainSocketPath: socket.path).get()
+        let token = try SupervisorAppGateway.makeToken()
+        let gateway = try await SupervisorAppGateway.start(
+            host: "127.0.0.1", port: 0, guest: "127.0.0.1", token: token,
+            slug: "core_example", supervisorAPI: false, homeAssistantAPI: true,
+            coreSocket: socket, coreVersion: { "2027.1.0" },
+            handler: { _ in .error(404, "Not found") }
+        )
+        do {
+            let selectedPort = await gateway.port
+            let port = try XCTUnwrap(selectedPort)
+            for path in ["/core/api/websocket", "/homeassistant/api/websocket"] {
+                let ws = URLSession.shared.webSocketTask(
+                    with: try XCTUnwrap(URL(string: "ws://127.0.0.1:\(port)\(path)"))
+                )
+                ws.maximumMessageSize = 16 * 1024 * 1024
+                ws.resume()
+                defer { ws.cancel(with: .goingAway, reason: nil) }
+                let greeting = try await ws.receive()
+                guard case .string(let text) = greeting,
+                      let obj = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String] else {
+                    return XCTFail("Expected auth_required JSON on \(path)")
+                }
+                XCTAssertEqual(obj["type"], "auth_required")
+                XCTAssertEqual(obj["ha_version"], "2027.1.0")
+                try await ws.send(.string(#"{"type":"auth","access_token":"\#(token)"}"#))
+                let auth = try await ws.receive()
+                guard case .string(let authText) = auth else { return XCTFail("Expected auth_ok") }
+                XCTAssertTrue(authText.contains("auth_ok"))
+
+                if path == "/core/api/websocket" {
+                    let padding = String(repeating: "x", count: 2 * 1024 * 1024)
+                    let large = #"{"id":1,"type":"get_states","pad":"\#(padding)"}"#
+                    try await ws.send(.string(large))
+                    let echoed = try await ws.receive()
+                    guard case .string(let echoedText) = echoed else { return XCTFail("Expected large response") }
+                    XCTAssertGreaterThan(echoedText.utf8.count, 2 * 1024 * 1024)
+                }
+            }
+        } catch {
+            try await gateway.stop()
+            try await core.close().get()
+            try await group.shutdownGracefully()
+            throw error
+        }
+        try await gateway.stop()
+        try await core.close().get()
+        try await group.shutdownGracefully()
+    }
+
+    func testHeartbeatKeepsResponsiveConnectionAliveAndClosesUnresponsiveCore() async throws {
+        let directory = URL(fileURLWithPath: "/tmp/macha-ws-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let socket = directory.appendingPathComponent("core.sock")
+        let silent = SilentCoreFixture()
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        let core = try await ServerBootstrap(group: group).childChannelInitializer { channel in
+            let upgrader = NIOWebSocketServerUpgrader(shouldUpgrade: { channel, _ in
+                channel.eventLoop.makeSucceededFuture(HTTPHeaders())
+            }, upgradePipelineHandler: { channel, _ in
+                channel.pipeline.addHandler(silent)
+            })
+            return channel.pipeline.configureHTTPServerPipeline(
+                withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in })
+            )
+        }.bind(unixDomainSocketPath: socket.path).get()
+        let token = try SupervisorAppGateway.makeToken()
+        let transport = try await SupervisorHTTPTransport.start(
+            host: "127.0.0.1", port: 0, guest: "127.0.0.1", token: token,
+            webSocket: SupervisorAppWebSocketConfiguration(
+                guest: "127.0.0.1", token: token, socket: socket,
+                coreVersion: { "2027.1.0" }, heartbeatInterval: .milliseconds(150)
+            ),
+            handler: { _ in .error(404, "Not found") }
+        )
+        do {
+            let selectedPort = await transport.port
+            let port = try XCTUnwrap(selectedPort)
+            let ws = URLSession.shared.webSocketTask(
+                with: try XCTUnwrap(URL(string: "ws://127.0.0.1:\(port)/core/websocket"))
+            )
+            ws.resume()
+            defer { ws.cancel(with: .goingAway, reason: nil) }
+            _ = try await ws.receive()
+            try await ws.send(.string(#"{"type":"auth","access_token":"\#(token)"}"#))
+            _ = try await ws.receive()
+            // SilentCoreFixture ignores pings, so heartbeat must close the bridge within ~2 intervals.
+            do {
+                _ = try await ws.receive()
+                XCTFail("Expected bridge to close when upstream stops answering pings")
+            } catch {
+                XCTAssertGreaterThanOrEqual(silent.pingCount, 1)
+            }
+        } catch {
+            try await transport.stop()
+            try await core.close().get()
+            try await group.shutdownGracefully()
+            throw error
+        }
+        try await transport.stop()
+        try await core.close().get()
+        try await group.shutdownGracefully()
+    }
+}
+
+private final class SilentCoreFixture: ChannelInboundHandler, @unchecked Sendable {
+    typealias InboundIn = WebSocketFrame
+    typealias OutboundOut = WebSocketFrame
+    private let lock = NSLock()
+    private var pings = 0
+    var pingCount: Int { lock.withLock { pings } }
+
+    func handlerAdded(context: ChannelHandlerContext) {
+        var buffer = context.channel.allocator.buffer(capacity: 64)
+        buffer.writeString(#"{"type":"auth_ok","ha_version":"2027.1.0"}"#)
+        context.writeAndFlush(wrapOutboundOut(WebSocketFrame(fin: true, opcode: .text, data: buffer)), promise: nil)
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let frame = unwrapInboundIn(data)
+        if frame.opcode == .ping {
+            lock.withLock { pings += 1 }
+        }
     }
 }

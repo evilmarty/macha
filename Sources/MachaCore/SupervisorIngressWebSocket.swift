@@ -10,18 +10,27 @@ struct SupervisorIngressWebSocketConfiguration: Sendable {
 
     func upgrader() -> NIOWebSocketServerUpgrader {
         NIOWebSocketServerUpgrader(maxFrameSize: 16 * 1024 * 1024, shouldUpgrade: { channel, head in
-            let names = ["cookie", "user-agent", "origin", "referer", "x-forwarded-for",
-                         "x-forwarded-host", "x-forwarded-proto"]
+            let excluded: Set<String> = SupervisorIngressProxy.hopByHopHeaders.union([
+                "host", "content-length", "sec-websocket-key", "sec-websocket-version",
+                "sec-websocket-protocol", "sec-websocket-extensions",
+                "x-supervisor-token", "x-hassio-key"
+            ])
             guard head.method == .GET, head.uri.utf8.count <= 4096,
-                  names.allSatisfy({ head.headers[$0].count <= 1 }),
                   head.headers["content-length"].isEmpty || head.headers["content-length"] == ["0"],
                   head.headers["transfer-encoding"].isEmpty,
                   let protocols = Self.protocols(head.headers["sec-websocket-protocol"]) else {
                 return channel.eventLoop.makeSucceededFuture(nil)
             }
-            let headers = Dictionary(uniqueKeysWithValues: names.compactMap { name in
-                head.headers[name].first.map { (name, $0) }
-            })
+            var headers: [String: String] = [:]
+            for (rawName, value) in head.headers {
+                let name = rawName.lowercased()
+                guard !excluded.contains(name) else { continue }
+                if let existing = headers[name] {
+                    headers[name] = name == "cookie" ? "\(existing); \(value)" : "\(existing), \(value)"
+                } else {
+                    headers[name] = value
+                }
+            }
             let request = SupervisorHTTPRequest(method: "GET", target: head.uri, range: nil, body: Data(),
                                                 upgrade: "websocket", forwardHeaders: headers)
             let result = channel.eventLoop.makePromise(of: HTTPHeaders?.self)

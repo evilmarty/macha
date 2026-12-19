@@ -5,18 +5,27 @@ import NIOPosix
 import NIOWebSocket
 
 struct SupervisorAppWebSocketConfiguration: Sendable {
+    static let maximumMessageBytes = 16 * 1024 * 1024
+    private static let allowedPaths: Set<String> = [
+        "/core/websocket", "/homeassistant/websocket",
+        "/core/api/websocket", "/homeassistant/api/websocket"
+    ]
+
     let guest: String
     let token: String
     let socket: URL
-    let coreVersion = MachaRuntime.supervisedCoreVersion
+    var coreVersion: @Sendable () async -> String = { MachaRuntime.supervisedCoreVersion }
+    var heartbeatInterval: TimeAmount = .seconds(30)
 
     func upgrader() -> NIOWebSocketServerUpgrader {
-        NIOWebSocketServerUpgrader(maxFrameSize: 1_048_576, shouldUpgrade: { channel, request in
+        NIOWebSocketServerUpgrader(maxFrameSize: Self.maximumMessageBytes, shouldUpgrade: { channel, request in
             let allowed = channel.remoteAddress?.ipAddress == guest && request.method == .GET
-                && ["/core/websocket", "/homeassistant/websocket"].contains(request.uri)
+                && Self.allowedPaths.contains(request.uri)
             return channel.eventLoop.makeSucceededFuture(allowed ? HTTPHeaders() : nil)
         }, upgradePipelineHandler: { channel, _ in
-            channel.pipeline.addHandler(AppWebSocketBridge(token: token, socket: socket, coreVersion: coreVersion))
+            channel.pipeline.addHandler(AppWebSocketBridge(token: token, socket: socket,
+                                                           coreVersion: coreVersion,
+                                                           heartbeatInterval: heartbeatInterval))
         })
     }
 }
@@ -28,25 +37,45 @@ private final class AppWebSocketBridge: ChannelInboundHandler, @unchecked Sendab
     private enum Phase { case authenticating, rejecting, connecting, active, closed }
     private let token: [UInt8]
     private let socket: URL
-    private let coreVersion: String
+    private let coreVersion: @Sendable () async -> String
+    private let heartbeatInterval: TimeAmount
     private var phase = Phase.authenticating
     private var downstream: (any Channel)?
     private var upstream: (any Channel)?
     private var timeout: Scheduled<Void>?
+    private var heartbeat: RepeatedTask?
+    private var awaitingDownstreamPong = false
+    private var awaitingUpstreamPong = false
+    private var versionTask: Task<Void, Never>?
     private var fragment: ByteBuffer?
     private var coreFragment: (WebSocketOpcode, ByteBuffer)?
 
-    init(token: String, socket: URL, coreVersion: String) {
+    init(token: String, socket: URL, coreVersion: @escaping @Sendable () async -> String,
+         heartbeatInterval: TimeAmount) {
         self.token = Array(token.utf8)
         self.socket = socket
         self.coreVersion = coreVersion
+        self.heartbeatInterval = heartbeatInterval
     }
 
     func handlerAdded(context: ChannelHandlerContext) {
         downstream = context.channel
         let channel = context.channel
         timeout = context.eventLoop.scheduleTask(in: .seconds(10)) { channel.close(promise: nil) }
-        send(#"{"type":"auth_required","ha_version":"\#(coreVersion)"}"#, to: channel, masked: false)
+        let resolveVersion = coreVersion
+        versionTask = Task { [weak self] in
+            let version = await resolveVersion()
+            channel.eventLoop.execute { [weak self] in
+                guard let self, self.phase == .authenticating, channel.isActive else { return }
+                let payload: [String: String] = ["type": "auth_required", "ha_version": version]
+                guard let encoded = try? JSONSerialization.data(withJSONObject: payload),
+                      let text = String(data: encoded, encoding: .utf8) else {
+                    self.close()
+                    return
+                }
+                self.send(text, to: channel, masked: false)
+            }
+        }
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -56,7 +85,7 @@ private final class AppWebSocketBridge: ChannelInboundHandler, @unchecked Sendab
         case .ping:
             sendFrame(frame.unmaskedData, opcode: .pong, to: context.channel, masked: false)
         case .pong:
-            break
+            awaitingDownstreamPong = false
         case .connectionClose:
             close()
         case .text:
@@ -65,7 +94,8 @@ private final class AppWebSocketBridge: ChannelInboundHandler, @unchecked Sendab
             else { fragment = frame.unmaskedData }
         case .continuation:
             guard var buffered = fragment,
-                  buffered.readableBytes + frame.unmaskedData.readableBytes <= 1_048_576 else {
+                  buffered.readableBytes + frame.unmaskedData.readableBytes
+                    <= SupervisorAppWebSocketConfiguration.maximumMessageBytes else {
                 close()
                 return
             }
@@ -141,7 +171,7 @@ private final class AppWebSocketBridge: ChannelInboundHandler, @unchecked Sendab
         let http = AppWebSocketHandshake(bridge: bridge)
         let upgrader = NIOWebSocketClientUpgrader(
             requestKey: NIOWebSocketClientUpgrader.randomRequestKey(),
-            maxFrameSize: 1_048_576,
+            maxFrameSize: SupervisorAppWebSocketConfiguration.maximumMessageBytes,
             upgradePipelineHandler: { channel, _ in
                 bridge.upstream = channel
                 guard bridge.phase == .connecting else {
@@ -178,7 +208,7 @@ private final class AppWebSocketBridge: ChannelInboundHandler, @unchecked Sendab
         case .ping:
             sendFrame(frame.unmaskedData, opcode: .pong, to: channel, masked: true)
         case .pong:
-            break
+            awaitingUpstreamPong = false
         case .connectionClose:
             close()
         case .text, .binary:
@@ -187,7 +217,8 @@ private final class AppWebSocketBridge: ChannelInboundHandler, @unchecked Sendab
             else { coreFragment = (frame.opcode, frame.unmaskedData) }
         case .continuation:
             guard let (opcode, previous) = coreFragment,
-                  previous.readableBytes + frame.unmaskedData.readableBytes <= 1_048_576 else {
+                  previous.readableBytes + frame.unmaskedData.readableBytes
+                    <= SupervisorAppWebSocketConfiguration.maximumMessageBytes else {
                 close()
                 return
             }
@@ -211,11 +242,29 @@ private final class AppWebSocketBridge: ChannelInboundHandler, @unchecked Sendab
             phase = .active
             timeout?.cancel()
             timeout = nil
+            startHeartbeat(on: downstream.eventLoop)
         } else if phase != .active {
             close()
             return
         }
         sendFrame(data, opcode: opcode, to: downstream, masked: false)
+    }
+
+    private func startHeartbeat(on eventLoop: any EventLoop) {
+        guard heartbeatInterval.nanoseconds > 0 else { return }
+        heartbeat = eventLoop.scheduleRepeatedTask(initialDelay: heartbeatInterval, delay: heartbeatInterval) { [weak self] _ in
+            guard let self, self.phase == .active, let downstream = self.downstream else { return }
+            if self.awaitingDownstreamPong || self.awaitingUpstreamPong {
+                self.close()
+                return
+            }
+            self.awaitingDownstreamPong = true
+            self.sendFrame(downstream.allocator.buffer(capacity: 0), opcode: .ping, to: downstream, masked: false)
+            if let upstream = self.upstream {
+                self.awaitingUpstreamPong = true
+                self.sendFrame(upstream.allocator.buffer(capacity: 0), opcode: .ping, to: upstream, masked: true)
+            }
+        }
     }
 
     func channelInactive(context: ChannelHandlerContext) {
@@ -228,7 +277,12 @@ private final class AppWebSocketBridge: ChannelInboundHandler, @unchecked Sendab
     fileprivate func close() {
         guard phase != .closed else { return }
         phase = .closed
+        versionTask?.cancel()
+        versionTask = nil
         timeout?.cancel()
+        timeout = nil
+        heartbeat?.cancel()
+        heartbeat = nil
         downstream?.close(promise: nil)
         upstream?.close(promise: nil)
     }

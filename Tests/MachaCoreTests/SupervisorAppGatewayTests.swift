@@ -157,11 +157,14 @@ final class SupervisorAppGatewayTests: XCTestCase {
                     "method": request.method, "target": request.target,
                     "content_type": request.contentType ?? "",
                     "last_event_id": request.forwardHeaders["last-event-id"] ?? "",
+                    "accept_language": request.forwardHeaders["accept-language"] ?? "",
+                    "x_custom": request.forwardHeaders["x-custom-header"] ?? "",
+                    "authorization": request.forwardHeaders["authorization"] ?? "",
                     "body": String(decoding: request.body, as: UTF8.self)
                 ]
                 return SupervisorHTTPResponse(status: 201, contentType: "application/json",
                                               body: try JSONSerialization.data(withJSONObject: value),
-                                              headers: ["mcp-session-id": "session-1"])
+                                              headers: ["mcp-session-id": "session-1", "x-core-custom": "yes"])
             } catch {
                 return .error(500, "Fixture error")
             }
@@ -182,15 +185,21 @@ final class SupervisorAppGatewayTests: XCTestCase {
             request.httpBody = Data(#"{"entity_id":"light.test"}"#.utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("17", forHTTPHeaderField: "Last-Event-ID")
+            request.setValue("en-AU", forHTTPHeaderField: "Accept-Language")
+            request.setValue("custom-value", forHTTPHeaderField: "X-Custom-Header")
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let (body, response) = try await URLSession.shared.data(for: request)
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 201)
             XCTAssertEqual((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "mcp-session-id"), "session-1")
+            XCTAssertEqual((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-core-custom"), "yes")
             let value = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
             XCTAssertEqual(value["target"], "/api/services/light/turn_on?test=1")
             XCTAssertEqual(value["method"], "POST")
             XCTAssertEqual(value["content_type"], "application/json")
             XCTAssertEqual(value["last_event_id"], "17")
+            XCTAssertEqual(value["accept_language"], "en-AU")
+            XCTAssertEqual(value["x_custom"], "custom-value")
+            XCTAssertEqual(value["authorization"], "")
             XCTAssertEqual(value["body"], #"{"entity_id":"light.test"}"#)
             for path in ["/core/api/hassio_auth", "/core/api/hassio/password_reset",
                          "/core/api//hassio_auth", "/core/api/hassio_auth/password_reset"] {

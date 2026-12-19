@@ -23,6 +23,7 @@ actor SupervisorAppGateway {
                       slug: String, supervisorAPI: Bool, supervisorRole: SupervisorAppRole = .default,
                       homeAssistantAPI: Bool = false,
                       coreSocket: URL? = nil,
+                      coreVersion: @escaping @Sendable () async -> String = { MachaRuntime.supervisedCoreVersion },
                       coreHandler: @escaping SupervisorHTTPTransport.Handler = { _ in
                           .error(503, "Home Assistant API is unavailable")
                       },
@@ -33,7 +34,8 @@ actor SupervisorAppGateway {
         let transport = try await SupervisorHTTPTransport.start(
             host: host, port: port, guest: guest, token: token,
             webSocket: homeAssistantAPI ? coreSocket.map {
-                SupervisorAppWebSocketConfiguration(guest: guest, token: token, socket: $0)
+                SupervisorAppWebSocketConfiguration(guest: guest, token: token, socket: $0,
+                                                    coreVersion: coreVersion)
             } : nil
         ) { request in
             guard let route = authorizedTarget(request, slug: slug, supervisorAPI: supervisorAPI,

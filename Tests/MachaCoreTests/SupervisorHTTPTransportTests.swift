@@ -106,6 +106,31 @@ final class SupervisorHTTPTransportTests: XCTestCase {
             XCTAssertEqual((authenticated as? HTTPURLResponse)?.statusCode, 200)
             XCTAssertEqual(response, Data("fixture".utf8))
 
+            var supervisorTokenRequest = URLRequest(url: url)
+            supervisorTokenRequest.httpMethod = "POST"
+            supervisorTokenRequest.httpBody = Data("fixture".utf8)
+            supervisorTokenRequest.setValue(token, forHTTPHeaderField: "X-Supervisor-Token")
+            let (svData, svResp) = try await URLSession.shared.data(for: supervisorTokenRequest)
+            XCTAssertEqual((svResp as? HTTPURLResponse)?.statusCode, 200)
+            XCTAssertEqual(svData, Data("fixture".utf8))
+
+            supervisorTokenRequest.setValue("invalid", forHTTPHeaderField: "X-Supervisor-Token")
+            supervisorTokenRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (_, svInvalidPrecedence) = try await URLSession.shared.data(for: supervisorTokenRequest)
+            XCTAssertEqual((svInvalidPrecedence as? HTTPURLResponse)?.statusCode, 401)
+
+            var hassioKeyRequest = URLRequest(url: url)
+            hassioKeyRequest.httpMethod = "POST"
+            hassioKeyRequest.httpBody = Data("fixture".utf8)
+            hassioKeyRequest.setValue(token, forHTTPHeaderField: "X-Hassio-Key")
+            let (hkData, hkResp) = try await URLSession.shared.data(for: hassioKeyRequest)
+            XCTAssertEqual((hkResp as? HTTPURLResponse)?.statusCode, 200)
+            XCTAssertEqual(hkData, Data("fixture".utf8))
+
+            hassioKeyRequest.setValue("wrong", forHTTPHeaderField: "X-Hassio-Key")
+            let (_, hkInvalid) = try await URLSession.shared.data(for: hassioKeyRequest)
+            XCTAssertEqual((hkInvalid as? HTTPURLResponse)?.statusCode, 401)
+
             request.httpBody = Data(repeating: 1, count: 65537)
             let (_, oversized) = try await URLSession.shared.data(for: request)
             XCTAssertEqual((oversized as? HTTPURLResponse)?.statusCode, 413)

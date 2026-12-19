@@ -38,18 +38,18 @@ struct SupervisorHTTPResponse: Sendable {
     }
 
     let status: Int
-    let contentType: String
+    let contentType: String?
     let body: Body
     let headers: [String: String]
 
-    init(status: Int, contentType: String, body: Data, headers: [String: String] = [:]) {
+    init(status: Int, contentType: String?, body: Data, headers: [String: String] = [:]) {
         self.status = status
         self.contentType = contentType
         self.body = .data(body)
         self.headers = headers
     }
 
-    init(status: Int, contentType: String, stream: AsyncThrowingStream<Data, Error>,
+    init(status: Int, contentType: String?, stream: AsyncThrowingStream<Data, Error>,
          headers: [String: String] = [:]) {
         self.status = status
         self.contentType = contentType
@@ -76,7 +76,7 @@ enum SupervisorHTTPTransportError: Error {
 }
 
 private enum SupervisorHTTPPeer: Sendable {
-    case guest(address: String, authorization: [UInt8])
+    case guest(address: String, token: [UInt8], authorization: [UInt8])
     case privateSocket
 }
 
@@ -114,7 +114,8 @@ actor SupervisorHTTPTransport {
               token.utf8.allSatisfy({ (33...126).contains($0) }) else {
             throw SupervisorHTTPTransportError.invalidToken
         }
-        return try await start(peer: .guest(address: guest, authorization: Array(("Bearer " + token).utf8)),
+        return try await start(peer: .guest(address: guest, token: Array(token.utf8),
+                                            authorization: Array(("Bearer " + token).utf8)),
                                host: host, port: port, socket: nil, uploads: uploads, webSocket: webSocket,
                                ingress: nil, handler: handler)
     }
@@ -340,7 +341,7 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
     }
 
     func channelActive(context: ChannelHandlerContext) {
-        if case .guest(let address, _) = peer, context.remoteAddress?.ipAddress != address {
+        if case .guest(let address, _, _) = peer, context.remoteAddress?.ipAddress != address {
             context.close(promise: nil)
             return
         }
@@ -389,9 +390,8 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 respond(context.channel, .error(400, "Invalid request"))
                 return
             }
-            if case .guest(_, let token) = peer {
-                let authorization = head.headers["authorization"]
-                guard authorization.count == 1, constantTimeEqual(Array(authorization[0].utf8), token) else {
+            if case .guest(_, let token, let authorization) = peer {
+                guard authenticateGuest(head.headers, token: token, authorization: authorization) else {
                     respond(context.channel, .error(401, "Unauthorized"))
                     return
                 }
@@ -430,16 +430,8 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 return
             }
             guard head.headers["content-type"].count <= 1, head.headers["accept"].count <= 1,
-                  head.headers["upgrade"].count <= 1,
-                  ["last-event-id", "mcp-session-id", "mcp-protocol-version", "x-speech-content"]
-                    .allSatisfy({ head.headers[$0].count <= 1 }) else {
+                  head.headers["upgrade"].count <= 1 else {
                 respond(context.channel, .error(400, "Invalid request headers"))
-                return
-            }
-            if ingressRequest && ["cookie", "user-agent", "origin", "referer", "if-modified-since",
-                                  "if-none-match", "x-requested-with", "x-forwarded-for", "x-forwarded-host",
-                                  "x-forwarded-proto"].contains(where: { head.headers[$0].count > 1 }) {
-                respond(context.channel, .error(400, "Invalid ingress headers"))
                 return
             }
             if uploadRequest {
@@ -552,21 +544,36 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
         context.fireChannelReadComplete()
     }
 
+    private static let excludedRequestHeaders: Set<String> = [
+        "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+        "te", "trailers", "transfer-encoding", "upgrade", "content-length",
+        "content-type", "accept", "range", "x-supervisor-token", "x-hassio-key"
+    ]
+
     private func makeRequest(_ request: HTTPRequestHead, body: Data) -> SupervisorHTTPRequest {
-        var names = ["last-event-id", "mcp-session-id", "mcp-protocol-version", "x-speech-content"]
-        if case .privateSocket = peer, request.uri.hasPrefix("/ingress/") {
-            names += ["cookie", "user-agent", "origin", "referer", "if-modified-since",
-                      "if-none-match", "x-requested-with", "x-forwarded-for", "x-forwarded-host",
-                      "x-forwarded-proto"]
+        var connectionTokens = Set<String>()
+        for value in request.headers["connection"] {
+            for token in value.split(separator: ",") {
+                let normalized = token.trimmingCharacters(in: .whitespaces).lowercased()
+                if !normalized.isEmpty { connectionTokens.insert(normalized) }
+            }
+        }
+        var forwarded: [String: String] = [:]
+        for (rawName, value) in request.headers {
+            let name = rawName.lowercased()
+            guard !Self.excludedRequestHeaders.contains(name), !connectionTokens.contains(name) else { continue }
+            if let existing = forwarded[name] {
+                forwarded[name] = name == "cookie" ? "\(existing); \(value)" : "\(existing), \(value)"
+            } else {
+                forwarded[name] = value
+            }
         }
         return SupervisorHTTPRequest(method: request.method.rawValue, target: request.uri,
                                      range: request.headers["range"].first, body: body,
                                      contentType: request.headers["content-type"].first,
                                      accept: request.headers["accept"].first,
                                      upgrade: request.headers["upgrade"].first,
-                                     forwardHeaders: Dictionary(uniqueKeysWithValues: names.compactMap { name in
-                                         request.headers[name].first.map { (name, $0) }
-                                     }))
+                                     forwardHeaders: forwarded)
     }
 
     private func finishRequest(_ request: HTTPRequestHead, channel: any Channel) {
@@ -763,10 +770,15 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
     private static func write(_ response: SupervisorHTTPResponse, to channel: any Channel,
                               halfClose: Bool = false) async -> Bool {
         var headers = HTTPHeaders()
-        headers.add(name: "content-type", value: response.contentType)
-        switch response.body {
-        case .data(let data): headers.add(name: "content-length", value: String(data.count))
-        case .stream: headers.add(name: "transfer-encoding", value: "chunked")
+        if let contentType = response.contentType, !contentType.isEmpty {
+            headers.add(name: "content-type", value: contentType)
+        }
+        let bodyless = response.status == 204 || response.status == 304
+        if !bodyless {
+            switch response.body {
+            case .data(let data): headers.add(name: "content-length", value: String(data.count))
+            case .stream: headers.add(name: "transfer-encoding", value: "chunked")
+            }
         }
         headers.add(name: "connection", value: "close")
         for (name, value) in response.headers {
@@ -783,13 +795,15 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                                     headers: headers)
         do {
             try await channel.writeAndFlush(HTTPServerResponsePart.head(head)).get()
-            switch response.body {
-            case .data(let data):
-                try await write(data, to: channel)
-            case .stream(let stream):
-                for try await data in stream {
-                    try Task.checkCancellation()
+            if !bodyless {
+                switch response.body {
+                case .data(let data):
                     try await write(data, to: channel)
+                case .stream(let stream):
+                    for try await data in stream {
+                        try Task.checkCancellation()
+                        try await write(data, to: channel)
+                    }
                 }
             }
             try await channel.writeAndFlush(HTTPServerResponsePart.end(nil)).get()
@@ -816,6 +830,19 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
             try await channel.writeAndFlush(HTTPServerResponsePart.body(.byteBuffer(buffer))).get()
             remaining = remaining.dropFirst(count)
         }
+    }
+
+    private func authenticateGuest(_ headers: HTTPHeaders, token: [UInt8], authorization: [UInt8]) -> Bool {
+        let supervisorTokens = headers["x-supervisor-token"]
+        if !supervisorTokens.isEmpty {
+            return supervisorTokens.count == 1 && constantTimeEqual(Array(supervisorTokens[0].utf8), token)
+        }
+        let hassioKeys = headers["x-hassio-key"]
+        if !hassioKeys.isEmpty {
+            return hassioKeys.count == 1 && constantTimeEqual(Array(hassioKeys[0].utf8), token)
+        }
+        let authHeaders = headers["authorization"]
+        return authHeaders.count == 1 && constantTimeEqual(Array(authHeaders[0].utf8), authorization)
     }
 
     private func constantTimeEqual(_ candidate: [UInt8], _ expected: [UInt8]) -> Bool {

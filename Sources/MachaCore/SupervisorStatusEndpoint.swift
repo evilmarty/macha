@@ -78,6 +78,10 @@ actor SupervisorStatusEndpoint {
     var currentCorePort: Int? { corePort }
     var currentCoreSSL: Bool? { coreSSL }
 
+    func currentCoreVersion() async -> String {
+        (try? await readFacts().coreVersion) ?? MachaRuntime.supervisedCoreVersion
+    }
+
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard let target = URLComponents(string: request.target), target.scheme == nil, target.host == nil,
               target.percentEncodedPath == target.path else {

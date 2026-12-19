@@ -35,9 +35,17 @@ actor SupervisorIngressSessions {
     }
 
     func create(userID: String) async throws -> String {
-        guard !userID.isEmpty, let user = try await resolveUser(userID),
-              user.id == userID, user.active else {
+        guard !userID.isEmpty else {
             throw SupervisorIngressSessionError.invalidUser
+        }
+        do {
+            if let user = try await resolveUser(userID), user.id != userID || !user.active {
+                throw SupervisorIngressSessionError.invalidUser
+            }
+        } catch let error as SupervisorIngressSessionError {
+            throw error
+        } catch {
+            // Core user lookup failed temporarily; create a placeholder session and resolve on first use.
         }
         let current = now()
         sessions = sessions.filter { $0.value.expires > current }

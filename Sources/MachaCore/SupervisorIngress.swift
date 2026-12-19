@@ -4,6 +4,7 @@ enum SupervisorIngressError: Error {
     case invalidRequest
     case notFound
     case unauthorized
+    case forbidden
     case unavailable
 }
 
@@ -109,6 +110,8 @@ actor SupervisorIngress {
             return .error(404, "Ingress app not found")
         } catch SupervisorIngressError.unauthorized {
             return .error(401, "Ingress session is invalid or unauthorized")
+        } catch SupervisorIngressError.forbidden {
+            return .error(403, "Ingress access is forbidden")
         } catch SupervisorIngressError.unavailable {
             return .error(503, "App is not running")
         } catch is SupervisorIngressSessionError {
@@ -131,7 +134,7 @@ actor SupervisorIngress {
             target.percentEncodedPath.startIndex, offsetBy: prefix.count)..<slash])
         guard let slug = tokens.first(where: { $0.value == token })?.key,
               let runtime, let record = try await runtime.registry.get(slug), let ingress = record.ingress else {
-            throw SupervisorIngressError.notFound
+            throw SupervisorIngressError.unavailable
         }
         guard let cookie = request.forwardHeaders["cookie"], let session = Self.sessionCookie(cookie) else {
             throw SupervisorIngressError.unauthorized
@@ -139,13 +142,15 @@ actor SupervisorIngress {
         let user: SupervisorIngressUser
         do {
             user = try await sessions.validate(session, requiresAdmin: ingress.admin)
+        } catch SupervisorIngressSessionError.invalidUser {
+            throw SupervisorIngressError.forbidden
         } catch is SupervisorIngressSessionError {
             throw SupervisorIngressError.unauthorized
         }
         guard tokens[slug] == token,
               let current = try await runtime.registry.get(slug), current == record,
               self.runtime === runtime, tokens[slug] == token else {
-            throw SupervisorIngressError.notFound
+            throw SupervisorIngressError.unavailable
         }
         let path = String(target.percentEncodedPath[slash...])
         guard let decoded = path.removingPercentEncoding,
@@ -156,7 +161,7 @@ actor SupervisorIngress {
         let address: String
         do { address = try await runtime.address(slug) }
         catch SupervisorAppRuntimeError.notRunning { throw SupervisorIngressError.unavailable }
-        guard tokens[slug] == token, self.runtime === runtime else { throw SupervisorIngressError.notFound }
+        guard tokens[slug] == token, self.runtime === runtime else { throw SupervisorIngressError.unavailable }
         return Destination(address: address, port: ingress.port, path: path,
                            query: target.percentEncodedQuery, token: token, user: user, stream: ingress.stream == true)
     }
@@ -165,6 +170,7 @@ actor SupervisorIngress {
         switch error {
         case SupervisorIngressError.invalidRequest: return .error(400, "Invalid ingress request")
         case SupervisorIngressError.notFound: return .error(404, "Ingress app not found")
+        case SupervisorIngressError.forbidden: return .error(403, "Ingress access is forbidden")
         case SupervisorIngressError.unauthorized, is SupervisorIngressSessionError:
             return .error(401, "Ingress session is invalid or unauthorized")
         case SupervisorIngressError.unavailable: return .error(503, "App is not running")

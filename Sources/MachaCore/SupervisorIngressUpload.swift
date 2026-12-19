@@ -172,14 +172,9 @@ final class SupervisorIngressUpload: @unchecked Sendable {
                 return
             }
             guard let head = responseHead else { fail(); return }
-            var headers: [String: String] = [:]
-            for name in ["cache-control", "content-disposition", "content-range", "etag", "last-modified",
-                         "location", "set-cookie", "vary", "www-authenticate"] {
-                if let value = head.headers[name].first { headers[name] = value }
-            }
+            let headers = SupervisorIngressProxy.forwardedResponseHeaders(head.headers, streaming: false)
             let response = SupervisorHTTPResponse(status: Int(head.status.code),
-                                                  contentType: head.headers["content-type"].first
-                                                    ?? "application/octet-stream",
+                                                  contentType: head.headers["content-type"].first,
                                                   body: responseBody, headers: headers)
             cancel()
             complete(response)

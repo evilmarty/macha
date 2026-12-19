@@ -16,6 +16,7 @@ struct SupervisorAppVMFactory: Sendable {
     var appLogs: SupervisorAppLogs? = nil
     var sharedDirectory: URL? = nil
     var timezone: (@Sendable () async -> String)? = nil
+    var coreVersion: (@Sendable () async -> String)? = nil
     let handler: SupervisorHTTPTransport.Handler
     let coreHandler: SupervisorHTTPTransport.Handler
     let coreSocket: URL?
@@ -118,6 +119,7 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole ?? .default,
             homeAssistantAPI: record.homeAssistantAPI,
             coreSocket: factory.coreSocket,
+            coreVersion: factory.coreVersion ?? { MachaRuntime.supervisedCoreVersion },
             coreHandler: factory.coreHandler, selfInfoHandler: { _ in await factory.selfInfo(record) },
             selfOptionsHandler: { _ in await factory.selfOptions(record) },
             handler: factory.handler
@@ -277,6 +279,7 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole ?? .default,
                 homeAssistantAPI: record.homeAssistantAPI,
                 coreSocket: factory.coreSocket,
+                coreVersion: factory.coreVersion ?? { MachaRuntime.supervisedCoreVersion },
                 coreHandler: factory.coreHandler, selfInfoHandler: { _ in await factory.selfInfo(record) },
                 selfOptionsHandler: { _ in await factory.selfOptions(record) },
                 handler: factory.handler

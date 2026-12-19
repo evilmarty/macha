@@ -95,6 +95,59 @@ final class SupervisorIngressTests: XCTestCase {
         XCTAssertEqual(traversal.status, 400)
         await ingress.revoke(record.slug)
         let revoked = await ingress.response(to: request(path, cookie: cookie))
-        XCTAssertEqual(revoked.status, 404)
+        XCTAssertEqual(revoked.status, 503)
+    }
+
+    func testNonAdminReceivesForbiddenForAdminPanelAndPlaceholderSessionResolvesOnFirstUse() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let runtime = SupervisorAppRuntime(registry: registry, data: data,
+                                           launch: { _, _ in throw SupervisorAppRuntimeError.unavailable },
+                                           report: { _ in })
+        actor LookupState {
+            var fail = true
+            let nonAdmin = SupervisorIngressUser(id: "member", name: "Member", username: "member",
+                                                 groups: ["system-users"], active: true, admin: false)
+            func resolve(_ id: String) throws -> SupervisorIngressUser? {
+                if fail { throw URLError(.cannotConnectToHost) }
+                return id == nonAdmin.id ? nonAdmin : nil
+            }
+            func setFail(_ value: Bool) { fail = value }
+        }
+        let lookup = LookupState()
+        let ingress = SupervisorIngress { id in try await lookup.resolve(id) }
+        await ingress.attach(runtime)
+        let definition = try SupervisorAppDefinition(slug: "core_admin", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app", "ingress": true,
+            "name": "Admin App", "panel_icon": "mdi:shield", "panel_admin": true
+        ])
+        let record = definition.record(imageDigest: "sha256:" + String(repeating: "b", count: 64))
+        try await registry.register(record)
+        let ingressURL = try await ingress.url(for: record)
+        let url = try XCTUnwrap(ingressURL)
+        let path = url.replacingOccurrences(of: "/api/hassio_ingress/", with: "/ingress/")
+
+        let created = await ingress.response(to: SupervisorHTTPRequest(
+            method: "POST", target: "/ingress/session", range: nil,
+            body: Data(#"{"user_id":"member"}"#.utf8)
+        ))
+        XCTAssertEqual(created.status, 200)
+        guard case .data(let body) = created.body,
+              let object = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let info = object["data"] as? [String: Any],
+              let session = info["session"] as? String else {
+            return XCTFail("Expected placeholder session token")
+        }
+
+        await lookup.setFail(false)
+        let forbidden = await ingress.response(to: SupervisorHTTPRequest(
+            method: "GET", target: path, range: nil, body: Data(),
+            forwardHeaders: ["cookie": "ingress_session=\(session)"]
+        ))
+        XCTAssertEqual(forbidden.status, 403)
     }
 }

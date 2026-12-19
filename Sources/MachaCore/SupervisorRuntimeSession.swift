@@ -107,6 +107,7 @@ actor SupervisorRuntimeSession {
                 runs: directory.appendingPathComponent("runs"), output: output, errors: errors, appLogs: appLogs,
                 sharedDirectory: directory,
                 timezone: { await status.currentTimezone },
+                coreVersion: { await status.currentCoreVersion() },
                 handler: { request in await service.router.response(to: request) },
                 coreHandler: { request in await coreProxy.response(to: request) },
                 coreSocket: socketDirectory.appendingPathComponent("core.sock"),

@@ -58,4 +58,24 @@ final class SupervisorIngressSessionsTests: XCTestCase {
             XCTFail("Revoked session was accepted")
         } catch SupervisorIngressSessionError.invalidSession {}
     }
+
+    func testCreatesPlaceholderSessionWhenLookupTemporarilyFails() async throws {
+        actor FailingUsers {
+            var shouldFail = true
+            let user = SupervisorIngressUser(id: "user", name: "User", username: "user",
+                                             groups: ["system-admin"], active: true, admin: true)
+            func resolve(_ id: String) throws -> SupervisorIngressUser? {
+                if shouldFail { throw URLError(.timedOut) }
+                return id == user.id ? user : nil
+            }
+            func recover() { shouldFail = false }
+        }
+        let users = FailingUsers()
+        let sessions = SupervisorIngressSessions(resolveUser: { try await users.resolve($0) })
+        let token = try await sessions.create(userID: "user")
+        await users.recover()
+        let resolved = try await sessions.validate(token, requiresAdmin: true)
+        XCTAssertEqual(resolved.id, "user")
+        XCTAssertTrue(resolved.admin)
+    }
 }

@@ -49,48 +49,62 @@ struct SupervisorRouter: Sendable {
               url.percentEncodedPath == url.path else {
             return .error(400, "Invalid request target")
         }
-        if url.path == "/addons" || url.path.hasPrefix("/addons/") ||
-            url.path == "/store" || url.path.hasPrefix("/store/") {
-            guard let apps else { return .error(503, "Supervisor operation is not available") }
-            return await apps.response(to: request)
+        let normalizedRequest: SupervisorHTTPRequest
+        let normalizedPath: String
+        if url.path.hasPrefix("/homeassistant/") {
+            normalizedPath = "/core/" + url.path.dropFirst("/homeassistant/".count)
+            let normalizedTarget = "/core/" + request.target.dropFirst("/homeassistant/".count)
+            normalizedRequest = SupervisorHTTPRequest(
+                method: request.method, target: normalizedTarget, range: request.range,
+                body: request.body, upload: request.upload, contentType: request.contentType,
+                accept: request.accept, upgrade: request.upgrade, forwardHeaders: request.forwardHeaders
+            )
+        } else {
+            normalizedPath = url.path
+            normalizedRequest = request
         }
-        switch url.path {
+        if normalizedPath == "/addons" || normalizedPath.hasPrefix("/addons/") ||
+            normalizedPath == "/store" || normalizedPath.hasPrefix("/store/") {
+            guard let apps else { return .error(503, "Supervisor operation is not available") }
+            return await apps.response(to: normalizedRequest)
+        }
+        switch normalizedPath {
         case "/core/check":
             guard let coreCheck else { return .error(503, "Supervisor operation is not available") }
-            return await coreCheck.response(to: request)
+            return await coreCheck.response(to: normalizedRequest)
         case "/core/restart":
             guard let coreRestart else { return .error(503, "Supervisor operation is not available") }
-            return await coreRestart.response(to: request)
+            return await coreRestart.response(to: normalizedRequest)
         case "/supervisor/ping", "/supervisor/update", "/supervisor/options", "/core/options",
              "/info", "/core/info", "/supervisor/info", "/os/info", "/host/info", "/network/info",
-             "/store", "/addons", "/mounts", "/ingress/panels", "/discovery", "/resolution/info":
+             "/mounts", "/ingress/panels", "/discovery", "/resolution/info":
             guard let status else { return .error(503, "Supervisor operation is not available") }
-            return await status.response(to: request)
+            return await status.response(to: normalizedRequest)
         case "/supervisor/logs", "/supervisor/logs/latest", "/supervisor/logs/follow":
-            return logs.response(to: request)
+            return logs.response(to: normalizedRequest)
         case "/jobs/info":
-            return await jobs.info(to: request)
+            return await jobs.info(to: normalizedRequest)
         case let path where path.hasPrefix("/jobs/") && path != "/jobs/info":
-            return await jobs.response(to: request)
+            return await jobs.response(to: normalizedRequest)
         case let path where path.hasPrefix("/backups/") && path.hasSuffix("/download"):
-            return await downloads.response(to: request)
+            return await downloads.response(to: normalizedRequest)
         case "/backups/new/partial":
             guard let createBackup else { return .error(503, "Supervisor operation is not available") }
-            return await createBackup.response(to: request)
+            return await createBackup.response(to: normalizedRequest)
         case "/backups/new/upload":
             guard let uploadBackup else { return .error(503, "Supervisor operation is not available") }
-            return await uploadBackup.response(to: request)
+            return await uploadBackup.response(to: normalizedRequest)
         case let path where path.hasPrefix("/backups/") && path.hasSuffix("/restore/partial"):
             guard let restoreBackup else { return .error(503, "Supervisor operation is not available") }
-            return await restoreBackup.response(to: request)
+            return await restoreBackup.response(to: normalizedRequest)
         case let path where path == "/backups" || (path.hasPrefix("/backups/") && path.hasSuffix("/info")):
             guard let listings else { return .error(503, "Supervisor operation is not available") }
-            return await listings.response(to: request)
+            return await listings.response(to: normalizedRequest)
         case let path where path.hasPrefix("/backups/") && path.split(separator: "/").count == 2:
             guard let deleteBackup else { return .error(503, "Supervisor operation is not available") }
-            return await deleteBackup.response(to: request)
+            return await deleteBackup.response(to: normalizedRequest)
         default:
-            return .error(503, "Supervisor operation is not available")
+            return .error(404, "Not Found")
         }
     }
 }

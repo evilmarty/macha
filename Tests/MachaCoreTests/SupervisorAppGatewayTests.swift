@@ -72,6 +72,8 @@ final class SupervisorAppGatewayTests: XCTestCase {
             let port = try XCTUnwrap(selectedPort)
             let allowed = try await request(port: port, path: "/core/info", token: token)
             XCTAssertEqual(allowed.status, 200)
+            let legacyAllowed = try await request(port: port, path: "/homeassistant/info", token: token)
+            XCTAssertEqual(legacyAllowed.status, 200)
             let denied = try await request(port: port, path: "/core/options", method: "POST", token: token)
             XCTAssertEqual(denied.status, 403)
         } catch {
@@ -125,7 +127,7 @@ final class SupervisorAppGatewayTests: XCTestCase {
             do {
                 let selectedPort = await gateway.port
                 let port = try XCTUnwrap(selectedPort)
-                for path in ["/core/check", "/core/restart"] {
+                for path in ["/core/check", "/core/restart", "/homeassistant/check", "/homeassistant/restart"] {
                     let result = try await request(port: port, path: path, method: "POST", token: token)
                     XCTAssertEqual(result.status, expected, path)
                 }

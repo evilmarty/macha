@@ -15,6 +15,7 @@ struct SupervisorAppVMFactory: Sendable {
     let errors: any Writer
     var appLogs: SupervisorAppLogs? = nil
     var sharedDirectory: URL? = nil
+    var timezone: (@Sendable () async -> String)? = nil
     let handler: SupervisorHTTPTransport.Handler
     let coreHandler: SupervisorHTTPTransport.Handler
     let coreSocket: URL?
@@ -126,8 +127,14 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         let keys = ["SUPERVISOR", "SUPERVISOR_API", "SUPERVISOR_SOCKET", "SUPERVISOR_TOKEN", "HASSIO_TOKEN"]
         let isFileEditor = record.slug == "core_configurator" &&
             record.image.hasPrefix("ghcr.io/home-assistant/app-configurator:")
-        let overridden = keys + Array(record.environment.keys) + (isFileEditor ? ["HC_ALLOWED_NETWORKS"] : [])
+        let timezone = await factory.timezone?()
+        let overridden = keys + Array(record.environment.keys)
+            + (isFileEditor ? ["HC_ALLOWED_NETWORKS"] : [])
+            + (timezone != nil && record.environment["TZ"] == nil ? ["TZ"] : [])
         process.environmentVariables.removeAll { item in overridden.contains { item.hasPrefix($0 + "=") } }
+        if let timezone, record.environment["TZ"] == nil {
+            process.environmentVariables.append("TZ=\(timezone)")
+        }
         process.environmentVariables += record.environment.sorted { $0.key < $1.key }
             .filter { !isFileEditor || $0.key != "HC_ALLOWED_NETWORKS" }
             .map { "\($0.key)=\($0.value)" }

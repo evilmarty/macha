@@ -24,12 +24,20 @@ enum SupervisorSetup {
         case existing, initialize, ready
     }
 
+    struct Options: Codable, Equatable, Sendable {
+        var timezone: String?
+        var country: String?
+        var corePort: Int?
+        var coreSSL: Bool?
+    }
+
     private struct Record: Codable {
         let version: Int
         let state: State
+        var options: Options?
     }
 
-    private static let stateName = "supervisor-setup.plist"
+    private static let stateName = "supervisor.plist"
     private static let initialConfiguration = Data("default_config:\nhassio:\n".utf8)
 
     // The runtime's exclusive lock must remain held for setup and Core startup.
@@ -43,8 +51,24 @@ enum SupervisorSetup {
         var config = stat()
         if fstatat(root, "config", &config, AT_SYMLINK_NOFOLLOW) == 0 { return .existing }
         guard errno == ENOENT else { throw posixError() }
-        try createRecord(Record(version: 1, state: .initializing), root: root)
+        try createRecord(Record(version: 1, state: .initializing, options: nil), root: root)
         return .initialize
+    }
+
+    static func readOptions(directory: URL) throws -> Options {
+        let root = try openDirectory(directory.path)
+        defer { close(root) }
+        try checkPrivate(root)
+        return try readRecord(root)?.options ?? Options()
+    }
+
+    static func saveOptions(_ options: Options, directory: URL) throws {
+        let root = try openDirectory(directory.path)
+        defer { close(root) }
+        try checkPrivate(root)
+        let existing = try readRecord(root)
+        let record = Record(version: 1, state: existing?.state ?? .ready, options: options)
+        try replaceRecord(record, root: root)
     }
 
     static func prepareConfiguration(directory: URL) throws {
@@ -91,7 +115,9 @@ enum SupervisorSetup {
         let root = try openDirectory(directory.path)
         defer { close(root) }
         try checkPrivate(root)
-        guard try readRecord(root)?.state == .initializing else { throw SupervisorSetupError.invalidState }
+        guard let existing = try readRecord(root), existing.state == .initializing else {
+            throw SupervisorSetupError.invalidState
+        }
 
         let config = open(try SupervisorConfigurationLayout.configuration(directory: directory).path,
                           O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -122,7 +148,7 @@ enum SupervisorSetup {
         }
         guard fcntl(file, F_FULLFSYNC) == 0, fsync(storage) == 0,
               fsync(config) == 0 else { throw posixError() }
-        try replaceRecord(Record(version: 1, state: .ready), root: root)
+        try replaceRecord(Record(version: 1, state: .ready, options: existing.options), root: root)
     }
 
     private static func openDirectory(_ path: String) throws -> Int32 {
@@ -149,10 +175,10 @@ enum SupervisorSetup {
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               info.st_uid == getuid(), info.st_mode & 0o077 == 0,
-              info.st_nlink == 1, info.st_size > 0, info.st_size <= 4096 else {
+              info.st_nlink == 1, info.st_size > 0, info.st_size <= 16_384 else {
             throw SupervisorSetupError.invalidState
         }
-        guard let record = try? PropertyListDecoder().decode(Record.self, from: read(fd, limit: 4096)),
+        guard let record = try? PropertyListDecoder().decode(Record.self, from: read(fd, limit: 16_384)),
               record.version == 1 else { throw SupervisorSetupError.invalidState }
         return record
     }
@@ -163,7 +189,7 @@ enum SupervisorSetup {
     }
 
     private static func replaceRecord(_ record: Record, root: Int32) throws {
-        let temporary = ".supervisor-setup-\(UUID().uuidString.lowercased()).tmp"
+        let temporary = ".supervisor-\(UUID().uuidString.lowercased()).tmp"
         try writeRecord(record, name: temporary, root: root)
         guard renameat(root, temporary, root, stateName) == 0 else {
             let error = posixError()

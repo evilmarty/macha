@@ -261,15 +261,17 @@ public actor MachaRuntime: SupervisorRuntime {
                                                     capacityInBytes: 16 * 1024 * 1024 * 1024)
                 _ = try await snapshots.unpack(image)
                 try Task.checkCancellation()
-                let status = SupervisorStatusEndpoint(timezone: TimeZone.current.identifier) { [weak self] in
-                    guard let self else { throw RuntimeError.exitedDuringStartup }
-                    return try await self.supervisorFacts(image: image)
-                }
                 let apps = try SupervisorAppsEndpoint(
                     directory: directory.appendingPathComponent("apps", isDirectory: true),
                     repositoryPreferences: repositoryPreferences
                 )
                 if let preferences { try await apps.reconcileRepositories(preferences.appRepositories) }
+                let status = try SupervisorStatusEndpoint(
+                    timezone: TimeZone.current.identifier, directory: directory
+                ) { [weak self] in
+                    guard let self else { throw RuntimeError.exitedDuringStartup }
+                    return try await self.supervisorFacts(image: image, apps: apps)
+                }
                 let session = try await SupervisorRuntimeSession.start(
                     directory: directory, jobs: jobs, storage: storage, log: supervisorLog, status: status,
                     apps: apps, logMaxBytes: preferences?.logMaxBytes ?? 1_048_576,
@@ -286,9 +288,9 @@ public actor MachaRuntime: SupervisorRuntime {
                         guard let self else { throw RuntimeError.exitedDuringStartup }
                         try await self.notifyCore(job, image: image)
                     },
-                    restartRunningCore: { [weak self] in
+                    restartRunningCore: { [weak self] safeMode in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
-                        try await self.restartRunningCore()
+                        try await self.restartRunningCore(safeMode: safeMode)
                     },
                     stopCore: { [weak self] job in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
@@ -451,7 +453,8 @@ public actor MachaRuntime: SupervisorRuntime {
             environment["SUPERVISOR_SOCKET"] = SupervisedCoreConfiguration.supervisorSocket
             environment["SUPERVISOR_CORE_API_SOCKET"] = SupervisedCoreConfiguration.coreSocket
             environment["HA_DUPLICATE_LOG_FILE"] = "1"
-            environment["SETUP_PORT"] = "8123"
+            environment["TZ"] = await session.status.currentTimezone
+            environment["SETUP_PORT"] = String(await session.status.currentCorePort ?? 8123)
             let runtime = ContainerGuestRuntime(
                 store: session.store,
                 snapshots: session.snapshots,
@@ -542,20 +545,22 @@ public actor MachaRuntime: SupervisorRuntime {
         return instance.container
     }
 
-    private func supervisorFacts(image: Image) throws -> SupervisorStatusEndpoint.Facts {
+    private func supervisorFacts(image: Image, apps: SupervisorAppsEndpoint) async throws -> SupervisorStatusEndpoint.Facts {
         guard let network = supervisorNetwork else { throw RuntimeError.exitedDuringStartup }
         let filesystem = try FileManager.default.attributesOfFileSystem(forPath: directory.path)
         guard let total = (filesystem[.systemSize] as? NSNumber)?.doubleValue,
               let free = (filesystem[.systemFreeSize] as? NSNumber)?.doubleValue else {
             throw RuntimeError.startup("Unable to read storage capacity.")
         }
+        let summary = try await apps.supervisorSummary()
         let gib = Double(1024 * 1024 * 1024)
         return .init(supervisorVersion: "0.1.0", coreVersion: Self.supervisedCoreVersion, image: image.digest,
                      guestAddress: network.guest, gateway: network.gateway, subnet: network.subnet,
                      hostname: Host.current().localizedName ?? "macha", operatingSystem: "macOS",
                      architecture: "aarch64", port: 8123, ssl: false, diskFree: free / gib,
                      diskTotal: total / gib, diskUsed: (total - free) / gib,
-                     healthy: cleanupFailure == nil, internetAvailable: false)
+                     healthy: cleanupFailure == nil, internetAvailable: false,
+                     addons: summary.addons, addonsRepositories: summary.repositories)
     }
 
     private func notifyCore(_ job: SupervisorJob, image: Image) async throws {
@@ -616,7 +621,7 @@ public actor MachaRuntime: SupervisorRuntime {
         launchID = nil
     }
 
-    func restartRunningCore() async throws {
+    func restartRunningCore(safeMode: Bool = false) async throws {
         guard let session = supervisorSession, let report = reportEvent,
               active != nil, launchID != nil, !isStarting, cleanupTask == nil else {
             throw RuntimeError.exitedDuringStartup
@@ -630,6 +635,9 @@ public actor MachaRuntime: SupervisorRuntime {
             stopped = true
             try await stopActive(graceful: true)
             launchID = nil
+            if safeMode {
+                try Self.createSafeModeMarker(in: directory)
+            }
             let endpoints = try await startSupervised(report: report, decision: .ready,
                                                       completingRestore: nil, existingPermit: permit)
             try await session.jobs.endLifecycleChange(permit)
@@ -640,6 +648,19 @@ public actor MachaRuntime: SupervisorRuntime {
             catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
             if stopped { report(.failed("Core restart failed. Open Logs for details.")) }
             throw original
+        }
+    }
+
+    private static func createSafeModeMarker(in directory: URL) throws {
+        let configPath = try SupervisorConfigurationLayout.configuration(directory: directory).path
+        let config = open(configPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard config >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(config) }
+        let fd = openat(config, "safe-mode", O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        guard fcntl(fd, F_FULLFSYNC) == 0, fsync(config) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
     }
 

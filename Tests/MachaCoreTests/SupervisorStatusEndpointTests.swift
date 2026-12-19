@@ -70,9 +70,76 @@ final class SupervisorStatusEndpointTests: XCTestCase {
     func testAppRoutesAreNotHandledAsStatusRequests() async {
         let endpoint = SupervisorStatusEndpoint(timezone: "UTC") { Self.facts }
         let apps = await endpoint.response(to: request("/addons"))
-        XCTAssertEqual(apps.status, 503)
+        XCTAssertEqual(apps.status, 404)
         let store = await endpoint.response(to: request("/store"))
-        XCTAssertEqual(store.status, 503)
+        XCTAssertEqual(store.status, 404)
+    }
+
+    func testSupervisorInfoIncludesV1Fields() async throws {
+        let facts = SupervisorStatusEndpoint.Facts(
+            supervisorVersion: "0.0.0+macha", coreVersion: "2026.12.2",
+            image: "example/core", guestAddress: "192.0.2.2", gateway: "192.0.2.1",
+            subnet: "192.0.2.0/24", hostname: "test-host", operatingSystem: "macOS",
+            architecture: "aarch64", port: 8123, ssl: false, diskFree: 1, diskTotal: 3,
+            diskUsed: 2, healthy: true, internetAvailable: false,
+            addons: [
+                .init(name: "File Editor", slug: "core_configurator", version: "5.8.0",
+                      versionLatest: "5.8.0", updateAvailable: false, state: "started",
+                      repository: "core", icon: true)
+            ],
+            addonsRepositories: [
+                .init(name: "Home Assistant Apps", slug: "core")
+            ]
+        )
+        let endpoint = SupervisorStatusEndpoint(timezone: "UTC") { facts }
+        let info = try await data(endpoint, "/supervisor/info")
+        XCTAssertEqual(info["wait_boot"] as? Int, 5)
+        XCTAssertTrue(info["version_url"] is NSNull)
+        XCTAssertTrue(info["os_update_repo"] is NSNull)
+        let addons = try XCTUnwrap(info["addons"] as? [[String: Any]])
+        XCTAssertEqual(addons.count, 1)
+        XCTAssertEqual(addons[0]["slug"] as? String, "core_configurator")
+        XCTAssertEqual(addons[0]["name"] as? String, "File Editor")
+        XCTAssertEqual(addons[0]["state"] as? String, "started")
+        XCTAssertEqual(addons[0]["icon"] as? Bool, true)
+        let repos = try XCTUnwrap(info["addons_repositories"] as? [[String: Any]])
+        XCTAssertEqual(repos.count, 1)
+        XCTAssertEqual(repos[0]["slug"] as? String, "core")
+        XCTAssertEqual(repos[0]["name"] as? String, "Home Assistant Apps")
+    }
+
+    func testSupervisorAndCoreOptionsPersistAcrossRestarts() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
+
+        let first = try SupervisorStatusEndpoint(timezone: "UTC", directory: directory) { Self.facts }
+        let svUpdate = await first.response(to: request(
+            "/supervisor/options", method: "POST",
+            body: #"{"timezone":"Australia/Sydney","country":"AU"}"#
+        ))
+        XCTAssertEqual(svUpdate.status, 200)
+        let coreUpdate = await first.response(to: request(
+            "/core/options", method: "POST",
+            body: #"{"port":8443,"ssl":true}"#
+        ))
+        XCTAssertEqual(coreUpdate.status, 200)
+
+        let reloaded = try SupervisorStatusEndpoint(timezone: "UTC", directory: directory) { Self.facts }
+        let svInfo = try await data(reloaded, "/supervisor/info")
+        XCTAssertEqual(svInfo["timezone"] as? String, "Australia/Sydney")
+        XCTAssertEqual(svInfo["country"] as? String, "AU")
+        let coreInfo = try await data(reloaded, "/core/info")
+        XCTAssertEqual(coreInfo["port"] as? Int, 8443)
+        XCTAssertEqual(coreInfo["ssl"] as? Bool, true)
+        let tz = await reloaded.currentTimezone
+        let port = await reloaded.currentCorePort
+        let ssl = await reloaded.currentCoreSSL
+        XCTAssertEqual(tz, "Australia/Sydney")
+        XCTAssertEqual(port, 8443)
+        XCTAssertEqual(ssl, true)
     }
 
     nonisolated private static let facts = SupervisorStatusEndpoint.Facts(

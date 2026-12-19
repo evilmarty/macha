@@ -19,10 +19,40 @@ actor SupervisorStatusEndpoint {
         let diskUsed: Double
         let healthy: Bool
         let internetAvailable: Bool
+        let addons: [SupervisorAppsEndpoint.Summary.Addon]
+        let addonsRepositories: [SupervisorAppsEndpoint.Summary.Repository]
+
+        init(supervisorVersion: String, coreVersion: String, image: String,
+             guestAddress: String, gateway: String, subnet: String,
+             hostname: String, operatingSystem: String, architecture: String,
+             port: Int, ssl: Bool, diskFree: Double, diskTotal: Double,
+             diskUsed: Double, healthy: Bool, internetAvailable: Bool,
+             addons: [SupervisorAppsEndpoint.Summary.Addon] = [],
+             addonsRepositories: [SupervisorAppsEndpoint.Summary.Repository] = []) {
+            self.supervisorVersion = supervisorVersion
+            self.coreVersion = coreVersion
+            self.image = image
+            self.guestAddress = guestAddress
+            self.gateway = gateway
+            self.subnet = subnet
+            self.hostname = hostname
+            self.operatingSystem = operatingSystem
+            self.architecture = architecture
+            self.port = port
+            self.ssl = ssl
+            self.diskFree = diskFree
+            self.diskTotal = diskTotal
+            self.diskUsed = diskUsed
+            self.healthy = healthy
+            self.internetAvailable = internetAvailable
+            self.addons = addons
+            self.addonsRepositories = addonsRepositories
+        }
     }
 
     typealias ReadFacts = @Sendable () async throws -> Facts
     private let readFacts: ReadFacts
+    private let directory: URL?
     private var timezone: String
     private var country: String?
     private var corePort: Int?
@@ -30,8 +60,23 @@ actor SupervisorStatusEndpoint {
 
     init(timezone: String, readFacts: @escaping ReadFacts) {
         self.timezone = timezone
+        self.directory = nil
         self.readFacts = readFacts
     }
+
+    init(timezone: String, directory: URL, readFacts: @escaping ReadFacts) throws {
+        let saved = try SupervisorSetup.readOptions(directory: directory)
+        self.timezone = saved.timezone ?? timezone
+        self.country = saved.country
+        self.corePort = saved.corePort
+        self.coreSSL = saved.coreSSL
+        self.directory = directory
+        self.readFacts = readFacts
+    }
+
+    var currentTimezone: String { timezone }
+    var currentCorePort: Int? { corePort }
+    var currentCoreSSL: Bool? { coreSSL }
 
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard let target = URLComponents(string: request.target), target.scheme == nil, target.host == nil,
@@ -81,11 +126,15 @@ actor SupervisorStatusEndpoint {
             case "/supervisor/info":
                 data = [
                     "version": facts.supervisorVersion, "version_latest": null, "update_available": false,
-                    "channel": "stable", "arch": facts.architecture, "supported": false,
+                    "channel": "stable", "version_url": null, "os_update_repo": null,
+                    "arch": facts.architecture, "supported": false,
                     "healthy": facts.healthy, "ip_address": facts.gateway, "timezone": timezone,
                     "logging": "info", "debug": false, "debug_block": false, "diagnostics": false,
                     "auto_update": false, "country": country as Any? ?? null,
-                    "detect_blocking_io": false, "feature_flags": ["supervisor_v2_api": false]
+                    "detect_blocking_io": false, "feature_flags": ["supervisor_v2_api": false],
+                    "wait_boot": 5,
+                    "addons": facts.addons.map(\.json),
+                    "addons_repositories": facts.addonsRepositories.map(\.json)
                 ]
             case "/os/info":
                 data = [
@@ -124,7 +173,7 @@ actor SupervisorStatusEndpoint {
                     "issues": [String](), "checks": [String](), "suggestions": [String]()
                 ]
             default:
-                return .error(503, "Supervisor operation is not available")
+                return .error(404, "Not Found")
             }
             return try Self.success(data)
         } catch {
@@ -165,12 +214,18 @@ actor SupervisorStatusEndpoint {
                 return .error(400, "Invalid country")
             }
         }
-        timezone = newTimezone
-        country = newCountry
+        let optionsToSave = SupervisorSetup.Options(
+            timezone: newTimezone, country: newCountry, corePort: corePort, coreSSL: coreSSL
+        )
         do {
+            if let directory {
+                try SupervisorSetup.saveOptions(optionsToSave, directory: directory)
+            }
+            timezone = newTimezone
+            country = newCountry
             return try Self.success([:])
         } catch {
-            NSLog("macha: unable to encode Supervisor options response")
+            NSLog("macha: unable to persist Supervisor options")
             return .error(500, "Unable to update Supervisor options")
         }
     }
@@ -199,12 +254,18 @@ actor SupervisorStatusEndpoint {
             }
             newSSL = value.boolValue
         }
-        corePort = newPort
-        coreSSL = newSSL
+        let optionsToSave = SupervisorSetup.Options(
+            timezone: timezone, country: country, corePort: newPort, coreSSL: newSSL
+        )
         do {
+            if let directory {
+                try SupervisorSetup.saveOptions(optionsToSave, directory: directory)
+            }
+            corePort = newPort
+            coreSSL = newSSL
             return try Self.success([:])
         } catch {
-            NSLog("macha: unable to encode Core options response")
+            NSLog("macha: unable to persist Core options")
             return .error(500, "Unable to update Core options")
         }
     }

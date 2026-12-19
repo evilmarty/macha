@@ -451,6 +451,7 @@ final class SupervisorHTTPTransportTests: XCTestCase {
             let port = try XCTUnwrap(serverPort)
             let id = job.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             for (path, status) in [("/supervisor/logs", 200), ("/jobs/\(id)", 200), ("/backups", 503),
+                                   ("/unknown/endpoint", 404),
                                    ("/backups/abcd1234/download?location=.local", 200),
                                    ("/backups/abcd1234/download?location=.cloud_backup", 404),
                                    ("/backups/abcd5678/download", 200),
@@ -477,5 +478,61 @@ final class SupervisorHTTPTransportTests: XCTestCase {
             try await server.stop()
             throw error
         }
+    }
+
+    func testRouterAliasesHomeAssistantPathsAndReturnsNotFoundForUnknownRoutes() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = try SupervisorLog(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let backupsDirectory = directory.appendingPathComponent("backups")
+        try FileManager.default.createDirectory(at: backupsDirectory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let backups = try SupervisorBackupStorage(directory: backupsDirectory)
+        let status = SupervisorStatusEndpoint(timezone: "UTC") {
+            SupervisorStatusEndpoint.Facts(
+                supervisorVersion: "0.1.0", coreVersion: "2026.12.2", image: "example/core",
+                guestAddress: "192.0.2.2", gateway: "192.0.2.1", subnet: "192.0.2.0/24",
+                hostname: "test-host", operatingSystem: "macOS", architecture: "aarch64",
+                port: 8123, ssl: false, diskFree: 1, diskTotal: 3, diskUsed: 2,
+                healthy: true, internetAvailable: false
+            )
+        }
+        let router = SupervisorRouter(
+            logs: SupervisorLogEndpoint(log: log),
+            jobs: SupervisorJobEndpoint(jobs: jobs),
+            downloads: SupervisorBackupDownloadEndpoint(storage: backups),
+            status: status,
+            coreCheck: SupervisorCoreCheckEndpoint(check: { _ in
+                SupervisorHTTPResponse(status: 200, contentType: "application/json",
+                                       body: Data(#"{"result":"valid","errors":null}"#.utf8))
+            }, report: { _ in }),
+            coreRestart: SupervisorCoreRestartEndpoint(restart: { _ in }, report: { _ in })
+        )
+
+        let unknown = await router.response(to: .init(method: "GET", target: "/does/not/exist", range: nil, body: Data()))
+        XCTAssertEqual(unknown.status, 404)
+
+        let wrongMethod = await router.response(to: .init(method: "GET", target: "/homeassistant/restart", range: nil, body: Data()))
+        XCTAssertEqual(wrongMethod.status, 405)
+
+        let info = await router.response(to: .init(method: "GET", target: "/homeassistant/info", range: nil, body: Data()))
+        XCTAssertEqual(info.status, 200)
+
+        let options = await router.response(to: .init(method: "POST", target: "/homeassistant/options", range: nil,
+                                                      body: Data(#"{"port":8443}"#.utf8)))
+        XCTAssertEqual(options.status, 200)
+
+        let check = await router.response(to: .init(method: "POST", target: "/homeassistant/check", range: nil, body: Data()))
+        XCTAssertEqual(check.status, 200)
+
+        let restart = await router.response(to: .init(method: "POST", target: "/homeassistant/restart", range: nil,
+                                                      body: Data(#"{"safe_mode":true,"force":true}"#.utf8)))
+        XCTAssertEqual(restart.status, 200)
     }
 }

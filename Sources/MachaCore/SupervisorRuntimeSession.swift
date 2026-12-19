@@ -11,6 +11,7 @@ struct SupervisorPanelNotificationError: LocalizedError {
 actor SupervisorRuntimeSession {
     let jobs: SupervisorJobs
     let storage: SupervisorBackupStorage
+    let status: SupervisorStatusEndpoint
     let service: SupervisorBackupService
     let appRuntime: SupervisorAppRuntime
     let store: ImageStore
@@ -26,7 +27,7 @@ actor SupervisorRuntimeSession {
     private let ingress: SupervisorIngress
     private var stopped = false
 
-    private init(jobs: SupervisorJobs, storage: SupervisorBackupStorage,
+    private init(jobs: SupervisorJobs, storage: SupervisorBackupStorage, status: SupervisorStatusEndpoint,
                  service: SupervisorBackupService, appRuntime: SupervisorAppRuntime,
                  store: ImageStore, image: Image, snapshots: SnapshotManager,
                  kernel: Kernel, initfs: Mount, socketDirectory: URL,
@@ -34,6 +35,7 @@ actor SupervisorRuntimeSession {
                  ingress: SupervisorIngress) {
         self.jobs = jobs
         self.storage = storage
+        self.status = status
         self.service = service
         self.appRuntime = appRuntime
         self.store = store
@@ -57,7 +59,7 @@ actor SupervisorRuntimeSession {
         store: ImageStore, image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         limits: SupervisorBackupService.Limits, output: any Writer, errors: any Writer,
         notify: @escaping @Sendable (SupervisorJob) async throws -> Void,
-        restartRunningCore: @escaping @Sendable () async throws -> Void,
+        restartRunningCore: @escaping @Sendable (Bool) async throws -> Void,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         finalizeRestore: @escaping @Sendable (SupervisorJob) async throws -> Void,
@@ -104,6 +106,7 @@ actor SupervisorRuntimeSession {
                 store: store, snapshots: snapshots, kernel: kernel, initfs: initfs,
                 runs: directory.appendingPathComponent("runs"), output: output, errors: errors, appLogs: appLogs,
                 sharedDirectory: directory,
+                timezone: { await status.currentTimezone },
                 handler: { request in await service.router.response(to: request) },
                 coreHandler: { request in await coreProxy.response(to: request) },
                 coreSocket: socketDirectory.appendingPathComponent("core.sock"),
@@ -163,7 +166,7 @@ actor SupervisorRuntimeSession {
             ) { request in
                 await service.router.response(to: request)
             }
-            return SupervisorRuntimeSession(jobs: jobs, storage: storage, service: service, appRuntime: appRuntime,
+            return SupervisorRuntimeSession(jobs: jobs, storage: storage, status: status, service: service, appRuntime: appRuntime,
                                             store: store,
                                             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
                                             socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy,

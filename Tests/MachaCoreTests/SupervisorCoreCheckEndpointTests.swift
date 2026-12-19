@@ -20,24 +20,42 @@ final class SupervisorCoreCheckEndpointTests: XCTestCase {
         }
     }
 
-    func testForwardsCheckAndRejectsInvalidConfigurationWithoutLeakingDetails() async throws {
-        for (result, expected) in [("valid", 200), ("invalid", 400)] {
+    func testForwardsCheckAndReturnsValidationErrors() async throws {
+        for (result, errors, expected, expectedMessage) in [
+            ("valid", "ignored", 200, nil as String?),
+            ("invalid", "Integration error: foo - Integration 'foo' not found.", 400,
+             "Integration error: foo - Integration 'foo' not found."),
+            ("invalid", "", 400, "Home Assistant configuration is invalid")
+        ] {
             let log = Log()
             let endpoint = SupervisorCoreCheckEndpoint(check: { request in
                 XCTAssertEqual(request.method, "POST")
                 XCTAssertEqual(request.target, "/api/config/core/check_config")
-                return SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                                              body: Data(#"{"result":"\#(result)","errors":"private detail"}"#.utf8))
+                let payload = try! JSONSerialization.data(withJSONObject: ["result": result, "errors": errors])
+                return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: payload)
             }, report: { log.append($0) })
             let response = await endpoint.response(to: .init(method: "POST", target: "/core/check",
                                                              range: nil, body: Data()))
             XCTAssertEqual(response.status, expected)
             guard case .data(let body) = response.body else { return XCTFail("Expected a response body") }
-            XCTAssertFalse(String(decoding: body, as: UTF8.self).contains("private detail"))
+            if let expectedMessage {
+                let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+                XCTAssertEqual(json["message"] as? String, expectedMessage)
+            }
             XCTAssertEqual(log.read(), ["Core configuration check requested.",
                                        result == "valid" ? "Core configuration check completed."
                                                          : "Core configuration check failed."])
         }
+    }
+
+    func testAcceptsLegacyHomeAssistantCheckAlias() async {
+        let endpoint = SupervisorCoreCheckEndpoint(check: { _ in
+            SupervisorHTTPResponse(status: 200, contentType: "application/json",
+                                   body: Data(#"{"result":"valid","errors":null}"#.utf8))
+        }, report: { _ in })
+        let response = await endpoint.response(to: .init(method: "POST", target: "/homeassistant/check",
+                                                         range: nil, body: Data()))
+        XCTAssertEqual(response.status, 200)
     }
 
     func testRejectsUnexpectedRequestsAndMalformedCoreResponses() async {

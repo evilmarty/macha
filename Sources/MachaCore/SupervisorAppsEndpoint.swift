@@ -27,6 +27,44 @@ enum RepositoryPreferences: Sendable {
 }
 
 actor SupervisorAppsEndpoint {
+    struct Summary: Sendable {
+        struct Addon: Sendable {
+            let name: String
+            let slug: String
+            let version: String
+            let versionLatest: String
+            let updateAvailable: Bool
+            let state: String
+            let repository: String
+            let icon: Bool
+
+            var json: [String: Any] {
+                [
+                    "name": name,
+                    "slug": slug,
+                    "version": version,
+                    "version_latest": versionLatest,
+                    "update_available": updateAvailable,
+                    "state": state,
+                    "repository": repository,
+                    "icon": icon
+                ]
+            }
+        }
+
+        struct Repository: Sendable {
+            let name: String
+            let slug: String
+
+            var json: [String: Any] {
+                ["name": name, "slug": slug]
+            }
+        }
+
+        let addons: [Addon]
+        let repositories: [Repository]
+    }
+
     private struct Repository: Codable, Sendable {
         let slug: String
         let name: String
@@ -831,9 +869,14 @@ actor SupervisorAppsEndpoint {
 
     private func loadApps() async throws -> [App] {
         try await ensureRepositoriesPresent()
+        return try readLocalApps()
+    }
+
+    private func readLocalApps() throws -> [App] {
         var result: [App] = []
         for repository in try repositories() {
             let root = repositoryURL(repository.slug)
+            guard FileManager.default.fileExists(atPath: root.path) else { continue }
             let configFiles: [URL]
             do {
                 configFiles = try Self.appConfigurationFiles(in: root)
@@ -861,6 +904,30 @@ actor SupervisorAppsEndpoint {
             }
         }
         return result.sorted { $0.slug < $1.slug }
+    }
+
+    func supervisorSummary() async throws -> Summary {
+        let repos = try repositories().map { Summary.Repository(name: $0.name, slug: $0.slug) }
+        guard let runtime else {
+            return Summary(addons: [], repositories: repos)
+        }
+        let records = try await runtime.registry.all()
+        let appsBySlug = Dictionary(uniqueKeysWithValues: (try readLocalApps()).map { ($0.slug, $0) })
+        let addons = records.map { record -> Summary.Addon in
+            let app = appsBySlug[record.slug]
+            let latest = (app?.config["version"] as? String) ?? record.version
+            return Summary.Addon(
+                name: (app?.config["name"] as? String) ?? record.slug,
+                slug: record.slug,
+                version: record.version,
+                versionLatest: latest,
+                updateAvailable: app != nil && latest != record.version,
+                state: Self.state(record),
+                repository: app?.repository ?? "",
+                icon: app?.file("icon.png") != nil
+            )
+        }
+        return Summary(addons: addons, repositories: repos)
     }
 
     func definition(for slug: String) async throws -> SupervisorAppDefinition {

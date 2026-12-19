@@ -7,7 +7,8 @@ struct SupervisorCoreCheckEndpoint: Sendable {
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
         let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
-        guard request.target == "/core/check", request.range == nil, request.upload == nil,
+        guard request.target == "/core/check" || request.target == "/homeassistant/check",
+              request.range == nil, request.upload == nil,
               request.body.isEmpty || emptyObject else {
             return .error(400, "Invalid Core configuration check request")
         }
@@ -22,7 +23,14 @@ struct SupervisorCoreCheckEndpoint: Sendable {
         }
         guard status == "valid" else {
             report("Core configuration check failed.")
-            return .error(400, "Home Assistant configuration is invalid")
+            let message: String
+            if let errors = value["errors"] as? String,
+               !errors.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                message = errors
+            } else {
+                message = "Home Assistant configuration is invalid"
+            }
+            return .error(400, message)
         }
         report("Core configuration check completed.")
         return SupervisorHTTPResponse(status: 200, contentType: "application/json",

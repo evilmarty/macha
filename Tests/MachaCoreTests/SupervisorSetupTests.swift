@@ -70,13 +70,36 @@ final class SupervisorSetupTests: XCTestCase {
     func testInvalidAndSymlinkStateFailClosed() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let marker = directory.appendingPathComponent("supervisor-setup.plist")
+        let marker = directory.appendingPathComponent("supervisor.plist")
         try Data(#"{"version":2,"state":"ready"}"#.utf8).write(to: marker)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
         XCTAssertThrowsError(try SupervisorSetup.prepare(directory: directory))
         try FileManager.default.removeItem(at: marker)
         try FileManager.default.createSymbolicLink(atPath: marker.path, withDestinationPath: "/dev/null")
         XCTAssertThrowsError(try SupervisorSetup.prepare(directory: directory))
+    }
+
+    func testOptionsAndSetupStateShareSupervisorPlist() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
+        let options = SupervisorSetup.Options(
+            timezone: "Australia/Sydney", country: "AU", corePort: 8443, coreSSL: true
+        )
+        try SupervisorSetup.saveOptions(options, directory: directory)
+        XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
+        XCTAssertEqual(try SupervisorSetup.readOptions(directory: directory), options)
+
+        try SupervisorSetup.prepareConfiguration(directory: directory)
+        let storage = directory.appendingPathComponent("config/.storage")
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let selected = #"{"version":1,"minor_version":9,"key":"backup","data":{"config":{"create_backup":{"agent_ids":["hassio.local"]}}}}"#
+        try Data(selected.utf8).write(to: storage.appendingPathComponent("backup"))
+        try SupervisorSetup.finish(directory: directory)
+
+        XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .ready)
+        XCTAssertEqual(try SupervisorSetup.readOptions(directory: directory), options)
     }
 
     private func makeDirectory() throws -> URL {

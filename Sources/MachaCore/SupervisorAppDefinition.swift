@@ -22,6 +22,9 @@ struct SupervisorAppDefinition: Sendable {
     let supervisorAPI: Bool
     let supervisorRole: SupervisorAppRole
     let homeAssistantAPI: Bool
+    let authAPI: Bool
+    let services: [SupervisorAppServiceAccess]
+    let discovery: [String]
     let environment: [String: String]
     let ports: [SupervisorAppPort]
     let ingress: SupervisorAppIngress?
@@ -55,16 +58,52 @@ struct SupervisorAppDefinition: Sendable {
             throw SupervisorAppDefinitionError.invalid("image")
         }
         for field in ["host_network", "host_pid", "host_ipc", "host_uts", "host_dbus", "full_access",
-                      "docker_api", "auth_api", "audio", "video", "gpio", "usb", "uart",
+                      "docker_api", "audio", "video", "gpio", "usb", "uart",
                       "devicetree", "kernel_modules", "realtime", "udev", "tmpfs", "stdin", "journald"] {
             if try Self.boolean(field, in: configuration, default: false) {
                 throw SupervisorAppDefinitionError.unsupported(field)
             }
         }
-        for field in ["devices", "privileged", "services", "discovery", "machine"] {
+        for field in ["devices", "privileged", "machine"] {
             if let value = configuration[field] {
                 guard let list = value as? [Any] else { throw SupervisorAppDefinitionError.invalid(field) }
                 if !list.isEmpty { throw SupervisorAppDefinitionError.unsupported(field) }
+            }
+        }
+        var discovery: [String] = []
+        if let value = configuration["discovery"] {
+            guard let list = value as? [String] else { throw SupervisorAppDefinitionError.invalid("discovery") }
+            var seenDiscovery: Set<String> = []
+            for entry in list {
+                guard !entry.isEmpty, entry.utf8.count <= 128,
+                      entry.utf8.allSatisfy({
+                          (48...57).contains($0) || (65...90).contains($0) ||
+                              (97...122).contains($0) || $0 == 45 || $0 == 95
+                      }),
+                      seenDiscovery.insert(entry).inserted else {
+                    throw SupervisorAppDefinitionError.invalid("discovery")
+                }
+                discovery.append(entry)
+            }
+        }
+        var services: [SupervisorAppServiceAccess] = []
+        if let value = configuration["services"] {
+            guard let list = value as? [String] else { throw SupervisorAppDefinitionError.invalid("services") }
+            var seenServices: Set<String> = []
+            for entry in list {
+                let parts = entry.split(separator: ":", omittingEmptySubsequences: false)
+                guard parts.count == 2 else { throw SupervisorAppDefinitionError.invalid("services") }
+                let serviceName = String(parts[0])
+                guard SupervisorServicesEndpoint.supportedServices.contains(serviceName) else {
+                    throw SupervisorAppDefinitionError.unsupported("services \(serviceName)")
+                }
+                guard let serviceRole = SupervisorAppServiceAccess.Role(rawValue: String(parts[1])) else {
+                    throw SupervisorAppDefinitionError.invalid("services")
+                }
+                guard seenServices.insert(serviceName).inserted else {
+                    throw SupervisorAppDefinitionError.invalid("services")
+                }
+                services.append(.init(service: serviceName, role: serviceRole))
             }
         }
         let ingress: SupervisorAppIngress?
@@ -211,6 +250,9 @@ struct SupervisorAppDefinition: Sendable {
         supervisorAPI = try Self.boolean("hassio_api", in: configuration, default: false)
         supervisorRole = role
         homeAssistantAPI = try Self.boolean("homeassistant_api", in: configuration, default: false)
+        authAPI = try Self.boolean("auth_api", in: configuration, default: false)
+        self.services = services
+        self.discovery = discovery
         self.environment = environment
         self.ports = ports
         self.ingress = ingress
@@ -224,7 +266,9 @@ struct SupervisorAppDefinition: Sendable {
     func record(imageDigest: String) -> SupervisorAppRecord {
         SupervisorAppRecord(slug: slug, image: image, imageDigest: imageDigest, version: version, options: options,
                             optionsSchema: optionsSchema, supervisorAPI: supervisorAPI, supervisorRole: supervisorRole,
-                            homeAssistantAPI: homeAssistantAPI,
+                            homeAssistantAPI: homeAssistantAPI, authAPI: authAPI ? true : nil,
+                            services: services.isEmpty ? nil : services,
+                            discovery: discovery.isEmpty ? nil : discovery,
                             environment: environment, ports: ports, ingress: ingress,
                             useInit: useInit, mappings: mappings, state: .stopped)
     }

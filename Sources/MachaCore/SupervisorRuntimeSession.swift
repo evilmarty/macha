@@ -83,18 +83,43 @@ actor SupervisorRuntimeSession {
             try await SupervisorIngressUserLookup.resolve(id, core: core, socket: coreSocket,
                                                            imageDigest: ArchiveHelper.supportedImageDigest)
         }
-        let service = SupervisorBackupService(
-            jobs: jobs, storage: storage, log: log, status: status, apps: apps, ingress: ingress, core: core,
-            coreSocket: coreSocket,
-            image: image, directory: directory, config: configuration,
-            limits: limits, notify: notify,
-            checkCore: { await coreProxy.response(to: $0) },
-            restartRunningCore: restartRunningCore,
-            stopCore: stopCore, restartCore: restartCore, finalizeRestore: finalizeRestore,
-            restoreNeedsAttention: restoreNeedsAttention
+        let auth = SupervisorAuthEndpoint(
+            directory: directory,
+            coreRequest: { await coreProxy.response(to: $0) },
+            listUsers: {
+                _ = try await core()
+                let request = try JSONSerialization.data(withJSONObject: ["operation": "auth_list"])
+                let output = try await CoreSupervisorControl.run(
+                    socket: coreSocket, imageDigest: ArchiveHelper.supportedImageDigest, request: request
+                )
+                struct Payload: Decodable { let users: [SupervisorAuthEndpoint.User] }
+                return try JSONDecoder().decode(Payload.self, from: output).users
+            }
         )
         do {
             let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("apps/runtime"))
+            let services = SupervisorServicesEndpoint(
+                directory: directory,
+                installedApps: { try await registry.all() }
+            )
+            let discovery = SupervisorDiscoveryEndpoint(
+                directory: directory,
+                installedApps: { try await registry.all() },
+                coreRequest: { await coreProxy.response(to: $0) }
+            )
+            let resolution = SupervisorResolutionEndpoint(directory: directory)
+            let security = SupervisorSecurityEndpoint(directory: directory)
+            let service = SupervisorBackupService(
+                jobs: jobs, storage: storage, log: log, status: status, apps: apps, ingress: ingress,
+                auth: auth, services: services, discovery: discovery, resolution: resolution, security: security, core: core,
+                coreSocket: coreSocket,
+                image: image, directory: directory, config: configuration,
+                limits: limits, notify: notify,
+                checkCore: { await coreProxy.response(to: $0) },
+                restartRunningCore: restartRunningCore,
+                stopCore: stopCore, restartCore: restartCore, finalizeRestore: finalizeRestore,
+                restoreNeedsAttention: restoreNeedsAttention
+            )
             let appData = try SupervisorAppData(directory: directory.appendingPathComponent("apps/data"))
             let appLogs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"),
                                                 maxBytes: logMaxBytes, generations: logGenerations)
@@ -111,6 +136,9 @@ actor SupervisorRuntimeSession {
                 handler: { request in await service.router.response(to: request) },
                 coreHandler: { request in await coreProxy.response(to: request) },
                 coreSocket: socketDirectory.appendingPathComponent("core.sock"),
+                authHandler: { request, slug in await auth.authenticate(request: request, appSlug: slug) },
+                servicesHandler: { request, slug in await services.response(to: request, appSlug: slug) },
+                discoveryHandler: { request, slug in await discovery.response(to: request, appSlug: slug) },
                 selfInfo: { record in
                     do {
                         guard let current = try await registry.get(record.slug) else {

@@ -171,7 +171,10 @@ actor SupervisorAppRuntime {
             slug: slug, image: definition.image, imageDigest: digest, version: definition.version,
             options: original.options, optionsSchema: definition.optionsSchema,
             supervisorAPI: definition.supervisorAPI, supervisorRole: definition.supervisorRole,
-            homeAssistantAPI: definition.homeAssistantAPI, environment: definition.environment,
+            homeAssistantAPI: definition.homeAssistantAPI, authAPI: definition.authAPI ? true : nil,
+            services: definition.services.isEmpty ? nil : definition.services,
+            discovery: definition.discovery.isEmpty ? nil : definition.discovery,
+            environment: definition.environment,
             ports: definition.ports, ingress: newIngress, useInit: definition.useInit,
             mappings: definition.mappings, state: current.state
         )

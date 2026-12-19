@@ -7,6 +7,11 @@ struct SupervisorRouter: Sendable {
     let status: SupervisorStatusEndpoint?
     let apps: SupervisorAppsEndpoint?
     let ingress: SupervisorIngress?
+    let auth: SupervisorAuthEndpoint?
+    let services: SupervisorServicesEndpoint?
+    let discovery: SupervisorDiscoveryEndpoint?
+    let resolution: SupervisorResolutionEndpoint?
+    let security: SupervisorSecurityEndpoint?
     let coreCheck: SupervisorCoreCheckEndpoint?
     let coreRestart: SupervisorCoreRestartEndpoint?
     let listings: SupervisorBackupListingEndpoint?
@@ -18,6 +23,11 @@ struct SupervisorRouter: Sendable {
     init(logs: SupervisorLogEndpoint, jobs: SupervisorJobEndpoint,
          downloads: SupervisorBackupDownloadEndpoint, status: SupervisorStatusEndpoint? = nil,
          apps: SupervisorAppsEndpoint? = nil, ingress: SupervisorIngress? = nil,
+         auth: SupervisorAuthEndpoint? = nil,
+         services: SupervisorServicesEndpoint? = nil,
+         discovery: SupervisorDiscoveryEndpoint? = nil,
+         resolution: SupervisorResolutionEndpoint? = nil,
+         security: SupervisorSecurityEndpoint? = nil,
          coreCheck: SupervisorCoreCheckEndpoint? = nil,
          coreRestart: SupervisorCoreRestartEndpoint? = nil,
          listings: SupervisorBackupListingEndpoint? = nil,
@@ -31,6 +41,11 @@ struct SupervisorRouter: Sendable {
         self.status = status
         self.apps = apps
         self.ingress = ingress
+        self.auth = auth
+        self.services = services
+        self.discovery = discovery
+        self.resolution = resolution
+        self.security = security
         self.coreCheck = coreCheck
         self.coreRestart = coreRestart
         self.listings = listings
@@ -68,7 +83,26 @@ struct SupervisorRouter: Sendable {
             guard let apps else { return .error(503, "Supervisor operation is not available") }
             return await apps.response(to: normalizedRequest)
         }
+        if normalizedPath == "/services" || normalizedPath.hasPrefix("/services/") {
+            guard let services else { return .error(503, "Supervisor operation is not available") }
+            return await services.response(to: normalizedRequest)
+        }
+        if normalizedPath == "/discovery" || normalizedPath.hasPrefix("/discovery/") {
+            guard let discovery else { return .error(503, "Supervisor operation is not available") }
+            return await discovery.response(to: normalizedRequest)
+        }
+        if normalizedPath.hasPrefix("/resolution/") {
+            guard let resolution else { return .error(503, "Supervisor operation is not available") }
+            return await resolution.response(to: normalizedRequest)
+        }
+        if normalizedPath.hasPrefix("/security/") {
+            guard let security else { return .error(503, "Supervisor operation is not available") }
+            return await security.response(to: normalizedRequest)
+        }
         switch normalizedPath {
+        case "/auth", "/auth/reset", "/auth/cache", "/auth/list":
+            guard let auth else { return .error(503, "Supervisor operation is not available") }
+            return await auth.response(to: normalizedRequest)
         case "/core/check":
             guard let coreCheck else { return .error(503, "Supervisor operation is not available") }
             return await coreCheck.response(to: normalizedRequest)
@@ -77,7 +111,7 @@ struct SupervisorRouter: Sendable {
             return await coreRestart.response(to: normalizedRequest)
         case "/supervisor/ping", "/supervisor/update", "/supervisor/options", "/core/options",
              "/info", "/core/info", "/supervisor/info", "/os/info", "/host/info", "/network/info",
-             "/mounts", "/ingress/panels", "/discovery", "/resolution/info":
+             "/mounts", "/ingress/panels":
             guard let status else { return .error(503, "Supervisor operation is not available") }
             return await status.response(to: normalizedRequest)
         case "/supervisor/logs", "/supervisor/logs/latest", "/supervisor/logs/follow":

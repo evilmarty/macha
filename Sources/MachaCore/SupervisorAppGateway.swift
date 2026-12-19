@@ -21,12 +21,17 @@ actor SupervisorAppGateway {
 
     static func start(host: String, port: Int, guest: String, token: String,
                       slug: String, supervisorAPI: Bool, supervisorRole: SupervisorAppRole = .default,
-                      homeAssistantAPI: Bool = false,
+                      homeAssistantAPI: Bool = false, authAPI: Bool = false,
+                      services: [SupervisorAppServiceAccess] = [],
+                      discovery: [String] = [],
                       coreSocket: URL? = nil,
                       coreVersion: @escaping @Sendable () async -> String = { MachaRuntime.supervisedCoreVersion },
                       coreHandler: @escaping SupervisorHTTPTransport.Handler = { _ in
                           .error(503, "Home Assistant API is unavailable")
                       },
+                      authHandler: SupervisorHTTPTransport.Handler? = nil,
+                      servicesHandler: SupervisorHTTPTransport.Handler? = nil,
+                      discoveryHandler: SupervisorHTTPTransport.Handler? = nil,
                       selfInfoHandler: SupervisorHTTPTransport.Handler? = nil,
                       selfOptionsHandler: SupervisorHTTPTransport.Handler? = nil,
                       handler: @escaping SupervisorHTTPTransport.Handler) async throws -> SupervisorAppGateway {
@@ -39,7 +44,8 @@ actor SupervisorAppGateway {
             } : nil
         ) { request in
             guard let route = authorizedTarget(request, slug: slug, supervisorAPI: supervisorAPI,
-                                               supervisorRole: supervisorRole, homeAssistantAPI: homeAssistantAPI) else {
+                                               supervisorRole: supervisorRole, homeAssistantAPI: homeAssistantAPI,
+                                               authAPI: authAPI, services: services, discovery: discovery) else {
                 return .error(403, "App operation is not permitted")
             }
             if request.target == "/addons/self/info", let selfInfoHandler {
@@ -62,6 +68,18 @@ actor SupervisorAppGateway {
                 guard request.upgrade == nil else { return .error(501, "WebSocket proxy is unavailable") }
                 target = path
                 destination = coreHandler
+            case .auth:
+                guard request.upgrade == nil else { return .error(400, "Invalid app request") }
+                guard let authHandler else { return .error(503, "Auth API is unavailable") }
+                return await authHandler(request)
+            case .services:
+                guard request.upgrade == nil else { return .error(400, "Invalid app request") }
+                guard let servicesHandler else { return .error(503, "Services API is unavailable") }
+                return await servicesHandler(request)
+            case .discovery:
+                guard request.upgrade == nil else { return .error(400, "Invalid app request") }
+                guard let discoveryHandler else { return .error(503, "Discovery API is unavailable") }
+                return await discoveryHandler(request)
             }
             let routed = SupervisorHTTPRequest(method: request.method, target: target, range: request.range,
                                                body: request.body, upload: request.upload,
@@ -83,11 +101,16 @@ actor SupervisorAppGateway {
     private enum Route {
         case supervisor(String)
         case core(String)
+        case auth
+        case services
+        case discovery
     }
 
     private static func authorizedTarget(_ request: SupervisorHTTPRequest, slug: String,
                                          supervisorAPI: Bool, supervisorRole: SupervisorAppRole,
-                                         homeAssistantAPI: Bool) -> Route? {
+                                         homeAssistantAPI: Bool, authAPI: Bool,
+                                         services: [SupervisorAppServiceAccess],
+                                         discovery: [String]) -> Route? {
         guard request.range == nil, request.upload == nil,
               let components = URLComponents(string: request.target),
               components.scheme == nil, components.host == nil,
@@ -107,6 +130,43 @@ actor SupervisorAppGateway {
             return .core("/api/" + suffix + query)
         }
         guard components.query == nil else { return nil }
+        if path == "/auth", (request.method == "GET" || request.method == "POST") {
+            return authAPI ? .auth : nil
+        }
+        if path == "/services", request.method == "GET" {
+            return (!services.isEmpty || supervisorAPI) ? .services : nil
+        }
+        if path.hasPrefix("/services/") {
+            let service = String(path.dropFirst("/services/".count))
+            guard !service.isEmpty, !service.contains("/") else { return nil }
+            if request.method == "GET" {
+                return services.contains(where: { $0.service == service }) ? .services : nil
+            }
+            if request.method == "POST" || request.method == "DELETE" {
+                return services.contains(.init(service: service, role: .provide)) ? .services : nil
+            }
+            return nil
+        }
+        if path == "/discovery" {
+            if request.method == "GET" {
+                return (!discovery.isEmpty || supervisorAPI) ? .discovery : nil
+            }
+            if request.method == "POST" {
+                return !discovery.isEmpty ? .discovery : nil
+            }
+            return nil
+        }
+        if path.hasPrefix("/discovery/") {
+            let uuid = String(path.dropFirst("/discovery/".count))
+            guard !uuid.isEmpty, !uuid.contains("/") else { return nil }
+            if request.method == "GET" {
+                return (!discovery.isEmpty || supervisorAPI) ? .discovery : nil
+            }
+            if request.method == "DELETE" {
+                return !discovery.isEmpty ? .discovery : nil
+            }
+            return nil
+        }
         if request.method == "POST", supervisorAPI, supervisorRole == .homeassistant,
            ["/core/check", "/core/restart", "/homeassistant/check", "/homeassistant/restart"].contains(path) {
             return .supervisor(path)

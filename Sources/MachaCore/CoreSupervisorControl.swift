@@ -77,6 +77,7 @@ private enum CoreControlCommand: Sendable {
     case backupEnd
     case event(Data)
     case ingressUser(String)
+    case authList
 
     var startup: Bool {
         switch self {
@@ -111,6 +112,8 @@ private enum CoreControlCommand: Sendable {
                 throw CoreSupervisorControlError.invalidRequest
             }
             self = .ingressUser(id)
+        case "auth_list" where Set(value.keys) == ["operation"]:
+            self = .authList
         default:
             throw CoreSupervisorControlError.invalidRequest
         }
@@ -288,7 +291,7 @@ private final class CoreControlOperation: @unchecked Sendable {
                     phase = .single
                     let value = try JSONSerialization.jsonObject(with: data)
                     try sendCommand("supervisor/event", values: ["data": value], channel: channel)
-                case .ingressUser:
+                case .ingressUser, .authList:
                     phase = .single
                     try sendCommand("config/auth/list", channel: channel)
                 }
@@ -367,6 +370,23 @@ private final class CoreControlOperation: @unchecked Sendable {
                         selected = NSNull()
                     }
                     try finishJSON(["user": selected])
+                } else if case .authList = command {
+                    guard let users = result as? [[String: Any]] else {
+                        throw CoreSupervisorControlError.invalidResponse
+                    }
+                    let mapped: [[String: Any]] = users.compactMap { user in
+                        guard let username = user["username"] as? String, !username.isEmpty else { return nil }
+                        let groupIDs = (user["group_ids"] as? [Any])?.compactMap { $0 as? String } ?? []
+                        return [
+                            "username": username,
+                            "name": user["name"] as? String ?? NSNull(),
+                            "is_owner": user["is_owner"] as? Bool ?? false,
+                            "is_active": user["is_active"] as? Bool ?? false,
+                            "local_only": user["local_only"] as? Bool ?? false,
+                            "group_ids": groupIDs
+                        ]
+                    }
+                    try finishJSON(["users": mapped])
                 } else {
                     try succeed()
                 }

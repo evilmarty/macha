@@ -20,6 +20,9 @@ struct SupervisorAppVMFactory: Sendable {
     let handler: SupervisorHTTPTransport.Handler
     let coreHandler: SupervisorHTTPTransport.Handler
     let coreSocket: URL?
+    var authHandler: (@Sendable (SupervisorHTTPRequest, String) async -> SupervisorHTTPResponse)? = nil
+    var servicesHandler: (@Sendable (SupervisorHTTPRequest, String) async -> SupervisorHTTPResponse)? = nil
+    var discoveryHandler: (@Sendable (SupervisorHTTPRequest, String) async -> SupervisorHTTPResponse)? = nil
     let selfInfo: @Sendable (SupervisorAppRecord) async -> SupervisorHTTPResponse
     let selfOptions: @Sendable (SupervisorAppRecord) async -> SupervisorHTTPResponse
     let report: @Sendable (String) -> Void
@@ -114,13 +117,28 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         guestAddress = address
         let host = guestNetwork.ipv4Gateway.description
         let token = try SupervisorAppGateway.makeToken()
+        let authHandler: SupervisorHTTPTransport.Handler? = if let auth = factory.authHandler {
+            { request in await auth(request, record.slug) }
+        } else { nil }
+        let servicesHandler: SupervisorHTTPTransport.Handler? = if let services = factory.servicesHandler {
+            { request in await services(request, record.slug) }
+        } else { nil }
+        let discoveryHandler: SupervisorHTTPTransport.Handler? = if let discovery = factory.discoveryHandler {
+            { request in await discovery(request, record.slug) }
+        } else { nil }
         let reserved = try await SupervisorAppGateway.start(
             host: "127.0.0.1", port: 0, guest: address, token: token, slug: record.slug,
             supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole ?? .default,
-            homeAssistantAPI: record.homeAssistantAPI,
+            homeAssistantAPI: record.homeAssistantAPI, authAPI: record.usesAuthAPI,
+            services: record.declaredServices,
+            discovery: record.declaredDiscovery,
             coreSocket: factory.coreSocket,
             coreVersion: factory.coreVersion ?? { MachaRuntime.supervisedCoreVersion },
-            coreHandler: factory.coreHandler, selfInfoHandler: { _ in await factory.selfInfo(record) },
+            coreHandler: factory.coreHandler,
+            authHandler: authHandler,
+            servicesHandler: servicesHandler,
+            discoveryHandler: discoveryHandler,
+            selfInfoHandler: { _ in await factory.selfInfo(record) },
             selfOptionsHandler: { _ in await factory.selfOptions(record) },
             handler: factory.handler
         )
@@ -274,13 +292,28 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             throw SupervisorAppRuntimeError.unavailable
         }
         do {
+            let authHandler: SupervisorHTTPTransport.Handler? = if let auth = factory.authHandler {
+                { request in await auth(request, record.slug) }
+            } else { nil }
+            let servicesHandler: SupervisorHTTPTransport.Handler? = if let services = factory.servicesHandler {
+                { request in await services(request, record.slug) }
+            } else { nil }
+            let discoveryHandler: SupervisorHTTPTransport.Handler? = if let discovery = factory.discoveryHandler {
+                { request in await discovery(request, record.slug) }
+            } else { nil }
             gateway = try await SupervisorAppGateway.start(
                 host: host, port: port, guest: address, token: token, slug: record.slug,
                 supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole ?? .default,
-                homeAssistantAPI: record.homeAssistantAPI,
+                homeAssistantAPI: record.homeAssistantAPI, authAPI: record.usesAuthAPI,
+                services: record.declaredServices,
+                discovery: record.declaredDiscovery,
                 coreSocket: factory.coreSocket,
                 coreVersion: factory.coreVersion ?? { MachaRuntime.supervisedCoreVersion },
-                coreHandler: factory.coreHandler, selfInfoHandler: { _ in await factory.selfInfo(record) },
+                coreHandler: factory.coreHandler,
+                authHandler: authHandler,
+                servicesHandler: servicesHandler,
+                discoveryHandler: discoveryHandler,
+                selfInfoHandler: { _ in await factory.selfInfo(record) },
                 selfOptionsHandler: { _ in await factory.selfOptions(record) },
                 handler: factory.handler
             )

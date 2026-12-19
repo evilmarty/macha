@@ -19,6 +19,11 @@ struct SupervisorBackupService: Sendable {
     init(
         jobs: SupervisorJobs, storage: SupervisorBackupStorage, log: SupervisorLog,
         status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint, ingress: SupervisorIngress,
+        auth: SupervisorAuthEndpoint? = nil,
+        services: SupervisorServicesEndpoint? = nil,
+        discovery: SupervisorDiscoveryEndpoint? = nil,
+        resolution: SupervisorResolutionEndpoint? = nil,
+        security: SupervisorSecurityEndpoint? = nil,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         coreSocket: URL,
         image: Image, directory: URL, config: URL, limits: Limits,
@@ -38,6 +43,7 @@ struct SupervisorBackupService: Sendable {
         router = SupervisorRouter(
             logs: SupervisorLogEndpoint(log: log), jobs: SupervisorJobEndpoint(jobs: jobs),
             downloads: SupervisorBackupDownloadEndpoint(storage: storage), status: status, apps: apps, ingress: ingress,
+            auth: auth, services: services, discovery: discovery, resolution: resolution, security: security,
             coreCheck: SupervisorCoreCheckEndpoint(check: checkCore, report: { message in
                 do { try log.record(message) }
                 catch { NSLog("macha: unable to write Core check log") }

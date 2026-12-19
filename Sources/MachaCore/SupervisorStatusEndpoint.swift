@@ -168,14 +168,6 @@ actor SupervisorStatusEndpoint {
                 data = ["mounts": [String](), "default_backup_mount": null]
             case "/ingress/panels":
                 data = ["panels": [String: String]()]
-            case "/discovery":
-                data = ["discovery": [String](), "services": [String: String]()]
-            case "/resolution/info":
-                data = [
-                    "unsupported": ["os", "docker_configuration", "os_agent"],
-                    "unhealthy": facts.healthy ? [String]() : ["supervisor"],
-                    "issues": [String](), "checks": [String](), "suggestions": [String]()
-                ]
             default:
                 return .error(404, "Not Found")
             }

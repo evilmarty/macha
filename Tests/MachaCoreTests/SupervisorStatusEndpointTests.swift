@@ -19,12 +19,6 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         XCTAssertEqual(compatibilityNetwork["address"], "192.0.2.0/24")
         let os = try await data(endpoint, "/os/info")
         XCTAssertTrue(os["version"] is NSNull)
-        let resolution = try await data(endpoint, "/resolution/info")
-        XCTAssertEqual(resolution["unsupported"] as? [String], ["os", "docker_configuration", "os_agent"])
-        XCTAssertEqual(resolution["unhealthy"] as? [String], [])
-        XCTAssertEqual(resolution["issues"] as? [String], [])
-        XCTAssertEqual(resolution["checks"] as? [String], [])
-        XCTAssertEqual(resolution["suggestions"] as? [String], [])
     }
 
     func testOptionsAreValidatedBeforeUpdatingStatus() async throws {

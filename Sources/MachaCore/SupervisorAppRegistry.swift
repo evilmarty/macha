@@ -5,6 +5,17 @@ enum SupervisorAppRole: String, Codable, Sendable {
     case `default`, homeassistant
 }
 
+struct SupervisorAppServiceAccess: Codable, Equatable, Sendable {
+    enum Role: String, Codable, Sendable {
+        case need, want, provide
+    }
+
+    let service: String
+    let role: Role
+
+    var declaration: String { "\(service):\(role.rawValue)" }
+}
+
 struct SupervisorAppPort: Codable, Equatable, Sendable {
     let host: UInt16
     let guest: UInt16
@@ -82,6 +93,9 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     let supervisorAPI: Bool
     let supervisorRole: SupervisorAppRole?
     let homeAssistantAPI: Bool
+    let authAPI: Bool?
+    let services: [SupervisorAppServiceAccess]?
+    let discovery: [String]?
     let environment: [String: String]
     let ports: [SupervisorAppPort]
     var ingress: SupervisorAppIngress?
@@ -89,9 +103,15 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     let mappings: [SupervisorAppMapping]?
     var state: State
 
+    var usesAuthAPI: Bool { authAPI ?? false }
+    var declaredServices: [SupervisorAppServiceAccess] { services ?? [] }
+    var declaredDiscovery: [String] { discovery ?? [] }
+
     init(slug: String, image: String, imageDigest: String, version: String, options: Data,
          optionsSchema: Data? = nil, supervisorAPI: Bool = false, supervisorRole: SupervisorAppRole? = nil,
-         homeAssistantAPI: Bool = false,
+         homeAssistantAPI: Bool = false, authAPI: Bool? = nil,
+         services: [SupervisorAppServiceAccess]? = nil,
+         discovery: [String]? = nil,
          environment: [String: String] = [:], ports: [SupervisorAppPort] = [],
          ingress: SupervisorAppIngress? = nil,
          useInit: Bool = true, mappings: [SupervisorAppMapping]? = nil, state: State) {
@@ -104,6 +124,9 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
         self.supervisorAPI = supervisorAPI
         self.supervisorRole = supervisorRole
         self.homeAssistantAPI = homeAssistantAPI
+        self.authAPI = authAPI
+        self.services = services
+        self.discovery = discovery
         self.environment = environment
         self.ports = ports
         self.ingress = ingress

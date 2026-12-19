@@ -487,7 +487,7 @@ actor SupervisorAppsEndpoint {
             value["homeassistant"] = NSNull()
             value["url"] = NSNull()
             value["apparmor"] = "default"
-            value["auth_api"] = false
+            value["auth_api"] = record.usesAuthAPI
             value["docker_api"] = false
             value["full_access"] = false
             value["hassio_api"] = record.supervisorAPI
@@ -518,9 +518,11 @@ actor SupervisorAppsEndpoint {
                     "kernel_modules", "devicetree", "udev", "video", "audio"] {
             value[key] = app?.config[key] as? Bool ?? false
         }
-        for key in ["privileged", "services", "discovery", "devices"] {
+        for key in ["privileged", "devices"] {
             value[key] = app?.config[key] as? [String] ?? []
         }
+        value["services"] = record.declaredServices.map(\.declaration)
+        value["discovery"] = record.declaredDiscovery
         value["translations"] = [:] as [String: Any]
         value["ingress_entry"] = NSNull()
         value["ingress_url"] = NSNull()

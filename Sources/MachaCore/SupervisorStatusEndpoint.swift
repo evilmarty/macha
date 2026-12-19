@@ -67,8 +67,16 @@ actor SupervisorStatusEndpoint {
     private let directory: URL?
     private var timezone: String
     private var country: String?
+    private var coreBoot: Bool = true
+    private var coreImage: String?
     private var corePort: Int?
     private var coreSSL: Bool?
+    private var coreWatchdog: Bool = false
+    private var coreAudioInput: String?
+    private var coreAudioOutput: String?
+    private var coreBackupsExcludeDatabase: Bool = false
+    private var coreDuplicateLogFile: Bool = false
+    private var coreRefreshToken: String?
     private var channel: String = "stable"
     private var logging: String = "info"
     private var debug: Bool = false
@@ -111,8 +119,20 @@ actor SupervisorStatusEndpoint {
         let saved = try SupervisorSetup.readOptions(directory: directory)
         self.timezone = saved.timezone ?? timezone
         self.country = saved.country
+        if let savedBoot = saved.coreBoot { self.coreBoot = savedBoot }
+        self.coreImage = saved.coreImage
         self.corePort = saved.corePort
         self.coreSSL = saved.coreSSL
+        if let savedWatchdog = saved.coreWatchdog { self.coreWatchdog = savedWatchdog }
+        self.coreAudioInput = saved.coreAudioInput
+        self.coreAudioOutput = saved.coreAudioOutput
+        if let savedExcludeDB = saved.coreBackupsExcludeDatabase {
+            self.coreBackupsExcludeDatabase = savedExcludeDB
+        }
+        if let savedDupLog = saved.coreDuplicateLogFile {
+            self.coreDuplicateLogFile = savedDupLog
+        }
+        self.coreRefreshToken = saved.coreRefreshToken
         if let savedChannel = saved.channel, Self.supportedChannels.contains(savedChannel) {
             self.channel = savedChannel
         }
@@ -146,7 +166,11 @@ actor SupervisorStatusEndpoint {
 
     private func currentPersistedOptions(
         timezone: String? = nil, country: String?? = nil,
+        coreBoot: Bool? = nil, coreImage: String?? = nil,
         corePort: Int?? = nil, coreSSL: Bool?? = nil,
+        coreWatchdog: Bool? = nil, coreAudioInput: String?? = nil,
+        coreAudioOutput: String?? = nil, coreBackupsExcludeDatabase: Bool? = nil,
+        coreDuplicateLogFile: Bool? = nil, coreRefreshToken: String?? = nil,
         channel: String? = nil, logging: String? = nil,
         debug: Bool? = nil, debugBlock: Bool? = nil,
         autoUpdate: Bool? = nil, detectBlockingIO: Bool? = nil,
@@ -155,8 +179,16 @@ actor SupervisorStatusEndpoint {
         SupervisorSetup.Options(
             timezone: timezone ?? self.timezone,
             country: country ?? self.country,
+            coreBoot: coreBoot ?? self.coreBoot,
+            coreImage: coreImage ?? self.coreImage,
             corePort: corePort ?? self.corePort,
             coreSSL: coreSSL ?? self.coreSSL,
+            coreWatchdog: coreWatchdog ?? self.coreWatchdog,
+            coreAudioInput: coreAudioInput ?? self.coreAudioInput,
+            coreAudioOutput: coreAudioOutput ?? self.coreAudioOutput,
+            coreBackupsExcludeDatabase: coreBackupsExcludeDatabase ?? self.coreBackupsExcludeDatabase,
+            coreDuplicateLogFile: coreDuplicateLogFile ?? self.coreDuplicateLogFile,
+            coreRefreshToken: coreRefreshToken ?? self.coreRefreshToken,
             channel: channel ?? self.channel,
             logging: logging ?? self.logging,
             debug: debug ?? self.debug,
@@ -240,10 +272,13 @@ actor SupervisorStatusEndpoint {
                 data = [
                     "version": facts.coreVersion, "version_latest": null, "update_available": false,
                     "machine": null, "ip_address": facts.guestAddress, "arch": facts.architecture,
-                    "image": facts.image, "boot": true, "port": corePort ?? facts.port,
+                    "image": coreImage ?? facts.image, "boot": coreBoot, "port": corePort ?? facts.port,
                     "ssl": coreSSL ?? facts.ssl,
-                    "watchdog": false, "audio_input": null, "audio_output": null,
-                    "backups_exclude_database": false, "duplicate_log_file": false
+                    "watchdog": coreWatchdog,
+                    "audio_input": coreAudioInput as Any? ?? null,
+                    "audio_output": coreAudioOutput as Any? ?? null,
+                    "backups_exclude_database": coreBackupsExcludeDatabase,
+                    "duplicate_log_file": coreDuplicateLogFile
                 ]
             case "/supervisor/info":
                 var info: [String: Any] = [
@@ -486,12 +521,31 @@ actor SupervisorStatusEndpoint {
 
     private func updateCoreOptions(_ request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
+        let allowedKeys: Set<String> = [
+            "boot", "image", "port", "ssl", "watchdog",
+            "audio_input", "audio_output", "backups_exclude_database",
+            "duplicate_log_file", "refresh_token"
+        ]
         guard request.range == nil, request.upload == nil,
               let value = try? JSONSerialization.jsonObject(with: request.body),
               let options = value as? [String: Any],
-              options.keys.allSatisfy({ ["port", "ssl", "refresh_token"].contains($0) }),
-              options["refresh_token"] == nil || options["refresh_token"] is NSNull else {
+              options.keys.allSatisfy({ allowedKeys.contains($0) }) else {
             return .error(400, "Unsupported Core options")
+        }
+        var newBoot = coreBoot
+        if let raw = options["boot"] {
+            guard let bool = Self.strictBool(raw) else { return .error(400, "Invalid Core boot option") }
+            newBoot = bool
+        }
+        var newImage = coreImage
+        if let raw = options["image"] {
+            if raw is NSNull {
+                newImage = nil
+            } else if let str = raw as? String, !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                newImage = str
+            } else {
+                return .error(400, "Invalid Core image option")
+            }
         }
         var newPort = corePort
         if let port = options["port"] {
@@ -503,18 +557,83 @@ actor SupervisorStatusEndpoint {
         }
         var newSSL = coreSSL
         if let ssl = options["ssl"] {
-            guard let value = ssl as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else {
+            guard let bool = Self.strictBool(ssl) else {
                 return .error(400, "Invalid Core SSL option")
             }
-            newSSL = value.boolValue
+            newSSL = bool
         }
-        let optionsToSave = currentPersistedOptions(corePort: .some(newPort), coreSSL: .some(newSSL))
+        var newWatchdog = coreWatchdog
+        if let raw = options["watchdog"] {
+            guard let bool = Self.strictBool(raw) else { return .error(400, "Invalid Core watchdog option") }
+            newWatchdog = bool
+        }
+        var newAudioInput = coreAudioInput
+        if let raw = options["audio_input"] {
+            if raw is NSNull {
+                newAudioInput = nil
+            } else if let str = raw as? String {
+                newAudioInput = str
+            } else {
+                return .error(400, "Invalid Core audio_input option")
+            }
+        }
+        var newAudioOutput = coreAudioOutput
+        if let raw = options["audio_output"] {
+            if raw is NSNull {
+                newAudioOutput = nil
+            } else if let str = raw as? String {
+                newAudioOutput = str
+            } else {
+                return .error(400, "Invalid Core audio_output option")
+            }
+        }
+        var newBackupsExcludeDatabase = coreBackupsExcludeDatabase
+        if let raw = options["backups_exclude_database"] {
+            guard let bool = Self.strictBool(raw) else {
+                return .error(400, "Invalid Core backups_exclude_database option")
+            }
+            newBackupsExcludeDatabase = bool
+        }
+        var newDuplicateLogFile = coreDuplicateLogFile
+        if let raw = options["duplicate_log_file"] {
+            guard let bool = Self.strictBool(raw) else {
+                return .error(400, "Invalid Core duplicate_log_file option")
+            }
+            newDuplicateLogFile = bool
+        }
+        var newRefreshToken = coreRefreshToken
+        if let raw = options["refresh_token"] {
+            if raw is NSNull {
+                newRefreshToken = nil
+            } else if let str = raw as? String {
+                newRefreshToken = str
+            } else {
+                return .error(400, "Invalid Core refresh_token option")
+            }
+        }
+        let optionsToSave = currentPersistedOptions(
+            coreBoot: newBoot, coreImage: .some(newImage),
+            corePort: .some(newPort), coreSSL: .some(newSSL),
+            coreWatchdog: newWatchdog, coreAudioInput: .some(newAudioInput),
+            coreAudioOutput: .some(newAudioOutput),
+            coreBackupsExcludeDatabase: newBackupsExcludeDatabase,
+            coreDuplicateLogFile: newDuplicateLogFile,
+            coreRefreshToken: .some(newRefreshToken)
+        )
         do {
             if let directory {
                 try SupervisorSetup.saveOptions(optionsToSave, directory: directory)
             }
+            coreBoot = newBoot
+            coreImage = newImage
             corePort = newPort
             coreSSL = newSSL
+            coreWatchdog = newWatchdog
+            coreAudioInput = newAudioInput
+            coreAudioOutput = newAudioOutput
+            coreBackupsExcludeDatabase = newBackupsExcludeDatabase
+            coreDuplicateLogFile = newDuplicateLogFile
+            coreRefreshToken = newRefreshToken
             return try Self.success([:])
         } catch {
             NSLog("macha: unable to persist Core options")

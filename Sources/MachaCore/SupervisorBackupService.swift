@@ -18,6 +18,7 @@ struct SupervisorBackupService: Sendable {
 
     init(
         jobs: SupervisorJobs, storage: SupervisorBackupStorage, log: SupervisorLog,
+        coreLog: SupervisorLog? = nil,
         status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint, ingress: SupervisorIngress,
         auth: SupervisorAuthEndpoint? = nil,
         services: SupervisorServicesEndpoint? = nil,
@@ -35,6 +36,10 @@ struct SupervisorBackupService: Sendable {
         notify: @escaping @Sendable (SupervisorJob) async throws -> Void,
         checkCore: @escaping SupervisorHTTPTransport.Handler,
         restartRunningCore: @escaping @Sendable (Bool) async throws -> Void,
+        startCore: (@Sendable () async throws -> Void)? = nil,
+        stopRunningCore: (@Sendable () async throws -> Void)? = nil,
+        coreStats: (@Sendable () async throws -> SupervisorAppStats)? = nil,
+        coreSockets: (@Sendable () async throws -> [CoreSocketInfo])? = nil,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         finalizeRestore: @escaping @Sendable (SupervisorJob) async throws -> Void,
@@ -57,6 +62,19 @@ struct SupervisorBackupService: Sendable {
                 do { try log.record(message) }
                 catch { NSLog("macha: unable to write Core restart log") }
             }),
+            coreControl: SupervisorCoreControlEndpoint(
+                checkState: checkCore,
+                start: startCore ?? { throw SupervisorCoreControlError.alreadyRunning },
+                stop: stopRunningCore ?? { throw SupervisorCoreControlError.notRunning },
+                rebuild: restartRunningCore,
+                stats: coreStats ?? { .zero },
+                sockets: coreSockets ?? { [] },
+                report: { message in
+                    do { try log.record(message) }
+                    catch { NSLog("macha: unable to write Core control log") }
+                }
+            ),
+            coreLogs: coreLog.map { SupervisorLogEndpoint(log: $0) },
             listings: SupervisorBackupListingEndpoint(storage: storage),
             createBackup: SupervisorBackupCreateEndpoint { options in
                 try await backups.startBackup(

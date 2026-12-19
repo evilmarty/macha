@@ -125,8 +125,10 @@ public actor MachaRuntime: SupervisorRuntime {
     private let preferences: MachaPreferences?
     private let repositoryPreferences: RepositoryPreferences?
     public nonisolated let logs: LogStore
+    private nonisolated let coreLog: SupervisorLog
     public nonisolated let supervisorLog: SupervisorLog
     private var active: ActiveInstance?
+    private var lastCoreCPUSample: (usageUsec: UInt64, timestamp: ContinuousClock.Instant)?
     private var watcher: Task<Void, Never>?
     private var portWatcher: Task<Void, Never>?
     private var notificationWatcher: Task<Void, Never>?
@@ -174,6 +176,7 @@ public actor MachaRuntime: SupervisorRuntime {
                                 generations: preferences?.logGenerations ?? 3, coreLogProvider: {
                 directory.appendingPathComponent("config/home-assistant.log")
             })
+            coreLog = try SupervisorLog(store: logs)
             supervisorLog = try SupervisorLog(directory: directory.appendingPathComponent("logs"),
                                               maxBytes: preferences?.logMaxBytes ?? 1_048_576,
                                               generations: preferences?.logGenerations ?? 3)
@@ -280,7 +283,7 @@ public actor MachaRuntime: SupervisorRuntime {
                     return try await self.supervisorFacts(image: image, apps: apps)
                 }
                 let session = try await SupervisorRuntimeSession.start(
-                    directory: directory, jobs: jobs, storage: storage, log: supervisorLog, status: status,
+                    directory: directory, jobs: jobs, storage: storage, log: supervisorLog, coreLog: coreLog, status: status,
                     apps: apps, logMaxBytes: preferences?.logMaxBytes ?? 1_048_576,
                     logGenerations: preferences?.logGenerations ?? 3,
                     core: { [weak self] in
@@ -290,7 +293,7 @@ public actor MachaRuntime: SupervisorRuntime {
                     store: store, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
                     limits: .init(archiveBytes: 32 * 1024 * 1024 * 1024,
                                   expandedBytes: 64 * 1024 * 1024 * 1024, entries: 1_000_000),
-                    output: logs, errors: logs,
+                    output: coreLog, errors: coreLog,
                     notify: { [weak self] job in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
                         try await self.notifyCore(job, image: image)
@@ -298,6 +301,22 @@ public actor MachaRuntime: SupervisorRuntime {
                     restartRunningCore: { [weak self] safeMode in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
                         try await self.restartRunningCore(safeMode: safeMode)
+                    },
+                    startCore: { [weak self] in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        try await self.startStoppedCore()
+                    },
+                    stopRunningCore: { [weak self] in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        try await self.stopRunningCore()
+                    },
+                    coreStats: { [weak self] in
+                        guard let self else { return .zero }
+                        return try await self.coreStats()
+                    },
+                    coreSockets: { [weak self] in
+                        guard let self else { return [] }
+                        return await self.coreSockets()
                     },
                     stopCore: { [weak self] job in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
@@ -480,8 +499,8 @@ public actor MachaRuntime: SupervisorRuntime {
                     hostname: "macha",
                     useInit: false,
                     dropNetAdmin: initializing,
-                    stdout: .writer { data in try self.logs.write(data) },
-                    stderr: .writer { data in try self.logs.write(data) }
+                    stdout: .writer { data in try self.coreLog.write(data) },
+                    stderr: .writer { data in try self.coreLog.write(data) }
                 ),
                 resources: GuestResources(
                     cpus: 4,
@@ -660,6 +679,108 @@ public actor MachaRuntime: SupervisorRuntime {
         }
     }
 
+    func startStoppedCore() async throws {
+        if active != nil { throw SupervisorCoreControlError.alreadyRunning }
+        guard let session = supervisorSession, let report = reportEvent,
+              !isStarting, cleanupTask == nil else {
+            throw RuntimeError.exitedDuringStartup
+        }
+        let permit = try await session.jobs.beginLifecycleChange()
+        do {
+            if active != nil { throw SupervisorCoreControlError.alreadyRunning }
+            try SupervisorRestoreJournal.requireClearForStartup(directory: directory, completingRestore: nil)
+            report(.progress("Starting Core"))
+            let endpoints = try await startSupervised(report: report, decision: .ready,
+                                                      completingRestore: nil, existingPermit: permit)
+            try await session.jobs.endLifecycleChange(permit)
+            report(.endpoints(endpoints))
+        } catch {
+            let original = error
+            do { try await session.jobs.endLifecycleChange(permit) }
+            catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
+            throw original
+        }
+    }
+
+    func stopRunningCore() async throws {
+        if active == nil { throw SupervisorCoreControlError.notRunning }
+        guard let session = supervisorSession, let report = reportEvent,
+              !isStarting, cleanupTask == nil else {
+            throw RuntimeError.exitedDuringStartup
+        }
+        let permit = try await session.jobs.beginLifecycleChange()
+        do {
+            guard active != nil else { throw SupervisorCoreControlError.notRunning }
+            report(.progress("Stopping Core"))
+            try await stopActive(graceful: true)
+            launchID = nil
+            lastCoreCPUSample = nil
+            try await session.jobs.endLifecycleChange(permit)
+        } catch {
+            let original = error
+            do { try await session.jobs.endLifecycleChange(permit) }
+            catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
+            throw original
+        }
+    }
+
+    func coreStats() async throws -> SupervisorAppStats {
+        guard let container = active?.container else { return .zero }
+        let raw = try await container.statistics(categories: .all)
+        let now = ContinuousClock.now
+        let cpuPercent: Double
+        if let cpu = raw.cpu {
+            if let previous = lastCoreCPUSample, cpu.usageUsec >= previous.usageUsec {
+                let elapsed = previous.timestamp.duration(to: now)
+                let elapsedUsec = Double(elapsed.components.seconds) * 1_000_000.0
+                    + Double(elapsed.components.attoseconds) / 1_000_000_000_000.0
+                if elapsedUsec > 0 {
+                    let delta = Double(cpu.usageUsec - previous.usageUsec)
+                    cpuPercent = ((delta / elapsedUsec) * 100.0 * 100.0).rounded() / 100.0
+                } else {
+                    cpuPercent = 0.0
+                }
+            } else {
+                cpuPercent = 0.0
+            }
+            lastCoreCPUSample = (cpu.usageUsec, now)
+        } else {
+            cpuPercent = 0.0
+        }
+        let memoryUsage = raw.memory?.usageBytes ?? 0
+        let memoryLimit = raw.memory?.limitBytes ?? 0
+        let memoryPercent: Double = memoryLimit > 0
+            ? ((Double(memoryUsage) / Double(memoryLimit)) * 100.0 * 100.0).rounded() / 100.0
+            : 0.0
+        let nonLoopback = (raw.networks ?? []).filter { $0.interface != "lo" }
+        let networkRx = nonLoopback.reduce(UInt64(0)) { $0 &+ $1.receivedBytes }
+        let networkTx = nonLoopback.reduce(UInt64(0)) { $0 &+ $1.transmittedBytes }
+        let devices = raw.blockIO?.devices ?? []
+        let blkRead = devices.reduce(UInt64(0)) { $0 &+ $1.readBytes }
+        let blkWrite = devices.reduce(UInt64(0)) { $0 &+ $1.writeBytes }
+        return SupervisorAppStats(
+            cpuPercent: cpuPercent,
+            cpuUsage: (raw.cpu?.usageUsec ?? 0) * 1_000,
+            cpuSystemUsage: (raw.cpu?.systemUsec ?? 0) * 1_000,
+            onlineCPUs: 4,
+            memoryUsage: memoryUsage,
+            memoryLimit: memoryLimit,
+            memoryPercent: memoryPercent,
+            networkRx: networkRx,
+            networkTx: networkTx,
+            blkRead: blkRead,
+            blkWrite: blkWrite
+        )
+    }
+
+    func coreSockets() -> [CoreSocketInfo] {
+        guard let session = supervisorSession else { return [] }
+        return [
+            CoreSocketInfo(path: session.coreSocket.path, type: "unix"),
+            CoreSocketInfo(path: session.socket.path, type: "unix")
+        ]
+    }
+
     private static func createSafeModeMarker(in directory: URL) throws {
         let configPath = try SupervisorConfigurationLayout.configuration(directory: directory).path
         let config = open(configPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -770,8 +891,8 @@ public actor MachaRuntime: SupervisorRuntime {
                     environment: environmentMap,
                     hostname: "macha",
                     useInit: false,
-                    stdout: .writer { data in try self.logs.write(data) },
-                    stderr: .writer { data in try self.logs.write(data) }
+                    stdout: .writer { data in try self.coreLog.write(data) },
+                    stderr: .writer { data in try self.coreLog.write(data) }
                 ),
                 resources: GuestResources(
                     cpus: 4,

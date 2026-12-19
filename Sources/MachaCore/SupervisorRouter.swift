@@ -24,6 +24,8 @@ struct SupervisorRouter: Sendable {
     let platformPlugins: SupervisorPlatformPluginsEndpoint?
     let coreCheck: SupervisorCoreCheckEndpoint?
     let coreRestart: SupervisorCoreRestartEndpoint?
+    let coreControl: SupervisorCoreControlEndpoint?
+    let coreLogs: SupervisorLogEndpoint?
     let listings: SupervisorBackupListingEndpoint?
     let createBackup: SupervisorBackupCreateEndpoint?
     let restoreBackup: SupervisorBackupRestoreEndpoint?
@@ -45,6 +47,8 @@ struct SupervisorRouter: Sendable {
          platformPlugins: SupervisorPlatformPluginsEndpoint? = nil,
          coreCheck: SupervisorCoreCheckEndpoint? = nil,
          coreRestart: SupervisorCoreRestartEndpoint? = nil,
+         coreControl: SupervisorCoreControlEndpoint? = nil,
+         coreLogs: SupervisorLogEndpoint? = nil,
          listings: SupervisorBackupListingEndpoint? = nil,
          createBackup: SupervisorBackupCreateEndpoint? = nil,
          restoreBackup: SupervisorBackupRestoreEndpoint? = nil,
@@ -68,6 +72,8 @@ struct SupervisorRouter: Sendable {
         self.platformPlugins = platformPlugins
         self.coreCheck = coreCheck
         self.coreRestart = coreRestart
+        self.coreControl = coreControl
+        self.coreLogs = coreLogs
         self.listings = listings
         self.createBackup = createBackup
         self.restoreBackup = restoreBackup
@@ -204,6 +210,12 @@ struct SupervisorRouter: Sendable {
         case "/core/restart":
             guard let coreRestart else { return .error(503, "Supervisor operation is not available") }
             return await coreRestart.response(to: normalizedRequest)
+        case "/core/start", "/core/stop", "/core/rebuild", "/core/update", "/core/stats", "/core/sockets":
+            guard let coreControl else { return .error(503, "Supervisor operation is not available") }
+            return await coreControl.response(to: normalizedRequest, version: version)
+        case let path where path == "/core/logs" || path.hasPrefix("/core/logs/"):
+            guard let coreLogs else { return .error(503, "Supervisor operation is not available") }
+            return coreLogs.response(to: normalizedRequest, logPath: "/core/logs")
         case "/supervisor/ping", "/supervisor/update", "/supervisor/options", "/supervisor/stats",
              "/supervisor/reload", "/supervisor/restart", "/supervisor/repair",
              "/available_updates", "/refresh_updates", "/reload_updates",

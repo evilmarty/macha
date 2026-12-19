@@ -27,8 +27,16 @@ enum SupervisorSetup {
     struct Options: Codable, Equatable, Sendable {
         var timezone: String?
         var country: String?
+        var coreBoot: Bool?
+        var coreImage: String?
         var corePort: Int?
         var coreSSL: Bool?
+        var coreWatchdog: Bool?
+        var coreAudioInput: String?
+        var coreAudioOutput: String?
+        var coreBackupsExcludeDatabase: Bool?
+        var coreDuplicateLogFile: Bool?
+        var coreRefreshToken: String?
         var channel: String?
         var logging: String?
         var debug: Bool?

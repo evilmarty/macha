@@ -51,23 +51,62 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         XCTAssertEqual(update.status, 400)
     }
 
-    func testCoreUpdatesPortAndSSLWithoutAcceptingCredentials() async throws {
-        let endpoint = SupervisorStatusEndpoint(timezone: "UTC") { Self.facts }
+    func testCoreUpdatesAllOptionsAndPersistsAcrossReload() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("macha-core-opts-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let endpoint = try SupervisorStatusEndpoint(timezone: "UTC", directory: root) { Self.facts }
         let update = await endpoint.response(to: request(
-            "/core/options", method: "POST", body: #"{"port":8443,"ssl":true,"refresh_token":null}"#
+            "/core/options", method: "POST",
+            body: #"{"boot":false,"image":"ghcr.io/custom/core","port":8443,"ssl":true,"watchdog":true,"audio_input":"mic0","audio_output":"spk0","backups_exclude_database":true,"duplicate_log_file":true,"refresh_token":"secret-token"}"#
         ))
         XCTAssertEqual(update.status, 200)
-        let invalid = await endpoint.response(to: request(
-            "/core/options", method: "POST", body: #"{"port":8123,"refresh_token":"secret"}"#
+
+        let invalidTokenType = await endpoint.response(to: request(
+            "/core/options", method: "POST", body: #"{"refresh_token":123}"#
         ))
-        XCTAssertEqual(invalid.status, 400)
+        XCTAssertEqual(invalidTokenType.status, 400)
         let booleanPort = await endpoint.response(to: request(
             "/core/options", method: "POST", body: #"{"port":true}"#
         ))
         XCTAssertEqual(booleanPort.status, 400)
-        let info = try await data(endpoint, "/core/info")
+        let emptyImage = await endpoint.response(to: request(
+            "/core/options", method: "POST", body: #"{"image":"   "}"#
+        ))
+        XCTAssertEqual(emptyImage.status, 400)
+        let unknownKey = await endpoint.response(to: request(
+            "/core/options", method: "POST", body: #"{"unknown":true}"#
+        ))
+        XCTAssertEqual(unknownKey.status, 400)
+
+        let reloaded = try SupervisorStatusEndpoint(timezone: "UTC", directory: root) { Self.facts }
+        let info = try await data(reloaded, "/core/info")
+        XCTAssertEqual(info["boot"] as? Bool, false)
+        XCTAssertEqual(info["image"] as? String, "ghcr.io/custom/core")
         XCTAssertEqual(info["port"] as? Int, 8443)
         XCTAssertEqual(info["ssl"] as? Bool, true)
+        XCTAssertEqual(info["watchdog"] as? Bool, true)
+        XCTAssertEqual(info["audio_input"] as? String, "mic0")
+        XCTAssertEqual(info["audio_output"] as? String, "spk0")
+        XCTAssertEqual(info["backups_exclude_database"] as? Bool, true)
+        XCTAssertEqual(info["duplicate_log_file"] as? Bool, true)
+        XCTAssertNil(info["refresh_token"])
+
+        let saved = try SupervisorSetup.readOptions(directory: root)
+        XCTAssertEqual(saved.coreRefreshToken, "secret-token")
+
+        let resetNulls = await reloaded.response(to: request(
+            "/core/options", method: "POST",
+            body: #"{"image":null,"audio_input":null,"audio_output":null,"refresh_token":null}"#
+        ))
+        XCTAssertEqual(resetNulls.status, 200)
+        let resetInfo = try await data(reloaded, "/core/info")
+        XCTAssertEqual(resetInfo["image"] as? String, Self.facts.image)
+        XCTAssertTrue(resetInfo["audio_input"] is NSNull)
+        XCTAssertTrue(resetInfo["audio_output"] is NSNull)
+        XCTAssertNil(try SupervisorSetup.readOptions(directory: root).coreRefreshToken)
     }
 
     func testAppRoutesAreNotHandledAsStatusRequests() async {

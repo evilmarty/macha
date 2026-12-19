@@ -31,6 +31,11 @@ public final class SupervisorLog: Writer, @unchecked Sendable {
         contents = try store.readData()
     }
 
+    init(store: LogStore) throws {
+        self.store = store
+        contents = try store.readData()
+    }
+
     public func record(_ message: String) throws {
         try write(Data("\(Date().ISO8601Format()) \(message)\n".utf8))
     }

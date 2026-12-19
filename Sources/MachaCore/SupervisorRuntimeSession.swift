@@ -53,13 +53,17 @@ actor SupervisorRuntimeSession {
 
     static func start(
         directory: URL, jobs: SupervisorJobs, storage: SupervisorBackupStorage,
-        log: SupervisorLog, status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
+        log: SupervisorLog, coreLog: SupervisorLog? = nil, status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
         logMaxBytes: UInt64 = 1_048_576, logGenerations: Int = 3,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         store: ImageStore, image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         limits: SupervisorBackupService.Limits, output: any Writer, errors: any Writer,
         notify: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restartRunningCore: @escaping @Sendable (Bool) async throws -> Void,
+        startCore: (@Sendable () async throws -> Void)? = nil,
+        stopRunningCore: (@Sendable () async throws -> Void)? = nil,
+        coreStats: (@Sendable () async throws -> SupervisorAppStats)? = nil,
+        coreSockets: (@Sendable () async throws -> [CoreSocketInfo])? = nil,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         finalizeRestore: @escaping @Sendable (SupervisorJob) async throws -> Void,
@@ -115,7 +119,7 @@ actor SupervisorRuntimeSession {
             let hardware = SupervisorHardwareEndpoint()
             let platformPlugins = SupervisorPlatformPluginsEndpoint()
             let service = SupervisorBackupService(
-                jobs: jobs, storage: storage, log: log, status: status, apps: apps, ingress: ingress,
+                jobs: jobs, storage: storage, log: log, coreLog: coreLog, status: status, apps: apps, ingress: ingress,
                 auth: auth, services: services, discovery: discovery, resolution: resolution, security: security,
                 time: time, host: host, network: network, hardware: hardware, platformPlugins: platformPlugins, core: core,
                 coreSocket: coreSocket,
@@ -123,6 +127,10 @@ actor SupervisorRuntimeSession {
                 limits: limits, notify: notify,
                 checkCore: { await coreProxy.response(to: $0) },
                 restartRunningCore: restartRunningCore,
+                startCore: startCore,
+                stopRunningCore: stopRunningCore,
+                coreStats: coreStats,
+                coreSockets: coreSockets,
                 stopCore: stopCore, restartCore: restartCore, finalizeRestore: finalizeRestore,
                 restoreNeedsAttention: restoreNeedsAttention
             )

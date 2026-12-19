@@ -41,8 +41,9 @@ enum BackupMetadataReader {
             var name = String(cString: path)
             while name.hasPrefix("./") { name.removeFirst(2) }
             let size = archive_entry_size(entry)
-            guard ["backup.json", "homeassistant.tar", "homeassistant.tar.gz", "ssl.tar", "ssl.tar.gz"]
-                .contains(name), names.count < 3, names.insert(name).inserted,
+            guard Self.allowedOuterMembers.contains(name),
+                  names.count < 2 + SupervisorBackupFolder.allCases.count,
+                  names.insert(name).inserted,
                   archive_entry_filetype(entry) == S_IFREG, archive_entry_hardlink(entry) == nil,
                   size > 0 else {
                 throw Error.invalidArchive
@@ -81,6 +82,15 @@ enum BackupMetadataReader {
         return try validate(document, names: names)
     }
 
+    private static let allowedOuterMembers: Set<String> = {
+        var result: Set<String> = ["backup.json", "homeassistant.tar", "homeassistant.tar.gz"]
+        for folder in SupervisorBackupFolder.allCases {
+            result.insert(folder.archiveStem + ".tar")
+            result.insert(folder.archiveStem + ".tar.gz")
+        }
+        return result
+    }()
+
     private static func validate(_ data: Data, names: Set<String>) throws -> Data {
         try DuplicateJSONKeys.check(data)
         guard var metadata = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -91,21 +101,40 @@ enum BackupMetadataReader {
               let name = metadata["name"] as? String, !name.isEmpty,
               let date = metadata["date"] as? String, validDate(date),
               let compressed = metadata["compressed"] as? NSNumber, isBoolean(compressed),
-              let protected = metadata["protected"] as? NSNumber, isBoolean(protected),
-              let home = metadata["homeassistant"] as? [String: Any],
-              home["version"] is String else { throw Error.invalidMetadata }
-        if let database = home["exclude_database"], !(database is NSNull) {
-            guard let value = database as? NSNumber, isBoolean(value) else { throw Error.invalidMetadata }
+              let protected = metadata["protected"] as? NSNumber, isBoolean(protected) else {
+            throw Error.invalidMetadata
         }
-        let folders: [String]
-        if let value = metadata["folders"] {
-            guard let array = value as? [String], array.isEmpty || array == ["ssl"] else {
+        let hasHomeAssistant: Bool
+        if let rawHome = metadata["homeassistant"], !(rawHome is NSNull) {
+            guard let home = rawHome as? [String: Any], home["version"] is String else {
                 throw Error.invalidMetadata
             }
-            folders = array
+            if let database = home["exclude_database"], !(database is NSNull) {
+                guard let value = database as? NSNumber, isBoolean(value) else { throw Error.invalidMetadata }
+            }
+            hasHomeAssistant = true
+        } else {
+            hasHomeAssistant = false
+        }
+        let folders: [SupervisorBackupFolder]
+        if let value = metadata["folders"] {
+            guard let array = value as? [String] else {
+                throw Error.invalidMetadata
+            }
+            var parsed: [SupervisorBackupFolder] = []
+            for item in array {
+                guard let folder = SupervisorBackupFolder(rawValue: item), !parsed.contains(folder) else {
+                    throw Error.invalidMetadata
+                }
+                parsed.append(folder)
+            }
+            folders = parsed
         } else {
             folders = []
-            metadata["folders"] = folders
+            metadata["folders"] = [String]()
+        }
+        guard hasHomeAssistant || !folders.isEmpty else {
+            throw Error.invalidMetadata
         }
         for key in ["addons", "repositories"] {
             if let value = metadata[key] {
@@ -116,8 +145,9 @@ enum BackupMetadataReader {
             throw Error.invalidMetadata
         }
         let suffix = compressed.boolValue ? ".tar.gz" : ".tar"
-        var expected: Set<String> = ["backup.json", "homeassistant" + suffix]
-        if !folders.isEmpty { expected.insert("ssl" + suffix) }
+        var expected: Set<String> = ["backup.json"]
+        if hasHomeAssistant { expected.insert("homeassistant" + suffix) }
+        for folder in folders { expected.insert(folder.archiveStem + suffix) }
         guard names == expected else { throw Error.invalidArchive }
         let output = try JSONSerialization.data(withJSONObject: metadata)
         guard output.count <= 512 * 1024 else { throw Error.invalidMetadata }

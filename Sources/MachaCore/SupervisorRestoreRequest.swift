@@ -1,10 +1,14 @@
 import Foundation
 
 struct SupervisorRestoreRequest: Decodable, Sendable {
+    let type: SupervisorBackupType
     let password: String?
-    let restoreSSL: Bool
+    let restoreHomeAssistant: Bool
+    let folders: [SupervisorBackupFolder]
     let background: Bool
     let location: SupervisorBackupLocation
+
+    var restoreSSL: Bool { type == .full || folders.contains(.ssl) }
 
     private enum CodingKeys: String, CodingKey {
         case password, background, location, addons, apps, folders, homeassistant
@@ -12,36 +16,53 @@ struct SupervisorRestoreRequest: Decodable, Sendable {
 
     init(from decoder: any Decoder) throws {
         let version = (decoder.userInfo[.supervisorAPIVersion] as? SupervisorAPIVersion) ?? .v1
+        let restoreType = (decoder.userInfo[.supervisorBackupType] as? SupervisorBackupType) ?? .partial
         let disallowedKey = version == .v2 ? CodingKeys.addons.rawValue : CodingKeys.apps.rawValue
+        let partialOnlyKeys: Set<String> = [
+            CodingKeys.homeassistant.rawValue,
+            CodingKeys.folders.rawValue,
+            CodingKeys.addons.rawValue,
+            CodingKeys.apps.rawValue
+        ]
         let allKeys = try decoder.container(keyedBy: Key.self)
-        guard allKeys.allKeys.allSatisfy({
-            CodingKeys(rawValue: $0.stringValue) != nil && $0.stringValue != disallowedKey
+        guard allKeys.allKeys.allSatisfy({ key in
+            CodingKeys(rawValue: key.stringValue) != nil
+                && key.stringValue != disallowedKey
+                && (restoreType == .partial || !partialOnlyKeys.contains(key.stringValue))
         }) else {
             throw SupervisorBackupRequestError.unsupported
         }
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        var homeassistant = try values.decodeIfPresent(Bool.self, forKey: .homeassistant) ?? false
-        let rawFolders = try values.decodeIfPresent([String].self, forKey: .folders) ?? []
-        var folders: [String] = []
-        for folder in rawFolders {
-            if folder == "homeassistant" {
-                homeassistant = true
-            } else if !folders.contains(folder) {
-                folders.append(folder)
+        if restoreType == .full {
+            restoreHomeAssistant = true
+            folders = []
+        } else {
+            var homeassistant = try values.decodeIfPresent(Bool.self, forKey: .homeassistant) ?? false
+            let rawFolders = try values.decodeIfPresent([String].self, forKey: .folders) ?? []
+            var parsedFolders: [SupervisorBackupFolder] = []
+            for rawFolder in rawFolders {
+                if rawFolder == "homeassistant" {
+                    homeassistant = true
+                } else if let folder = SupervisorBackupFolder(rawValue: rawFolder) {
+                    if !parsedFolders.contains(folder) {
+                        parsedFolders.append(folder)
+                    }
+                } else {
+                    throw SupervisorBackupRequestError.unsupported
+                }
             }
+            let appsKey: CodingKeys = version == .v2 ? .apps : .addons
+            if let apps = try values.decodeIfPresent([String].self, forKey: appsKey), !apps.isEmpty {
+                throw SupervisorBackupRequestError.unsupported
+            }
+            guard homeassistant || !parsedFolders.isEmpty else {
+                throw SupervisorBackupRequestError.unsupported
+            }
+            restoreHomeAssistant = homeassistant
+            folders = parsedFolders
         }
-        guard homeassistant else {
-            throw SupervisorBackupRequestError.unsupported
-        }
-        let appsKey: CodingKeys = version == .v2 ? .apps : .addons
-        if let apps = try values.decodeIfPresent([String].self, forKey: appsKey), !apps.isEmpty {
-            throw SupervisorBackupRequestError.unsupported
-        }
-        guard folders.isEmpty || folders == ["ssl"] else {
-            throw SupervisorBackupRequestError.unsupported
-        }
+        type = restoreType
         password = try values.decodeIfPresent(String.self, forKey: .password)
-        restoreSSL = folders.contains("ssl")
         background = try values.decodeIfPresent(Bool.self, forKey: .background) ?? false
         location = try SupervisorBackupLocation.decodeSingleIfPresent(from: values, forKey: .location) ?? .local
     }

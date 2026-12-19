@@ -239,13 +239,14 @@ struct SupervisorRouter: Sendable {
             return await jobs.response(to: normalizedRequest)
         case let path where path.hasPrefix("/backups/") && path.hasSuffix("/download"):
             return await downloads.response(to: normalizedRequest)
-        case "/backups/new/partial":
+        case "/backups/new/partial", "/backups/new/full":
             guard let createBackup else { return .error(503, "Supervisor operation is not available") }
             return await createBackup.response(to: normalizedRequest, version: version)
         case "/backups/new/upload":
             guard let uploadBackup else { return .error(503, "Supervisor operation is not available") }
             return await uploadBackup.response(to: normalizedRequest)
-        case let path where path.hasPrefix("/backups/") && path.hasSuffix("/restore/partial"):
+        case let path where path.hasPrefix("/backups/") &&
+                (path.hasSuffix("/restore/partial") || path.hasSuffix("/restore/full")):
             guard let restoreBackup else { return .error(503, "Supervisor operation is not available") }
             return await restoreBackup.response(to: normalizedRequest, version: version)
         case "/backups/options", "/backups/reload", "/backups/freeze", "/backups/thaw":

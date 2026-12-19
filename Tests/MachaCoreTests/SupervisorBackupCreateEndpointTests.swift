@@ -77,16 +77,39 @@ final class SupervisorBackupCreateEndpointTests: XCTestCase {
         let endpoint = SupervisorBackupCreateEndpoint { _ in throw SupervisorJobError.busy }
         let unsupported = Data("""
         {"name":"Fixture","compressed":true,"background":true,
-         "homeassistant":true,"folders":["ssl","media"],"location":[".local"]}
+         "homeassistant":true,"folders":["ssl","bogus"],"location":[".local"]}
         """.utf8)
         let rejected = await endpoint.response(to: request(unsupported))
         XCTAssertEqual(rejected.status, 400)
         let valid = Data("""
         {"name":"Fixture","compressed":true,"background":true,
-         "homeassistant":true,"folders":["ssl"],"location":[".local"]}
+         "homeassistant":true,"folders":["ssl","media"],"location":[".local"]}
         """.utf8)
         let busy = await endpoint.response(to: request(valid))
         XCTAssertEqual(busy.status, 409)
+    }
+
+    func testFullBackupRouteDefaultsToAllFoldersAndAcceptsEmptyBody() async throws {
+        actor Capture {
+            var last: SupervisorBackupRequest?
+            func set(_ request: SupervisorBackupRequest) { last = request }
+        }
+        let capture = Capture()
+        let endpoint = SupervisorBackupCreateEndpoint { options in
+            await capture.set(options)
+            return SupervisorJob(id: UUID(), kind: .backup, created: Date(), version: 1,
+                                 state: .succeeded, reference: "abcd1234", error: nil)
+        }
+        let response = await endpoint.response(to: SupervisorHTTPRequest(
+            method: "POST", target: "/backups/new/full", range: nil, body: Data()
+        ))
+        XCTAssertEqual(response.status, 200)
+        let last = await capture.last
+        let captured = try XCTUnwrap(last)
+        XCTAssertEqual(captured.type, .full)
+        XCTAssertTrue(captured.includeHomeAssistant)
+        XCTAssertEqual(captured.folders, SupervisorBackupFolder.allCases)
+        XCTAssertTrue(captured.compressed)
     }
 
     private func request(_ body: Data) -> SupervisorHTTPRequest {

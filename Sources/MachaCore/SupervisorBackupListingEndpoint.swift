@@ -89,14 +89,18 @@ struct SupervisorBackupListingEndpoint: Sendable {
             ]
             var details = common
             details["supervisor_version"] = "macha"
-            details["homeassistant"] = metadata.homeassistant.version
+            details["homeassistant"] = metadata.homeassistant.map { $0.version as Any } ?? NSNull()
             details[appsKey] = [[String: Any]]()
             details["repositories"] = [String]()
             details["folders"] = metadata.folders
-            details["homeassistant_exclude_database"] = metadata.homeassistant.excludeDatabase as Any? ?? NSNull()
+            details["homeassistant_exclude_database"] = metadata.homeassistant.map { $0.excludeDatabase as Any } ?? NSNull()
             details["extra"] = rawDocument["extra"] ?? NSNull()
             var summary = common
-            summary["content"] = ["homeassistant": true, appsKey: [String](), "folders": metadata.folders]
+            summary["content"] = [
+                "homeassistant": metadata.homeassistant != nil,
+                appsKey: [String](),
+                "folders": metadata.folders
+            ]
             return Representation(primaryLocation: primaryLocation, details: details, summary: summary)
         }
 

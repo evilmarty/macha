@@ -37,18 +37,28 @@ actor SupervisorBackupCoordinator {
         options: SupervisorBackupRequest, storage: SupervisorBackupStorage,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         coreSocket: URL,
-        image: Image, config: URL, ssl: URL? = nil, maxEntries: Int, maxBytes: Int64,
-        maxArchiveBytes: UInt64
+        image: Image, config: URL, ssl: URL? = nil, directory: URL? = nil,
+        maxEntries: Int, maxBytes: Int64, maxArchiveBytes: UInt64
     ) async throws -> SupervisorJob {
         let slug = String(UUID().uuidString.lowercased().prefix(8))
         let archiveRequest = try options.archiveInput(slug: slug, date: Date())
         let validationRequest = try SupervisorRestorePipeline.validationInput(
             password: options.password, maxEntries: maxEntries, maxBytes: maxBytes
         )
+        var folders: [SupervisorBackupFolder: URL] = [:]
+        if let directory {
+            for folder in options.folders {
+                folders[folder] = try folder.ensureDirectory(in: directory)
+            }
+        } else if let ssl, options.folders.contains(.ssl) {
+            folders[.ssl] = ssl
+        }
         return try await startBackup(
             slug: slug, storage: storage, location: options.locations[0], background: options.background,
             core: core, coreSocket: coreSocket,
-            image: image, config: config, ssl: ssl, archiveRequest: archiveRequest,
+            image: image, config: config, ssl: ssl, folders: folders,
+            includeHomeAssistant: options.includeHomeAssistant,
+            archiveRequest: archiveRequest,
             validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
         )
     }
@@ -58,15 +68,21 @@ actor SupervisorBackupCoordinator {
         background: Bool = true,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         coreSocket: URL,
-        image: Image, config: URL, ssl: URL? = nil, archiveRequest: Data,
+        image: Image, config: URL, ssl: URL? = nil,
+        folders: [SupervisorBackupFolder: URL] = [:],
+        includeHomeAssistant: Bool = true,
+        archiveRequest: Data,
         validationRequest: Data, maxArchiveBytes: UInt64
     ) async throws -> SupervisorJob {
         try await startBackup({ job in
-            _ = try await core()
+            if includeHomeAssistant {
+                _ = try await core()
+            }
             _ = try await storage.createWorkspace(job: job.id, slug: slug, location: location)
             try await SupervisorBackupPipeline.create(
                 job: job, slug: slug, storage: storage, location: location, coreSocket: coreSocket, image: image,
-                config: config, ssl: ssl, archiveRequest: archiveRequest,
+                config: config, ssl: ssl, folders: folders, includeHomeAssistant: includeHomeAssistant,
+                archiveRequest: archiveRequest,
                 validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
             )
             return slug

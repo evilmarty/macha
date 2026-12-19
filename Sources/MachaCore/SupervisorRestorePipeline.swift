@@ -10,8 +10,10 @@ enum SupervisorRestorePipeline {
         case invalidArchive
         case changedArchive
         case unexpectedBackup
+        case homeassistantNotInBackup
         case databaseNotInBackup
         case sslNotInBackup
+        case folderNotInBackup(String)
         case recoveryRequired(String)
 
         var errorDescription: String? {
@@ -21,8 +23,10 @@ enum SupervisorRestorePipeline {
             case .invalidArchive: "The restore archive is not a private regular file within the size limit."
             case .changedArchive: "The restore archive changed after validation."
             case .unexpectedBackup: "The restore archive does not match the requested backup."
+            case .homeassistantNotInBackup: "The restore archive does not contain Home Assistant."
             case .databaseNotInBackup: "The restore archive does not contain a Home Assistant database."
             case .sslNotInBackup: "The restore archive does not contain the SSL folder."
+            case .folderNotInBackup(let folder): "The restore archive does not contain the \(folder) folder."
             case .recoveryRequired(let message): "Restore recovery is required: \(message)"
             }
         }
@@ -36,13 +40,24 @@ enum SupervisorRestorePipeline {
         fileprivate let maxEntries: Int
         fileprivate let maxBytes: Int64
         fileprivate let maxArchiveBytes: UInt64
+        fileprivate let homeassistantPresent: Bool
         fileprivate let databasePresent: Bool
-        fileprivate let sslPresent: Bool
+        fileprivate let folders: Set<SupervisorBackupFolder>
         fileprivate let seal: Seal
 
-        fileprivate func checkScope(restoreDatabase: Bool, restoreSSL: Bool) throws {
+        fileprivate func checkScope(
+            restoreHomeAssistant: Bool,
+            restoreDatabase: Bool,
+            folders requestedFolders: Set<SupervisorBackupFolder>
+        ) throws {
+            guard !restoreHomeAssistant || homeassistantPresent else { throw Error.homeassistantNotInBackup }
             guard !restoreDatabase || databasePresent else { throw Error.databaseNotInBackup }
-            guard !restoreSSL || sslPresent else { throw Error.sslNotInBackup }
+            for folder in requestedFolders {
+                guard folders.contains(folder) else {
+                    if folder == .ssl { throw Error.sslNotInBackup }
+                    throw Error.folderNotInBackup(folder.rawValue)
+                }
+            }
         }
     }
 
@@ -55,7 +70,9 @@ enum SupervisorRestorePipeline {
 
     struct PreparedArchive: Sendable {
         let archive: ValidatedArchive
+        let restoreHomeAssistant: Bool
         let restoreDatabase: Bool
+        let restoreFolders: Set<SupervisorBackupFolder>
     }
 
     static func stageAndValidate(
@@ -88,10 +105,26 @@ enum SupervisorRestorePipeline {
                 maxArchiveBytes: maxArchiveBytes
             )
             guard archive.seal == inspection.seal else { throw Error.changedArchive }
-            let restoreDatabase = metadata.homeassistant.excludeDatabase == false
-            try archive.checkScope(restoreDatabase: restoreDatabase, restoreSSL: options.restoreSSL)
+            let restoreHomeAssistant: Bool
+            let restoreDatabase: Bool
+            let restoreFolders: Set<SupervisorBackupFolder>
+            if options.type == .full {
+                restoreHomeAssistant = metadata.homeassistant != nil
+                restoreDatabase = metadata.homeassistant?.excludeDatabase == false
+                restoreFolders = archive.folders
+            } else {
+                restoreHomeAssistant = options.restoreHomeAssistant
+                restoreDatabase = options.restoreHomeAssistant && (metadata.homeassistant?.excludeDatabase == false)
+                restoreFolders = Set(options.folders)
+            }
+            try archive.checkScope(restoreHomeAssistant: restoreHomeAssistant,
+                                   restoreDatabase: restoreDatabase,
+                                   folders: restoreFolders)
             try Task.checkCancellation()
-            return PreparedArchive(archive: archive, restoreDatabase: restoreDatabase)
+            return PreparedArchive(archive: archive,
+                                   restoreHomeAssistant: restoreHomeAssistant,
+                                   restoreDatabase: restoreDatabase,
+                                   restoreFolders: restoreFolders)
         } catch {
             let original = error
             if case Error.recoveryRequired = original { throw original }
@@ -129,21 +162,37 @@ enum SupervisorRestorePipeline {
         return ValidatedArchive(job: job.id, imageDigest: imageDigest, directory: archive,
                                 password: password, maxEntries: maxEntries, maxBytes: maxBytes,
                                 maxArchiveBytes: maxArchiveBytes,
-                                databasePresent: result.databasePresent, sslPresent: result.sslPresent, seal: before)
+                                homeassistantPresent: result.homeassistantPresent,
+                                databasePresent: result.databasePresent,
+                                folders: result.folders, seal: before)
     }
 
-    // The caller must hold the lifecycle lock, stop Core, and reconcile any
-    // failure before restarting it. The original remains in the journal workspace.
+    // The caller must hold the lifecycle lock, stop Core (when restoring Core),
+    // and reconcile any failure before restarting it.
     static func restore(
-        _ validated: ValidatedArchive, job: SupervisorJob, directory: URL, restoreDatabase: Bool,
-        restoreSSL: Bool, image: Image
+        _ validated: ValidatedArchive, job: SupervisorJob, directory: URL,
+        restoreHomeAssistant: Bool = true, restoreDatabase: Bool,
+        restoreSSL: Bool = false, folders: Set<SupervisorBackupFolder>? = nil,
+        image: Image
     ) async throws {
         let imageDigest = try await image.descriptor(for: .current).digest
         guard job.id == validated.job, job.kind == .restore, job.state == .running,
               imageDigest == validated.imageDigest else { throw Error.invalidJob }
-        try validated.checkScope(restoreDatabase: restoreDatabase, restoreSSL: restoreSSL)
+        let requestedFolders = folders ?? (restoreSSL ? [.ssl] : [])
+        try validated.checkScope(restoreHomeAssistant: restoreHomeAssistant,
+                                 restoreDatabase: restoreDatabase,
+                                 folders: requestedFolders)
         guard try seal(validated.directory, maximumBytes: validated.maxArchiveBytes) == validated.seal else {
             throw Error.changedArchive
+        }
+        if !restoreHomeAssistant {
+            try await BackupArchiveRestorer.restoreFoldersWithTimeout(
+                workspace: validated.directory, seal: validated.seal,
+                directory: directory, folders: requestedFolders,
+                password: validated.password,
+                maxEntries: validated.maxEntries, maxBytes: validated.maxBytes
+            )
+            return
         }
         let journal = SupervisorRestoreJournal(directory: directory)
         guard try journal.inspect() == .none else { throw SupervisorRestoreJournalError.recoveryRequired }
@@ -153,9 +202,19 @@ enum SupervisorRestorePipeline {
         try await BackupArchiveRestorer.restoreWithTimeout(
             workspace: validated.directory, seal: validated.seal,
             candidate: candidate, sslSource: directory.appendingPathComponent("ssl"),
-            password: validated.password, restoreDatabase: restoreDatabase, restoreSSL: restoreSSL,
+            password: validated.password, restoreDatabase: restoreDatabase,
+            restoreSSL: requestedFolders.contains(.ssl),
             maxEntries: validated.maxEntries, maxBytes: validated.maxBytes
         )
+        let extraFolders = requestedFolders.subtracting([.ssl])
+        if !extraFolders.isEmpty {
+            try await BackupArchiveRestorer.restoreFoldersWithTimeout(
+                workspace: validated.directory, seal: validated.seal,
+                directory: directory, folders: extraFolders,
+                password: validated.password,
+                maxEntries: validated.maxEntries, maxBytes: validated.maxBytes
+            )
+        }
         guard try seal(validated.directory, maximumBytes: validated.maxArchiveBytes) == validated.seal else {
             throw Error.changedArchive
         }

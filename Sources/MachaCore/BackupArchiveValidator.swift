@@ -16,8 +16,11 @@ enum BackupArchiveValidator {
     struct Result: Sendable {
         let slug: String
         let size: Int64
+        let homeassistantPresent: Bool
         let databasePresent: Bool
-        let sslPresent: Bool
+        let folders: Set<SupervisorBackupFolder>
+
+        var sslPresent: Bool { folders.contains(.ssl) }
     }
 
     static func validateWithTimeout(workspace: URL, seal: SupervisorRestorePipeline.Seal, password: String?,
@@ -43,7 +46,11 @@ enum BackupArchiveValidator {
         let document = try BackupMetadataReader.read(workspace: workspace, seal: seal)
         let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: document)
         guard metadata.protected == (password != nil) else { throw invalid("incorrect password state") }
-        guard supportedVersion(metadata.homeassistant.version) else { throw invalid("unsupported Home Assistant version") }
+        if let homeassistant = metadata.homeassistant {
+            guard supportedVersion(homeassistant.version) else { throw invalid("unsupported Home Assistant version") }
+        }
+        let metadataFolders = Set(metadata.folders.compactMap(SupervisorBackupFolder.init(rawValue:)))
+        guard metadataFolders.count == metadata.folders.count else { throw invalid("unsupported folder") }
         let (entryAllowance, overflow1) = Int64(maxEntries).multipliedReportingOverflow(by: 10_240)
         let (sum, overflow2) = maxBytes.addingReportingOverflow(entryAllowance)
         let (expandedLimit, overflow3) = sum.addingReportingOverflow(10_485_760)
@@ -67,6 +74,9 @@ enum BackupArchiveValidator {
             throw invalid("cannot open archive")
         }
         let suffix = metadata.compressed ? ".tar.gz" : ".tar"
+        let folderMemberNames: [String: SupervisorBackupFolder] = Dictionary(
+            uniqueKeysWithValues: SupervisorBackupFolder.allCases.map { ($0.archiveStem + suffix, $0) }
+        )
         var names = Set<String>()
         var count = 0
         var total: Int64 = 0
@@ -80,9 +90,18 @@ enum BackupArchiveValidator {
                   let raw = String(validatingCString: path) else { throw invalid("invalid outer entry") }
             let name = try canonical(raw)
             let size = archive_entry_size(entry)
-            guard names.count < 3, names.insert(name).inserted, archive_entry_filetype(entry) == S_IFREG,
+            guard names.count < 2 + SupervisorBackupFolder.allCases.count,
+                  names.insert(name).inserted, archive_entry_filetype(entry) == S_IFREG,
                   archive_entry_hardlink(entry) == nil, size > 0 else { throw invalid("invalid outer entry") }
-            if name == "homeassistant" + suffix || name == "ssl" + suffix {
+            let component: String?
+            if name == "homeassistant" + suffix {
+                component = "homeassistant"
+            } else if let folder = folderMemberNames[name] {
+                component = folder.archiveStem
+            } else {
+                component = nil
+            }
+            if let component {
                 let source = OuterEntrySource(archive: outer, remaining: size)
                 let plaintext: () throws -> Data?
                 if let password {
@@ -109,7 +128,6 @@ enum BackupArchiveValidator {
                     let limited = LimitedStream(limit: expandedLimit, source: plaintext)
                     expanded = { try limited.next() }
                 }
-                let component = name == "ssl" + suffix ? "ssl" : "homeassistant"
                 let inner = try validateInner(source: expanded, component: component,
                                               maxEntries: maxEntries - count, maxBytes: maxBytes - total)
                 count += inner.count
@@ -119,11 +137,14 @@ enum BackupArchiveValidator {
             }
             guard archive_read_data_skip(outer) == 0 else { throw invalid("unreadable outer entry") }
         }
-        var expected: Set<String> = ["backup.json", "homeassistant" + suffix]
-        if !metadata.folders.isEmpty { expected.insert("ssl" + suffix) }
+        var expected: Set<String> = ["backup.json"]
+        if metadata.homeassistant != nil { expected.insert("homeassistant" + suffix) }
+        for folder in metadataFolders { expected.insert(folder.archiveStem + suffix) }
         guard names == expected else { throw invalid("unsupported outer entries") }
-        return Result(slug: metadata.slug, size: total, databasePresent: database,
-                      sslPresent: !metadata.folders.isEmpty)
+        return Result(slug: metadata.slug, size: total,
+                      homeassistantPresent: metadata.homeassistant != nil,
+                      databasePresent: database,
+                      folders: metadataFolders)
     }
 
     private struct InnerResult {
@@ -224,7 +245,7 @@ enum BackupArchiveValidator {
                 metadataBytes += target.utf8.count
                 let resolved = resolve(target, relativeTo: name)
                 guard component != "homeassistant" || resolved.hasPrefix("data/"),
-                      component != "ssl" || (resolved != ".." && !resolved.hasPrefix("../")) else {
+                      component == "homeassistant" || (resolved != ".." && !resolved.hasPrefix("../")) else {
                     throw invalid("unsafe symbolic link")
                 }
                 links[name] = resolved

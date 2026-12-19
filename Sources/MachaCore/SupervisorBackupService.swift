@@ -103,7 +103,7 @@ struct SupervisorBackupService: Sendable {
             createBackup: SupervisorBackupCreateEndpoint { options in
                 try await backups.startBackup(
                     options: options, storage: storage, core: core, coreSocket: coreSocket,
-                    image: image, config: config, ssl: ssl,
+                    image: image, config: config, ssl: ssl, directory: directory,
                     maxEntries: limits.entries, maxBytes: limits.expandedBytes,
                     maxArchiveBytes: limits.archiveBytes
                 )

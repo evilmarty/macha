@@ -35,12 +35,12 @@ final class BackupTarWriter {
     private let sink: BackupTarSink
     private var closed = false
 
-    init(write: @escaping (Data) throws -> Void) throws {
+    init(compressed: Bool = true, write: @escaping (Data) throws -> Void) throws {
         guard let archive = archive_write_new() else { throw Error.archiveFailure }
         self.archive = archive
         sink = BackupTarSink(write: write)
         guard archive_write_set_format_pax_restricted(archive) == 0,
-              archive_write_add_filter_gzip(archive) == 0,
+              (!compressed || archive_write_add_filter_gzip(archive) == 0),
               archive_write_open(archive, Unmanaged.passUnretained(sink).toOpaque(),
                                  nil, backupTarWrite, nil) == 0 else {
             _ = archive_write_free(archive)

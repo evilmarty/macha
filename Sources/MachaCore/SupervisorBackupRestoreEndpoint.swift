@@ -12,9 +12,10 @@ struct SupervisorBackupRestoreEndpoint: Sendable {
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 5, parts[0].isEmpty, parts[1] == "backups",
-              parts[3] == "restore", parts[4] == "partial" else {
+              parts[3] == "restore", parts[4] == "partial" || parts[4] == "full" else {
             return .error(404, "Backup not found")
         }
+        let restoreType: SupervisorBackupType = parts[4] == "full" ? .full : .partial
         let slug = String(parts[2])
         guard slug.utf8.count == 8,
               slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
@@ -24,7 +25,9 @@ struct SupervisorBackupRestoreEndpoint: Sendable {
         do {
             let decoder = JSONDecoder()
             decoder.userInfo[.supervisorAPIVersion] = version
-            options = try decoder.decode(SupervisorRestoreRequest.self, from: request.body)
+            decoder.userInfo[.supervisorBackupType] = restoreType
+            let body = (restoreType == .full && request.body.isEmpty) ? Data("{}".utf8) : request.body
+            options = try decoder.decode(SupervisorRestoreRequest.self, from: body)
         } catch SupervisorBackupRequestError.unsupported {
             return .error(400, "Unsupported restore scope or options")
         } catch {

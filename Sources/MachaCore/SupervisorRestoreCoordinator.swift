@@ -33,18 +33,23 @@ actor SupervisorRestoreCoordinator {
                     maxEntries: maxEntries, maxBytes: maxBytes, maxArchiveBytes: maxArchiveBytes
                 )
             },
+            shouldRestartCore: { prepared in prepared.restoreHomeAssistant },
             stopCore: stopCore,
             restore: { job, prepared in
                 try await SupervisorRestorePipeline.restore(
                     prepared.archive, job: job, directory: directory,
-                    restoreDatabase: prepared.restoreDatabase, restoreSSL: options.restoreSSL,
+                    restoreHomeAssistant: prepared.restoreHomeAssistant,
+                    restoreDatabase: prepared.restoreDatabase,
+                    folders: prepared.restoreFolders,
                     image: image
                 )
             },
             restartCore: restartCore,
-            finalize: { job in
+            finalize: { job, prepared in
                 try await storage.discardWorkspaceIfPresent(job: job.id)
-                try await finalize(job)
+                if prepared.restoreHomeAssistant {
+                    try await finalize(job)
+                }
             }
         )
     }
@@ -59,16 +64,38 @@ actor SupervisorRestoreCoordinator {
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         finalize: @escaping @Sendable (SupervisorJob) async throws -> Void
     ) async throws -> SupervisorJob {
+        try await startRestore(
+            background: background,
+            validate: validate,
+            shouldRestartCore: { _ in true },
+            stopCore: stopCore,
+            restore: restore,
+            restartCore: restartCore,
+            finalize: { job, _ in try await finalize(job) }
+        )
+    }
+
+    private func startRestore<Archive: Sendable>(
+        background: Bool,
+        validate: @escaping @Sendable (SupervisorJob) async throws -> Archive,
+        shouldRestartCore: @escaping @Sendable (Archive) -> Bool,
+        stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
+        restore: @escaping @Sendable (SupervisorJob, Archive) async throws -> Void,
+        restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
+        finalize: @escaping @Sendable (SupervisorJob, Archive) async throws -> Void
+    ) async throws -> SupervisorJob {
         let job = try await jobs.start(.restore)
         if background {
             Task {
-                await execute(job, validate: validate, stopCore: stopCore, restore: restore,
-                              restartCore: restartCore, finalize: finalize)
+                await execute(job, validate: validate, shouldRestartCore: shouldRestartCore,
+                              stopCore: stopCore, restore: restore, restartCore: restartCore,
+                              finalize: finalize)
             }
             return job
         }
-        await execute(job, validate: validate, stopCore: stopCore, restore: restore,
-                      restartCore: restartCore, finalize: finalize)
+        await execute(job, validate: validate, shouldRestartCore: shouldRestartCore,
+                      stopCore: stopCore, restore: restore, restartCore: restartCore,
+                      finalize: finalize)
         return try await jobs.get(job.id) ?? job
     }
 
@@ -82,10 +109,11 @@ actor SupervisorRestoreCoordinator {
     private func execute<Archive: Sendable>(
         _ job: SupervisorJob,
         validate: @Sendable (SupervisorJob) async throws -> Archive,
+        shouldRestartCore: @Sendable (Archive) -> Bool,
         stopCore: @Sendable (SupervisorJob) async throws -> Void,
         restore: @Sendable (SupervisorJob, Archive) async throws -> Void,
         restartCore: @Sendable (SupervisorJob) async throws -> Void,
-        finalize: @Sendable (SupervisorJob) async throws -> Void
+        finalize: @Sendable (SupervisorJob, Archive) async throws -> Void
     ) async {
         let archive: Archive
         finalizationInFlight.insert(job.id)
@@ -111,10 +139,15 @@ actor SupervisorRestoreCoordinator {
             return
         }
 
+        let needsCoreLifecycle = shouldRestartCore(archive)
         do {
-            try await stopCore(job)
+            if needsCoreLifecycle {
+                try await stopCore(job)
+            }
             try await restore(job, archive)
-            try await restartCore(job)
+            if needsCoreLifecycle {
+                try await restartCore(job)
+            }
         } catch {
             await requireManualAttention(job, stage: .restoration)
             return
@@ -134,7 +167,7 @@ actor SupervisorRestoreCoordinator {
             return
         }
         do {
-            try await finalize(completed)
+            try await finalize(completed, archive)
             try await jobs.completeRestoreFinalization(job.id)
         } catch {
             do {

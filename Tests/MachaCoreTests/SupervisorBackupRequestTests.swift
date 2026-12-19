@@ -23,7 +23,9 @@ final class SupervisorBackupRequestTests: XCTestCase {
         XCTAssertEqual(encoded["name"] as? String, request.name)
         XCTAssertEqual(encoded["password"] as? String, request.password)
         XCTAssertEqual(encoded["include_database"] as? Bool, false)
-        XCTAssertEqual(encoded["include_ssl"] as? Bool, true)
+        XCTAssertEqual(encoded["include_homeassistant"] as? Bool, true)
+        XCTAssertEqual(encoded["compressed"] as? Bool, true)
+        XCTAssertEqual(encoded["folders"] as? [String], ["ssl"])
         XCTAssertEqual((encoded["extra"] as? [String: Any])?["automatic"] as? Bool, true)
     }
 
@@ -54,7 +56,7 @@ final class SupervisorBackupRequestTests: XCTestCase {
         XCTAssertEqual(minimal.locations, [.local])
         let minimalInput = try minimal.archiveInput(slug: "abcd1234", date: Date(timeIntervalSince1970: 0))
         let minimalEncoded = try XCTUnwrap(JSONSerialization.jsonObject(with: minimalInput) as? [String: Any])
-        XCTAssertEqual(minimalEncoded["include_ssl"] as? Bool, false)
+        XCTAssertEqual(minimalEncoded["folders"] as? [String], [])
 
         let legacy = try JSONDecoder().decode(
             SupervisorBackupRequest.self,
@@ -87,9 +89,35 @@ final class SupervisorBackupRequestTests: XCTestCase {
         }
     }
 
+    func testSupportsAllFoldersUncompressedFolderOnlyAndFullBackup() throws {
+        let folderOnly = try JSONDecoder().decode(
+            SupervisorBackupRequest.self,
+            from: Data("""
+            {"name":"Folders only","compressed":false,"homeassistant":false,
+             "folders":["share","media","addons/local","addon_configs"]}
+            """.utf8)
+        )
+        XCTAssertEqual(folderOnly.type, .partial)
+        XCTAssertFalse(folderOnly.compressed)
+        XCTAssertFalse(folderOnly.includeHomeAssistant)
+        XCTAssertEqual(folderOnly.folders, [.share, .media, .addonsLocal, .addonConfigs])
+
+        let decoder = JSONDecoder()
+        decoder.userInfo[.supervisorBackupType] = SupervisorBackupType.full
+        let full = try decoder.decode(
+            SupervisorBackupRequest.self,
+            from: Data(#"{"name":"Full","compressed":false,"background":true}"#.utf8)
+        )
+        XCTAssertEqual(full.type, .full)
+        XCTAssertFalse(full.compressed)
+        XCTAssertTrue(full.includeHomeAssistant)
+        XCTAssertEqual(full.folders, SupervisorBackupFolder.allCases)
+        XCTAssertTrue(full.background)
+    }
+
     func testRejectsUnsupportedScopesAndUnrecognizedFields() throws {
         for extra in [
-            #""folders":["ssl","media"]"#,
+            #""folders":["ssl","bogus"]"#,
             #""folders":["ssl"],"addons":["test"]"#,
             #""folders":["ssl"],"location":[".local",".cloud_backup"]"#,
             #""folders":["ssl"],"unknown":true"#
@@ -101,10 +129,10 @@ final class SupervisorBackupRequestTests: XCTestCase {
             XCTAssertThrowsError(try JSONDecoder().decode(SupervisorBackupRequest.self, from: Data(json.utf8)))
         }
         XCTAssertThrowsError(try JSONDecoder().decode(
-            SupervisorBackupRequest.self, from: Data(#"{"homeassistant":true,"compressed":false}"#.utf8)
+            SupervisorBackupRequest.self, from: Data(#"{}"#.utf8)
         ))
         XCTAssertThrowsError(try JSONDecoder().decode(
-            SupervisorBackupRequest.self, from: Data(#"{}"#.utf8)
+            SupervisorBackupRequest.self, from: Data(#"{"homeassistant":false}"#.utf8)
         ))
     }
 }

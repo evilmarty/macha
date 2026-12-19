@@ -18,7 +18,7 @@ struct SupervisorBackupMetadata: Decodable, Sendable {
     let compressed: Bool
     let protected: Bool
     let folders: [String]
-    let homeassistant: HomeAssistant
+    let homeassistant: HomeAssistant?
 
     static func compatible(_ first: Data, _ second: Data) throws -> Bool {
         let decoder = JSONDecoder()
@@ -30,8 +30,8 @@ struct SupervisorBackupMetadata: Decodable, Sendable {
         }
         guard left.slug == right.slug, left.name == right.name, left.date == right.date,
               left.type == right.type, left.compressed == right.compressed,
-              left.homeassistant.version == right.homeassistant.version,
-              left.homeassistant.excludeDatabase == right.homeassistant.excludeDatabase,
+              left.homeassistant?.version == right.homeassistant?.version,
+              left.homeassistant?.excludeDatabase == right.homeassistant?.excludeDatabase,
               left.folders == right.folders else { return false }
         return NSDictionary(dictionary: ["value": leftDocument["extra"] ?? NSNull()])
             .isEqual(to: ["value": rightDocument["extra"] ?? NSNull()])

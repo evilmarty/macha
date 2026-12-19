@@ -82,9 +82,34 @@ final class SupervisorBackupRestoreEndpointTests: XCTestCase {
         XCTAssertEqual(badSlug.status, 404)
         let unsupported = await endpoint.response(to: request(
             "/backups/abcd1234/restore/partial",
-            #"{"background":true,"homeassistant":true,"folders":["media"]}"#
+            #"{"background":true,"homeassistant":true,"folders":["bogus"]}"#
         ))
         XCTAssertEqual(unsupported.status, 400)
+    }
+
+    func testFullRestoreRouteAcceptsEmptyBodyAndRoutesFullType() async throws {
+        actor Capture {
+            var lastSlug: String?
+            var lastRequest: SupervisorRestoreRequest?
+            func set(_ slug: String, _ request: SupervisorRestoreRequest) {
+                lastSlug = slug
+                lastRequest = request
+            }
+        }
+        let capture = Capture()
+        let endpoint = SupervisorBackupRestoreEndpoint { slug, options in
+            await capture.set(slug, options)
+            return SupervisorJob(id: UUID(), kind: .restore, created: Date(), version: 1,
+                                 state: .succeeded, reference: nil, error: nil)
+        }
+        let response = await endpoint.response(to: request("/backups/abcd1234/restore/full", ""))
+        XCTAssertEqual(response.status, 200)
+        let slug = await capture.lastSlug
+        let lastRequest = await capture.lastRequest
+        let captured = try XCTUnwrap(lastRequest)
+        XCTAssertEqual(slug, "abcd1234")
+        XCTAssertEqual(captured.type, .full)
+        XCTAssertTrue(captured.restoreHomeAssistant)
     }
 
     private func request(_ target: String, _ body: String) -> SupervisorHTTPRequest {

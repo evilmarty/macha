@@ -127,14 +127,19 @@ enum SupervisorBackupExtraValue: Codable, Equatable, Sendable {
 }
 
 struct SupervisorBackupRequest: Decodable, Sendable {
+    let type: SupervisorBackupType
     let name: String
     let password: String?
+    let compressed: Bool
+    let includeHomeAssistant: Bool
     let includeDatabase: Bool
-    let includeSSL: Bool
+    let folders: [SupervisorBackupFolder]
     let background: Bool
     let locations: [SupervisorBackupLocation]
     let extra: [String: SupervisorBackupExtraValue]
     let filename: String?
+
+    var includeSSL: Bool { folders.contains(.ssl) }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case name, password, compressed, location, background, extra, filename
@@ -144,10 +149,19 @@ struct SupervisorBackupRequest: Decodable, Sendable {
 
     init(from decoder: any Decoder) throws {
         let version = (decoder.userInfo[.supervisorAPIVersion] as? SupervisorAPIVersion) ?? .v1
+        let backupType = (decoder.userInfo[.supervisorBackupType] as? SupervisorBackupType) ?? .partial
         let disallowedKey = version == .v2 ? CodingKeys.addons.rawValue : CodingKeys.apps.rawValue
+        let partialOnlyKeys: Set<String> = [
+            CodingKeys.homeassistant.rawValue,
+            CodingKeys.folders.rawValue,
+            CodingKeys.addons.rawValue,
+            CodingKeys.apps.rawValue
+        ]
         let allKeys = try decoder.container(keyedBy: AnyKey.self)
-        guard allKeys.allKeys.allSatisfy({
-            CodingKeys(rawValue: $0.stringValue) != nil && $0.stringValue != disallowedKey
+        guard allKeys.allKeys.allSatisfy({ key in
+            CodingKeys(rawValue: key.stringValue) != nil
+                && key.stringValue != disallowedKey
+                && (backupType == .partial || !partialOnlyKeys.contains(key.stringValue))
         }) else {
             throw SupervisorBackupRequestError.unsupported
         }
@@ -163,32 +177,48 @@ struct SupervisorBackupRequest: Decodable, Sendable {
             name = "Backup"
         }
         let compressed = try values.decodeIfPresent(Bool.self, forKey: .compressed) ?? true
-        guard compressed else { throw SupervisorBackupRequestError.unsupported }
         let background = try values.decodeIfPresent(Bool.self, forKey: .background) ?? false
-        var homeassistant = try values.decodeIfPresent(Bool.self, forKey: .homeassistant) ?? false
-        let rawFolders = try values.decodeIfPresent([String].self, forKey: .folders) ?? []
-        var folders: [String] = []
-        for folder in rawFolders {
-            if folder == "homeassistant" {
-                homeassistant = true
-            } else if !folders.contains(folder) {
-                folders.append(folder)
+        let includeHomeAssistant: Bool
+        let folders: [SupervisorBackupFolder]
+        if backupType == .full {
+            includeHomeAssistant = true
+            folders = SupervisorBackupFolder.allCases
+        } else {
+            var homeassistant = try values.decodeIfPresent(Bool.self, forKey: .homeassistant) ?? false
+            let rawFolders = try values.decodeIfPresent([String].self, forKey: .folders) ?? []
+            var parsedFolders: [SupervisorBackupFolder] = []
+            for rawFolder in rawFolders {
+                if rawFolder == "homeassistant" {
+                    homeassistant = true
+                } else if let folder = SupervisorBackupFolder(rawValue: rawFolder) {
+                    if !parsedFolders.contains(folder) {
+                        parsedFolders.append(folder)
+                    }
+                } else {
+                    throw SupervisorBackupRequestError.unsupported
+                }
             }
-        }
-        guard homeassistant else { throw SupervisorBackupRequestError.unsupported }
-        guard folders.isEmpty || folders == ["ssl"] else { throw SupervisorBackupRequestError.unsupported }
-        let appsKey: CodingKeys = version == .v2 ? .apps : .addons
-        if let apps = try values.decodeIfPresent([String].self, forKey: appsKey), !apps.isEmpty {
-            throw SupervisorBackupRequestError.unsupported
+            let appsKey: CodingKeys = version == .v2 ? .apps : .addons
+            if let apps = try values.decodeIfPresent([String].self, forKey: appsKey), !apps.isEmpty {
+                throw SupervisorBackupRequestError.unsupported
+            }
+            guard homeassistant || !parsedFolders.isEmpty else {
+                throw SupervisorBackupRequestError.unsupported
+            }
+            includeHomeAssistant = homeassistant
+            folders = parsedFolders
         }
         let locations = try SupervisorBackupLocation.decodeListIfPresent(from: values, forKey: .location) ?? [.local]
         guard locations.count == 1, let location = locations.first else {
             throw SupervisorBackupRequestError.unsupported
         }
+        self.type = backupType
         self.name = name
         self.password = try values.decodeIfPresent(String.self, forKey: .password)
+        self.compressed = compressed
+        self.includeHomeAssistant = includeHomeAssistant
         self.includeDatabase = !(try values.decodeIfPresent(Bool.self, forKey: .excludeDatabase) ?? false)
-        self.includeSSL = folders.contains("ssl")
+        self.folders = folders
         self.background = background
         self.locations = [location]
         self.extra = try values.decodeIfPresent([String: SupervisorBackupExtraValue].self, forKey: .extra) ?? [:]
@@ -198,7 +228,9 @@ struct SupervisorBackupRequest: Decodable, Sendable {
     func archiveInput(slug: String, date: Date) throws -> Data {
         try JSONEncoder().encode(ArchiveInput(
             name: name, slug: slug, date: date.ISO8601Format(), extra: extra,
-            password: password, includeDatabase: includeDatabase, includeSSL: includeSSL
+            password: password, type: type.rawValue, compressed: compressed,
+            includeHomeAssistant: includeHomeAssistant, includeDatabase: includeDatabase,
+            folders: folders.map(\.rawValue)
         ))
     }
 
@@ -208,13 +240,16 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         let date: String
         let extra: [String: SupervisorBackupExtraValue]
         let password: String?
+        let type: String
+        let compressed: Bool
+        let includeHomeAssistant: Bool
         let includeDatabase: Bool
-        let includeSSL: Bool
+        let folders: [String]
 
         private enum CodingKeys: String, CodingKey {
-            case name, slug, date, extra, password
+            case name, slug, date, extra, password, type, compressed, folders
+            case includeHomeAssistant = "include_homeassistant"
             case includeDatabase = "include_database"
-            case includeSSL = "include_ssl"
         }
 
         func encode(to encoder: any Encoder) throws {
@@ -224,8 +259,11 @@ struct SupervisorBackupRequest: Decodable, Sendable {
             try container.encode(date, forKey: .date)
             try container.encode(extra, forKey: .extra)
             try container.encode(password, forKey: .password)
+            try container.encode(type, forKey: .type)
+            try container.encode(compressed, forKey: .compressed)
+            try container.encode(includeHomeAssistant, forKey: .includeHomeAssistant)
             try container.encode(includeDatabase, forKey: .includeDatabase)
-            try container.encode(includeSSL, forKey: .includeSSL)
+            try container.encode(folders, forKey: .folders)
         }
     }
 }

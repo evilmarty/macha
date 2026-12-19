@@ -22,12 +22,13 @@ enum BackupArchiveCreator {
         }
     }
 
-    static func createWithTimeout(workspace: URL, source: URL, ssl: URL?, request: Data,
-                                  maximumBytes: UInt64) async throws {
+    static func createWithTimeout(workspace: URL, source: URL, ssl: URL? = nil,
+                                  folders: [SupervisorBackupFolder: URL] = [:],
+                                  request: Data, maximumBytes: UInt64) async throws {
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                try create(workspace: workspace, source: source, ssl: ssl, request: request,
-                           maximumBytes: maximumBytes)
+                try create(workspace: workspace, source: source, ssl: ssl, folders: folders,
+                           request: request, maximumBytes: maximumBytes)
             }
             group.addTask {
                 try await Task.sleep(for: .seconds(600))
@@ -44,18 +45,33 @@ enum BackupArchiveCreator {
         let date: String
         let extra: [String: SupervisorBackupExtraValue]
         let password: String?
+        let type: SupervisorBackupType
+        let compressed: Bool
+        let includeHomeAssistant: Bool
         let includeDatabase: Bool
-        let includeSSL: Bool
+        let folders: [SupervisorBackupFolder]
 
         enum CodingKeys: String, CodingKey, CaseIterable {
-            case name, slug, date, extra, password
+            case name, slug, date, extra, password, type, compressed, folders
+            case includeHomeAssistant = "include_homeassistant"
             case includeDatabase = "include_database"
             case includeSSL = "include_ssl"
         }
 
+        private static let legacyKeys: Set<String> = [
+            "name", "slug", "date", "extra", "password", "include_database", "include_ssl"
+        ]
+        private static let extendedKeys: Set<String> = [
+            "name", "slug", "date", "extra", "password", "type", "compressed",
+            "include_homeassistant", "include_database", "folders"
+        ]
+
         init(from decoder: any Decoder) throws {
             let all = try decoder.container(keyedBy: AnyKey.self)
-            guard Set(all.allKeys.map(\.stringValue)) == Set(CodingKeys.allCases.map(\.rawValue)) else {
+            let keySet = Set(all.allKeys.map(\.stringValue))
+            let isLegacy = keySet == Self.legacyKeys
+            let isExtended = keySet == Self.extendedKeys
+            guard isLegacy || isExtended else {
                 throw Error.invalidRequest
             }
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -65,9 +81,34 @@ enum BackupArchiveCreator {
             extra = try values.decode([String: SupervisorBackupExtraValue].self, forKey: .extra)
             password = try values.decodeIfPresent(String.self, forKey: .password)
             includeDatabase = try values.decode(Bool.self, forKey: .includeDatabase)
-            includeSSL = try values.decode(Bool.self, forKey: .includeSSL)
+            if isLegacy {
+                type = .partial
+                compressed = true
+                includeHomeAssistant = true
+                let includeSSL = try values.decode(Bool.self, forKey: .includeSSL)
+                folders = includeSSL ? [.ssl] : []
+            } else {
+                let rawType = try values.decode(String.self, forKey: .type)
+                guard let parsedType = SupervisorBackupType(rawValue: rawType) else {
+                    throw Error.invalidRequest
+                }
+                type = parsedType
+                compressed = try values.decode(Bool.self, forKey: .compressed)
+                includeHomeAssistant = try values.decode(Bool.self, forKey: .includeHomeAssistant)
+                let rawFolders = try values.decode([String].self, forKey: .folders)
+                var parsedFolders: [SupervisorBackupFolder] = []
+                for raw in rawFolders {
+                    guard let folder = SupervisorBackupFolder(rawValue: raw),
+                          !parsedFolders.contains(folder) else {
+                        throw Error.invalidRequest
+                    }
+                    parsedFolders.append(folder)
+                }
+                folders = parsedFolders
+            }
             guard !name.isEmpty, !date.isEmpty, slug.utf8.count == 8,
-                  slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                  slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  includeHomeAssistant || !folders.isEmpty else {
                 throw Error.invalidRequest
             }
         }
@@ -80,53 +121,82 @@ enum BackupArchiveCreator {
         init?(intValue: Int) { self.stringValue = String(intValue); self.intValue = intValue }
     }
 
-    static func create(workspace: URL, source: URL, ssl: URL?, request: Data,
-                       maximumBytes: UInt64) throws {
+    static func create(workspace: URL, source: URL, ssl: URL? = nil,
+                       folders: [SupervisorBackupFolder: URL] = [:],
+                       request: Data, maximumBytes: UInt64) throws {
         guard request.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
         let input = try JSONDecoder().decode(Request.self, from: request)
+        var folderURLs = folders
+        if let ssl, folderURLs[.ssl] == nil {
+            folderURLs[.ssl] = ssl
+        }
         let outputPath = workspace.resolvingSymlinksInPath().standardizedFileURL.path
         let sourcePath = source.resolvingSymlinksInPath().standardizedFileURL.path
-        guard disjoint(outputPath, sourcePath) else { throw Error.invalidDirectory }
-        if input.includeSSL, let ssl {
-            let sslPath = ssl.resolvingSymlinksInPath().standardizedFileURL.path
-            guard disjoint(sslPath, sourcePath), disjoint(sslPath, outputPath) else { throw Error.invalidDirectory }
+        if input.includeHomeAssistant {
+            guard disjoint(outputPath, sourcePath) else { throw Error.invalidDirectory }
+        }
+        var folderPaths: [(SupervisorBackupFolder, String, URL)] = []
+        for folder in input.folders {
+            guard let url = folderURLs[folder] else { throw Error.invalidDirectory }
+            let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+            guard disjoint(path, outputPath) else { throw Error.invalidDirectory }
+            if input.includeHomeAssistant {
+                guard disjoint(path, sourcePath) else { throw Error.invalidDirectory }
+            }
+            for (_, existingPath, _) in folderPaths {
+                guard disjoint(path, existingPath) else { throw Error.invalidDirectory }
+            }
+            folderPaths.append((folder, path, url))
         }
         let outputDirectory = try openDirectory(workspace)
         defer { close(outputDirectory) }
-        let sourceDirectory = try openDirectory(source)
-        defer { close(sourceDirectory) }
-        let sslDirectory: Int32?
-        if input.includeSSL {
-            guard let ssl else { throw Error.invalidDirectory }
-            sslDirectory = try openDirectory(ssl)
+        let sourceDirectory: Int32?
+        if input.includeHomeAssistant {
+            sourceDirectory = try openDirectory(source)
         } else {
-            sslDirectory = nil
+            sourceDirectory = nil
         }
-        defer { if let sslDirectory { close(sslDirectory) } }
+        defer { if let sourceDirectory { close(sourceDirectory) } }
+        var folderDescriptors: [(SupervisorBackupFolder, Int32)] = []
+        defer { for (_, fd) in folderDescriptors { close(fd) } }
+        for (folder, _, url) in folderPaths {
+            folderDescriptors.append((folder, try openDirectory(url)))
+        }
         let fd = openat(outputDirectory, "archive.tar", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw posix() }
         defer { close(fd) }
         do {
             let output = Output(fd: fd, limit: maximumBytes)
+            let homeassistantMetadata: Any = input.includeHomeAssistant
+                ? ["exclude_database": !input.includeDatabase, "version": MachaRuntime.supervisedCoreVersion]
+                : NSNull()
             let metadata: [String: Any] = [
-                "compressed": true, "date": input.date,
+                "compressed": input.compressed,
+                "date": input.date,
                 "extra": input.extra.mapValues(\.jsonObject),
-                "folders": input.includeSSL ? ["ssl"] : [],
-                "homeassistant": ["exclude_database": !input.includeDatabase,
-                                  "version": MachaRuntime.supervisedCoreVersion],
-                "name": input.name, "protected": input.password != nil, "slug": input.slug,
-                "type": "partial", "version": 2
+                "folders": input.folders.map(\.rawValue),
+                "homeassistant": homeassistantMetadata,
+                "name": input.name,
+                "protected": input.password != nil,
+                "slug": input.slug,
+                "type": input.type.rawValue,
+                "version": 2
             ]
             let document = try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys])
             try output.member(name: "./backup.json", bytes: document)
-            try output.component(name: "./homeassistant.tar.gz", password: input.password) { writer in
-                try BackupArchiveSource.add(directory: sourceDirectory, name: "data",
-                                            excludeDatabase: !input.includeDatabase,
-                                            excludeConfigurationPaths: true, to: writer)
+            let suffix = input.compressed ? ".tar.gz" : ".tar"
+            if let sourceDirectory {
+                try output.component(name: "./homeassistant\(suffix)", password: input.password,
+                                     compressed: input.compressed) { writer in
+                    try BackupArchiveSource.add(directory: sourceDirectory, name: "data",
+                                                excludeDatabase: !input.includeDatabase,
+                                                excludeConfigurationPaths: true, to: writer)
+                }
             }
-            if let sslDirectory {
-                try output.component(name: "./ssl.tar.gz", password: input.password) { writer in
-                    try BackupArchiveSource.add(directory: sslDirectory, name: ".", excludeDatabase: false,
+            for (folder, folderFD) in folderDescriptors {
+                try output.component(name: "./\(folder.archiveStem)\(suffix)", password: input.password,
+                                     compressed: input.compressed) { writer in
+                    try BackupArchiveSource.add(directory: folderFD, name: ".", excludeDatabase: false,
                                                 excludeConfigurationPaths: false, to: writer)
                 }
             }
@@ -177,7 +247,8 @@ enum BackupArchiveCreator {
             try padding(bytes.count)
         }
 
-        func component(name: String, password: String?, contents: (BackupTarWriter) throws -> Void) throws {
+        func component(name: String, password: String?, compressed: Bool = true,
+                       contents: (BackupTarWriter) throws -> Void) throws {
             let headerPosition = offset
             try write(header(name: name, size: 0))
             let start = offset
@@ -190,7 +261,7 @@ enum BackupArchiveCreator {
             } else {
                 encryptor = nil
             }
-            let writer = try BackupTarWriter { bytes in
+            let writer = try BackupTarWriter(compressed: compressed) { bytes in
                 if let encryptor { try encryptor.append(bytes) } else { try self.write(bytes) }
             }
             try contents(writer)

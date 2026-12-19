@@ -1,141 +1,82 @@
-# macha
+# macHA
 
-macha is a macOS menu-bar supervisor for one Home Assistant Core instance. It
-uses Apple's `containerization` library directly; it does not require the
-`container` CLI. New installations include the Supervisor API needed for
-Home Assistant backups, Supervisor logs, app catalog discovery, and lifecycle
-management for apps compatible with macha's isolated runtime.
+**macHA** (*macOS Home Assistant*) is a Home Assistant–compatible Supervisor for macOS that lets you run Home Assistant Core and compatible Supervisor apps natively on Apple silicon Macs.
 
-## Requirements and build
+macHA runs Home Assistant Core and each app in lightweight, isolated Linux virtual machines using Apple's [`containerization`](https://github.com/apple/containerization) framework directly—no Docker Desktop or `container` CLI is required for standard pre-built images.
 
-- Apple silicon and macOS 26 or later.
-- Swift 6.2 or later and Xcode command-line tools.
-- A development signing identity capable of the virtualization entitlement.
-- Internet access and sufficient disk space for the Linux kernel, guest runtime,
-  and Home Assistant image. The first launch downloads more than 1 GB.
+## What's Supported
 
-Build and launch:
+- **Home Assistant Core management**: Automatic or manual start, stop, restart, status tracking, and opening Home Assistant in your browser.
+- **Networking & local discovery**: Automatic HTTP port forwarding on your local network, `.local` (Bonjour) hostname access, and mDNS query relaying for discovering LAN devices.
+- **Supervisor Apps (Add-ons)**: Official and custom repositories, installing and managing apps in isolated Linux VMs, live logs, stats, boot/auto-update/watchdog policies, shared folders, TCP/UDP port forwarding, Ingress (including sidebar panels), and building local Dockerfile apps from source.
+- **Backups & restores**: Creating, downloading, uploading, and restoring Home Assistant Core and `ssl` backups, including encrypted archives.
+- **Supervisor API & macOS integration**: Core checks/restarts, Supervisor logs, job tracking, and macOS-adapted time, host, network, and hardware info, plus Console.app log streaming.
+
+## What's Not Supported
+
+- **Hardware & device passthrough**: USB, serial/UART, GPIO, audio, video, and other direct device passthrough (not exposed to guest VMs by Apple's `containerization` runtime).
+- **Host-level & privileged apps**: Apps requiring host networking, Docker API access, privileged/full access, or non-ARM64 (`aarch64`) images.
+- **HAOS, Docker, & host-control APIs**: Home Assistant OS management, Docker engine/registry management, host reboot/shutdown/disk/service control, and modifying macOS network or NTP settings.
+- **App & shared-folder backups**: Backups currently cover Home Assistant Core and `ssl` only—app data, `share`, and `media` are not yet included.
+- **Full host networking & IPv6**: No host networking, no IPv6 connectivity from Core, and no SSDP or guest-to-LAN service advertisements.
+- **Intel Macs**: Requires Apple silicon and macOS 26 or later.
+
+## Requirements
+
+- Apple silicon Mac running macOS 26 or later.
+- Swift 6.2 or later and Xcode Command Line Tools.
+- An Apple Development signing identity capable of the `com.apple.security.virtualization` entitlement.
+- Internet access and sufficient disk space for the Linux kernel, guest runtime, and Home Assistant image (first launch downloads more than 1 GB).
+- Optional: `docker`, `podman`, or `container` CLI if you want to build local Dockerfile-based apps from source.
+
+## Building and Running
+
+Build the release app bundle and launch it:
 
 ```sh
 sh scripts/build-app.sh
 open dist/macha.app
 ```
 
-The build automatically selects a valid Apple Development signing identity when
-exactly one is available. If none or several are available, find identities
-with `security find-identity -v -p codesigning` and set `CODE_SIGN_IDENTITY`
-explicitly when building:
+The build script automatically selects a valid Apple Development signing identity when exactly one is available. If none or several are installed, list your identities with `security find-identity -v -p codesigning` and pass `CODE_SIGN_IDENTITY` explicitly:
 
 ```sh
 CODE_SIGN_IDENTITY="Apple Development: ..." sh scripts/build-app.sh
 ```
 
-The app must be signed with `com.apple.security.virtualization`. Distribution
-signing and notarization have not been established.
+The app must be signed with `com.apple.security.virtualization`.
 
-On first launch, macha downloads a pinned Kata Containers 4.3.1 ARM64 kernel
-archive, verifies its SHA-256 digest, and extracts the guest kernel. Kata's
-[kernel build sources](https://github.com/kata-containers/kata-containers/tree/4.3.1/tools/packaging/kernel)
-and the [Linux kernel sources](https://www.kernel.org/) are public. It also
-retrieves `ghcr.io/apple/containerization/vminit:0.60.1` and the official Home
-Assistant Core image. New installations use a pinned Core 2026.12.2 image for
-Supervisor compatibility. Existing installations continue using their existing
-Core image and do not automatically migrate to Supervisor. Restarting does not
-update the image. During initial Supervisor setup, Core's virtual network is
-isolated while its private Supervisor sockets remain available; Core then
-restarts with normal network access.
+On first launch, macHA downloads the Linux guest kernel, VM runtime, and official Home Assistant Core image, and prompts for macOS local network access.
 
-## Operation
+## Running Tests
 
-Allow macha local network access when macOS asks. If access was denied, enable
-it in System Settings > Privacy & Security > Local Network before restarting Core.
+Run the Swift test suite with:
 
-Core starts when macha opens. The menu's **Open in browser** command opens the
-preferred address. The **Core** submenu shows **Downloading** while fetching the
-Core image and reflects other startup and restore stages, including
-**Preparing**, **Initializing**, **Starting**, **Waiting**, and **Restoring**.
-It offers Start/Stop, Restart, and Logs, which opens Core's `home-assistant.log`
-in Console.app.
-Logs is disabled until the file is available; errors can also be inspected there.
-Normal quit attempts a graceful stop; forced termination, crashes and power loss
-cannot guarantee one.
-If cleanup fails, the app reports the error before offering to quit anyway.
+```sh
+swift test
+```
 
-Data belongs to macha under `~/Library/Application Support/macha/`. Core's
-persistent `/config` is stored in `config`, separately from SSL certificates
-in `ssl`; temporary VM root files are separate. Older layouts are not migrated.
-The three most recent captured stdout/stderr files retain up to 1 MiB each.
-Core's own `home-assistant.log` is managed separately by Home Assistant.
-The three most recent Supervisor lifecycle logs under `logs/supervisor*.log`
-also retain up to 1 MiB each and are available through Home Assistant on new
-installations. Logs may contain sensitive information.
+To run a specific test target:
 
-New installations can create, download, upload, and restore Home Assistant
-backups. Backup creation reads live configuration on the host between Home
-Assistant's backup hooks; it is not a point-in-time filesystem snapshot.
-Encrypted creation and backup validation do not write plaintext contents to
-disk. Restoring stops and restarts Core. Validation bounds archive metadata in
-memory. Legacy SecureTar v1/v2 encryption
-is not authenticated. Native Home Assistant restores may discard extended attributes and
-symbolic links; backups accept only relative links to existing files within
-their source and reject other links. Temporary cloud-transfer copies expire
-after 48 hours.
+```sh
+swift test --filter MachaCoreTests
+swift test --filter MachaTests
+```
 
-Apps use a separate VM and a 1 GiB persistent data volume per app. App output is
-available in Home Assistant's app log viewer, including live output, and in
-`logs/<app-slug>.log` (rotated as `.log.1` and `.log.2`); Supervisor logs
-include lifecycle and job outcomes. App output and options may contain sensitive
-information.
+Optional end-to-end VM integration tests in `SupervisorAppVMIntegrationTests` are skipped by default unless their environment variables (such as `MACHA_FRESH_BOOT_TEST_DIR` or `MACHA_SUPERVISED_TEST_DIR`) are set to a disposable directory.
 
-The runtime rejects apps that require unsupported Linux/Docker capabilities:
-`host_network`, `host_pid`, `host_ipc`, `host_uts`, `host_dbus`, `docker_api`,
-`full_access`, `privileged`, `kernel_modules`, `devicetree`, `gpio`, `udev`,
-`realtime`, `audio`, `video`, `usb`, `uart`, `devices`, and unsupported mapped
-folders. Apple's `containerization` 0.60.1 runtime does not expose USB or serial
-device passthrough to guest VMs.
+## Operation & Data
 
-Supervisor APIs adapted for macOS include Time (`/time/info`, `/time/options`),
-Host info/logs/reload (`/host/info`, `/host/logs*`, `/host/reload`), Network
-interface inspection (`/network/info`, `/network/reload`,
-`/network/interface/{interface}/info`), and Hardware enumeration
-(`/hardware/info`, `/hardware/audio`). HAOS, Linux, and Docker-specific
-endpoints (`/os/*` beyond `/os/info`, `/docker/*` mutations, `/host/reboot`,
-`/host/shutdown`, `/host/disks*`, `/host/services/*`, `/network/interface/*/update`,
-`/accesspoints`, `/vlan/*`, and plugin mutations under `/dns/*`, `/audio/*`,
-`/cli/*`, `/multicast/*`, `/observer/*`) are out of scope on macOS and return
-compatibility info stubs or explicit unsupported errors.
-
-Ingress supports
-authenticated HTTP and WebSocket access from Home Assistant, including File Editor.
-Ingress sidebar panels are supported. Apps opting into `ingress_stream` receive POST
-uploads as a stream without an overall size limit. Other ingress requests, HTTP
-responses, and WebSocket messages are limited to 16 MiB; dynamic ingress ports are
-not yet supported. String and object mappings support `share`, `media`, `ssl`,
-`backup`, `config`, `homeassistant_config`, `app_config`, and `all_app_configs` (including legacy
-app-config aliases), with read-only or read-write permissions. The private
-`data` volume is always writable and can be mapped to a custom path. The `backup`
-mapping exposes local backup archives, not private work or cloud storage.
-Public app configurations are separate from private app data. `share`, `media`,
-and public app configurations are not included in backups. App
-options support a subset of Supervisor schemas; device and secret-reference
-options are not supported. The `homeassistant` Supervisor API role currently
-permits Core configuration checks and restarts, not all Core operations; other
-elevated roles remain unsupported. Boot and automatic-update settings are not yet
-supported, and apps are stopped when macha shuts down. Changed options take
-effect in the app's data volume on its next start. App data is not yet
-included in backups; update requests requiring a backup are rejected. Removing
-an app preserves its data unless config removal is explicitly requested.
-Git Pull 9.1.1 cannot perform a fresh clone because its image lacks support for
-`chmod --reference`; an existing checkout can still be updated.
-
-If a Supervisor operation is interrupted, macha may require a Mac restart and
-manual intervention before retrying. Do not remove the configuration or safety
-records to bypass recovery.
+- **Data directory**: macHA stores its data under `~/Library/Application Support/macha/`. Core's persistent `/config` lives in `config`, SSL certificates in `ssl`, and temporary VM root files separately.
+- **Logs**: Core's `home-assistant.log` can be opened via **Core > Logs**. Captured Core stdout/stderr, Supervisor lifecycle logs (`logs/supervisor*.log`), and app logs (`logs/<app-slug>.log`) keep up to 3 rotating files of 1 MiB each by default. New container output and Home Assistant log entries also stream to macOS Unified Logging under subsystem `app.macha.supervisor` (categories `core-output` and `home-assistant`). Logs may contain sensitive information.
+- **Backups**: Encrypted backup creation and validation do not write plaintext contents to disk. Restoring stops and restarts Core. Native restores may discard extended attributes and symbolic links; backups accept only relative links to existing files within their source. Temporary cloud-transfer copies expire after 48 hours.
+- **Networking**: Home Assistant is exposed on the selected LAN interfaces, so rely on Home Assistant's authentication and your macOS firewall policy (macHA does not modify firewall settings). Network-address and hostname changes require restarting Core.
+- **Known app caveat**: Git Pull 9.1.1 cannot perform a fresh clone because its image lacks support for `chmod --reference`; an existing checkout can still be updated.
+- **Recovery & troubleshooting**: If startup fails, inspect **Core > Logs** and **Core > Show Error**, and check disk space, internet connectivity, code signing, the configured port, and the macOS firewall. If a Supervisor operation is interrupted, macHA may require a Mac restart and manual intervention before retrying—do not remove `config` or safety records to bypass recovery.
 
 ### Preferences
 
-Quit macha before changing preferences; they are read when the app launches.
-Use the macOS preferences domain `app.macha.supervisor`:
+Quit macHA before changing preferences; they are read on launch from the `app.macha.supervisor` domain:
 
 ```sh
 defaults read app.macha.supervisor
@@ -146,53 +87,10 @@ defaults write app.macha.supervisor AppRepositories -array 'https://github.com/h
 defaults write app.macha.supervisor CoreImage -string 'ghcr.io/home-assistant/home-assistant@sha256:4003b64579a9a0a585f141ae49a4213d92fa808af47813c8ea7f40bffeba824f'
 ```
 
-`StartCoreAutomatically` defaults to true. Log limits apply to captured Core,
-Supervisor and app logs, not Home Assistant's own log. `LogMaxBytes` accepts
-1–67108864 bytes and `LogGenerations` accepts 1–100 files; their product must
-not exceed 67108864 bytes. App repositories
-are additional to the official repository; replacing the array changes the
-list on the next launch, and changes made in Home Assistant update the array.
-`CoreImage` applies to supervised installations and must resolve to the
-supported image digest. Invalid preferences are reported when read or applied.
-Use `defaults delete app.macha.supervisor <key>` to restore a preference's
-default; macha writes missing defaults on its next launch.
+- `StartCoreAutomatically` defaults to `true`.
+- `LogMaxBytes` accepts `1`–`67108864` bytes and `LogGenerations` accepts `1`–`100` files (their product must not exceed `67108864` bytes). These limits apply to captured Core, Supervisor, and app logs, not Home Assistant's own log.
+- `AppRepositories` lists additional repositories beyond the official store and stays in sync with changes made in Home Assistant.
+- `CoreImage` applies to supervised installations and must resolve to the supported image digest.
+- Use `defaults delete app.macha.supervisor <key>` to restore a default.
 
-Macha's private state uses property lists. Older Macha JSON state is not
-migrated; stop the old app and its guests and use a new data directory when
-switching formats. Home Assistant and app-owned JSON remains unchanged.
-
-New container output and Home Assistant file log entries also appear in
-Console.app. Select this Mac and filter by subsystem `app.macha.supervisor`;
-categories `core-output` and `home-assistant` identify the source. Existing file
-contents are not replayed at launch; entries written to both sources can appear
-twice. Unified log retention is managed by macOS, and messages are public and may
-contain sensitive information.
-
-At startup macha listens on loopback and active `en*` IPv4 interfaces, using
-the same port as Core (normally 8123). If the Mac's hostname also resolves to
-the local VM network gateway, macha listens there too; other guests sharing
-that network can access Core. It detects the active Home Assistant
-HTTP port, including changes made in Home Assistant. If the port cannot be bound
-or determined, macha reports the problem rather than choosing a different port.
-When the Mac's `.local` hostname resolves to selected listener addresses,
-including a LAN address, macha lists it first; numeric addresses remain
-available if Bonjour is unavailable on another device. Network-address and
-hostname changes require restarting Core.
-Home Assistant is exposed to
-the selected LAN interfaces, so use Home Assistant's authentication and your
-normal firewall policy. macha does not change firewall settings.
-
-macha relays IPv4 mDNS queries from Core's VM to active `en*` local network
-interfaces over IPv4 and, when available, IPv6. It returns multicast responses
-to the VM over IPv4. This exposes Core's mDNS
-queries to those networks and their service advertisements to Core. If the
-relay fails, macha reports the problem while leaving Core running; restart Core
-after a network-interface change. Relaying IPv6 mDNS does not provide IPv6
-connectivity from Core; an IPv6-only or link-local device may still be
-unreachable. SSDP, other discovery protocols, and guest service advertisements
-to the LAN are not relayed. This is not host networking.
-
-If startup fails, inspect **Core > Logs** and **Core > Show Error**. Check disk space,
-internet connectivity, signing, the configured port, and the macOS firewall. Do
-not remove the `config` directory unless you intend to delete the Home Assistant
-setup.
+macHA's private state uses property lists. Older JSON state is not migrated; stop the old app and its guests and use a new data directory when switching formats. Home Assistant and app-owned JSON remains unchanged.

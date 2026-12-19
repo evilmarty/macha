@@ -28,8 +28,7 @@ struct SupervisorJobEndpoint: Sendable {
             return .error(404, "Job not found")
         }
         do {
-            guard let job = try await jobs.reported(id),
-                  job.kind == .backup || job.kind == .restore || job.kind.isApp else {
+            guard let job = try await jobs.reported(id) else {
                 return .error(404, "Job not found")
             }
             return SupervisorHTTPResponse(status: 200, contentType: "application/json",
@@ -135,7 +134,7 @@ struct SupervisorJobEndpoint: Sendable {
             case .importBackup, .deleteBackup: name = "backup_operation"
             }
             reference = job.reference
-            uuid = job.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            uuid = job.hexID
             progress = job.state == .running ? 0 : 100
             stage = nil
             done = job.state != .running

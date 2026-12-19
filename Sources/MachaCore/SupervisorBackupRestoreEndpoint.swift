@@ -35,7 +35,7 @@ struct SupervisorBackupRestoreEndpoint: Sendable {
                 return .error(500, "Unable to start restore")
             }
             let body = try JSONSerialization.data(withJSONObject: [
-                "result": "ok", "data": ["job_id": job.id.uuidString.lowercased()]
+                "result": "ok", "data": ["job_id": job.hexID]
             ])
             return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
         } catch SupervisorJobError.busy {

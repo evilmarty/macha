@@ -843,9 +843,8 @@ public actor MachaRuntime: SupervisorRuntime {
 
     static func restoreEnvironment(_ environment: [String], job: SupervisorJob?) -> [String] {
         guard let job else { return environment }
-        let id = job.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         return environment.filter { !$0.hasPrefix("SUPERVISOR_RESTORE_JOB_ID=") }
-            + ["SUPERVISOR_RESTORE_JOB_ID=\(id)"]
+            + ["SUPERVISOR_RESTORE_JOB_ID=\(job.hexID)"]
     }
 
     private func stop(graceful: Bool) async throws {

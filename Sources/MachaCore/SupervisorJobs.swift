@@ -26,6 +26,10 @@ struct SupervisorJob: Codable, Equatable, Sendable {
     var reference: String?
     var error: String?
     var notificationDelivered: Bool? = nil
+
+    var hexID: String {
+        id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
 }
 
 enum SupervisorJobError: LocalizedError {
@@ -193,8 +197,7 @@ actor SupervisorJobs {
 
     func currentReported() throws -> [SupervisorJob] {
         try ensureAvailable()
-        guard let activeID, let job = try reported(activeID),
-              job.kind == .backup || job.kind == .restore || job.kind.isApp else { return [] }
+        guard let activeID, let job = try reported(activeID) else { return [] }
         return [job]
     }
 

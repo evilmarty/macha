@@ -671,8 +671,7 @@ actor SupervisorAppsEndpoint {
 
             let (job, task) = try await appJobs.start(kind, slug: slug, operation: work)
             if background {
-                let id = job.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-                return try json(["result": "ok", "data": ["job_id": id]])
+                return try json(["result": "ok", "data": ["job_id": job.hexID]])
             }
             _ = try await task.value
             return try json(["result": "ok", "data": [:] as [String: Any]])

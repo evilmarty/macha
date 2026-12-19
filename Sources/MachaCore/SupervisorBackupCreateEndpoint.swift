@@ -24,7 +24,7 @@ struct SupervisorBackupCreateEndpoint: Sendable {
             }
             let body = try JSONSerialization.data(withJSONObject: [
                 "result": "ok",
-                "data": ["job_id": job.id.uuidString.lowercased(), "slug": NSNull()]
+                "data": ["job_id": job.hexID, "slug": NSNull()]
             ])
             return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
         } catch SupervisorJobError.busy {

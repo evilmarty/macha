@@ -21,7 +21,33 @@ final class SupervisorBackupRestoreEndpointTests: XCTestCase {
         guard case .data(let data) = response.body else { return XCTFail("Expected JSON response") }
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let result = try XCTUnwrap(object["data"] as? [String: Any])
-        XCTAssertEqual(result["job_id"] as? String, job.id.uuidString.lowercased())
+        let jobID = try XCTUnwrap(result["job_id"] as? String)
+        XCTAssertEqual(jobID, job.hexID)
+        XCTAssertFalse(jobID.contains("-"))
+        XCTAssertEqual(jobID.count, 32)
+    }
+
+    func testReturnedJobIDIsQueryableViaJobEndpoint() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let jobs = try SupervisorJobs(directory: directory)
+        let restoreEndpoint = SupervisorBackupRestoreEndpoint { _, _ in try await jobs.start(.restore) }
+        let jobEndpoint = SupervisorJobEndpoint(jobs: jobs)
+        let restoreResponse = await restoreEndpoint.response(to: request(
+            "/backups/abcd1234/restore/partial", #"{"background":true,"homeassistant":true}"#
+        ))
+        XCTAssertEqual(restoreResponse.status, 200)
+        guard case .data(let data) = restoreResponse.body else { return XCTFail("Expected JSON response") }
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let result = try XCTUnwrap(object["data"] as? [String: Any])
+        let jobID = try XCTUnwrap(result["job_id"] as? String)
+
+        let lookup = await jobEndpoint.response(to: SupervisorHTTPRequest(
+            method: "GET", target: "/jobs/\(jobID)", range: nil, body: Data()
+        ))
+        XCTAssertEqual(lookup.status, 200)
     }
 
     func testRejectsInvalidIdentifiersAndUnsupportedScopes() async {

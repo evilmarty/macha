@@ -60,31 +60,44 @@ final class SupervisorJobEndpointTests: XCTestCase {
         }
     }
 
-    func testInfoHidesInternalJobsAndKeepsRestoreRunningUntilFinalized() async throws {
+    func testExposesAllJobKindsAndKeepsRestoreRunningUntilFinalized() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let endpoint = SupervisorJobEndpoint(jobs: jobs)
-        let request = SupervisorHTTPRequest(method: "GET", target: "/jobs/info", range: nil, body: Data())
+        let infoRequest = SupervisorHTTPRequest(method: "GET", target: "/jobs/info", range: nil, body: Data())
         for kind in [SupervisorJob.Kind.importBackup, .deleteBackup] {
-            let internalJob = try await jobs.start(kind)
-            let hiddenResponse = await endpoint.info(to: request)
-            let hidden = try XCTUnwrap(try object(hiddenResponse)["data"] as? [String: Any])
-            XCTAssertTrue((hidden["jobs"] as? [Any])?.isEmpty == true)
-            _ = try await jobs.succeed(internalJob.id, reference: "internal")
+            let job = try await jobs.start(kind)
+            let runningInfo = await endpoint.info(to: infoRequest)
+            let runningJobs = try XCTUnwrap((try object(runningInfo)["data"] as? [String: Any])?["jobs"] as? [[String: Any]])
+            XCTAssertEqual(runningJobs.first?["uuid"] as? String, job.hexID)
+            XCTAssertEqual(runningJobs.first?["done"] as? Bool, false)
+
+            let lookupRequest = SupervisorHTTPRequest(method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data())
+            let runningLookup = await endpoint.response(to: lookupRequest)
+            XCTAssertEqual(runningLookup.status, 200)
+            let runningData = try XCTUnwrap(try object(runningLookup)["data"] as? [String: Any])
+            XCTAssertEqual(runningData["uuid"] as? String, job.hexID)
+            XCTAssertEqual(runningData["done"] as? Bool, false)
+
+            _ = try await jobs.succeed(job.id, reference: "abcd1234")
+            let completedLookup = await endpoint.response(to: lookupRequest)
+            XCTAssertEqual(completedLookup.status, 200)
+            let completedData = try XCTUnwrap(try object(completedLookup)["data"] as? [String: Any])
+            XCTAssertEqual(completedData["done"] as? Bool, true)
+            XCTAssertEqual(completedData["reference"] as? String, "abcd1234")
         }
         let restore = try await jobs.start(.restore)
         _ = try await jobs.succeedRestoreForFinalization(restore.id)
-        let heldResponse = await endpoint.info(to: request)
+        let heldResponse = await endpoint.info(to: infoRequest)
         let held = try XCTUnwrap(try object(heldResponse)["data"] as? [String: Any])
         let visible = try XCTUnwrap((held["jobs"] as? [[String: Any]])?.first)
         XCTAssertEqual(visible["done"] as? Bool, false)
-        XCTAssertEqual(visible["uuid"] as? String,
-                       restore.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased())
+        XCTAssertEqual(visible["uuid"] as? String, restore.hexID)
         try await jobs.completeRestoreFinalization(restore.id)
-        let finishedResponse = await endpoint.info(to: request)
+        let finishedResponse = await endpoint.info(to: infoRequest)
         let finished = try XCTUnwrap(try object(finishedResponse)["data"] as? [String: Any])
         XCTAssertTrue((finished["jobs"] as? [Any])?.isEmpty == true)
     }

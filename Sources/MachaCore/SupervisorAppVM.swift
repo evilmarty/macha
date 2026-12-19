@@ -29,7 +29,13 @@ struct SupervisorAppVMFactory: Sendable {
 
     func resolve(_ definition: SupervisorAppDefinition) async throws -> String {
         let image: Image
-        if let existing = try await store.getOrNil(reference: definition.image) {
+        if let build = definition.build {
+            if !build.forceRebuild, let existing = try await store.getOrNil(reference: definition.image) {
+                image = existing
+            } else {
+                image = try await SupervisorAppImageBuilder.build(definition, into: store)
+            }
+        } else if let existing = try await store.getOrNil(reference: definition.image) {
             image = existing
         } else {
             image = try await store.pull(reference: definition.image, platform: .current)

@@ -278,7 +278,7 @@ actor SupervisorAppRuntime {
     }
 
     func rebuild(_ definition: SupervisorAppDefinition) async throws {
-        try await replaceDefinition(definition, labelVerb: "rebuild")
+        try await replaceDefinition(definition.rebuilding(), labelVerb: "rebuild")
     }
 
     private func replaceDefinition(_ definition: SupervisorAppDefinition, labelVerb: String) async throws {

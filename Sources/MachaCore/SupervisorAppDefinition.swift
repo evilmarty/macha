@@ -16,6 +16,7 @@ enum SupervisorAppDefinitionError: LocalizedError {
 struct SupervisorAppDefinition: Sendable {
     let slug: String
     let image: String
+    var build: SupervisorAppBuildSpec?
     let version: String
     let options: Data
     let optionsSchema: Data?
@@ -37,7 +38,7 @@ struct SupervisorAppDefinition: Sendable {
     let bootConfig: SupervisorAppBootConfig
     let watchdogURL: String?
 
-    init(slug: String, configuration: [String: Any]) throws {
+    init(slug: String, configuration: [String: Any], sourceDirectory: URL? = nil) throws {
         guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppDefinitionError.invalid("slug") }
         guard let architectures = configuration["arch"] as? [String] else {
             throw SupervisorAppDefinitionError.invalid("architecture")
@@ -53,15 +54,27 @@ struct SupervisorAppDefinition: Sendable {
               }) else {
             throw SupervisorAppDefinitionError.invalid("version")
         }
-        guard let template = configuration["image"] as? String, !template.isEmpty else {
-            throw SupervisorAppDefinitionError.unsupported("building images from source")
-        }
-        let imageName = template.replacingOccurrences(of: "{arch}", with: "aarch64")
-        guard !imageName.contains("{"), !imageName.contains("}"), !imageName.contains("@"),
-              let imageLast = imageName.split(separator: "/").last, !imageLast.contains(":"),
-              imageName.utf8.count <= 800,
-              imageName.utf8.allSatisfy({ (33...126).contains($0) }) else {
-            throw SupervisorAppDefinitionError.invalid("image")
+        let imageName: String
+        let buildSpec: SupervisorAppBuildSpec?
+        if let rawImage = configuration["image"] {
+            guard let template = rawImage as? String, !template.isEmpty else {
+                throw SupervisorAppDefinitionError.invalid("image")
+            }
+            let resolved = template.replacingOccurrences(of: "{arch}", with: "aarch64")
+            guard !resolved.contains("{"), !resolved.contains("}"), !resolved.contains("@"),
+                  let imageLast = resolved.split(separator: "/").last, !imageLast.contains(":"),
+                  resolved.utf8.count <= 800,
+                  resolved.utf8.allSatisfy({ (33...126).contains($0) }) else {
+                throw SupervisorAppDefinitionError.invalid("image")
+            }
+            imageName = resolved
+            buildSpec = nil
+        } else {
+            guard let sourceDirectory else {
+                throw SupervisorAppDefinitionError.unsupported("building images from source")
+            }
+            buildSpec = try SupervisorAppBuildSpec.load(from: sourceDirectory)
+            imageName = "local/\(slug)"
         }
         for field in ["host_network", "host_pid", "host_ipc", "host_uts", "host_dbus", "full_access",
                       "docker_api", "audio", "video", "gpio", "usb", "uart",
@@ -283,6 +296,7 @@ struct SupervisorAppDefinition: Sendable {
         }
         self.slug = slug
         self.image = "\(imageName):\(version)"
+        self.build = buildSpec
         self.version = version
         options = try JSONSerialization.data(withJSONObject: rawOptions, options: [.sortedKeys])
         if let schema = configuration["schema"] {
@@ -317,6 +331,12 @@ struct SupervisorAppDefinition: Sendable {
         guard SupervisorAppRegistry.valid(record(imageDigest: "sha256:" + String(repeating: "0", count: 64))) else {
             throw SupervisorAppDefinitionError.invalid("runtime configuration")
         }
+    }
+
+    func rebuilding() -> SupervisorAppDefinition {
+        var copy = self
+        copy.build?.forceRebuild = true
+        return copy
     }
 
     func record(imageDigest: String, dynamicIngressPort: UInt16? = nil) -> SupervisorAppRecord {

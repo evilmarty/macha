@@ -1665,6 +1665,79 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         try await runtime.suspend()
     }
 
+    func testSourceBuiltAppInstallAndRebuildPassesBuildSpecToResolver() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = directory.appendingPathComponent("fixture", isDirectory: true)
+        let appDir = fixture.appendingPathComponent("localbuild", isDirectory: true)
+        try FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
+                                                withIntermediateDirectories: true)
+        try Data("name: Custom Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
+        try Data("""
+        name: Local Build App
+        slug: localbuild
+        version: "1.0.0"
+        arch: [aarch64]
+        """.utf8).write(to: appDir.appendingPathComponent("config.yaml"))
+        try Data("FROM alpine:3.20\n".utf8).write(to: appDir.appendingPathComponent("Dockerfile"))
+        try Data("""
+        build_from:
+          aarch64: alpine:3.20
+        """.utf8).write(to: appDir.appendingPathComponent("build.yaml"))
+
+        actor ResolveRecorder {
+            private(set) var specs: [(image: String, buildFrom: String?, forceRebuild: Bool)] = []
+            func record(_ def: SupervisorAppDefinition) -> String {
+                specs.append((def.image, def.build?.buildFrom, def.build?.forceRebuild ?? false))
+                return "sha256:" + String(repeating: specs.count == 1 ? "e" : "f", count: 64)
+            }
+        }
+        let recorder = ResolveRecorder()
+        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
+            if arguments.first == "clone", let destination = arguments.last {
+                try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
+            }
+        }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData, launch: { _, _ in EndpointAppGuest() },
+            resolve: { definition in await recorder.record(definition) }, report: { _ in }
+        )
+        try await runtime.activate()
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
+
+        let addRepo = await endpoint.response(to: request(
+            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/build-repo"}"#
+        ))
+        XCTAssertEqual(addRepo.status, 200)
+        let reposResp = await endpoint.response(to: request("/store/repositories"))
+        let repos = try XCTUnwrap(try data(reposResp)["data"] as? [[String: Any]])
+        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/build-repo" }?["slug"] as? String)
+        let slug = "\(repoSlug)_localbuild"
+
+        let installed = await endpoint.response(to: request("/addons/\(slug)/install", method: "POST"))
+        XCTAssertEqual(installed.status, 200)
+        let rebuilt = await endpoint.response(to: request("/addons/\(slug)/rebuild", method: "POST"))
+        XCTAssertEqual(rebuilt.status, 200)
+
+        let specs = await recorder.specs
+        XCTAssertEqual(specs.count, 2)
+        XCTAssertEqual(specs[0].image, "local/\(slug):1.0.0")
+        XCTAssertEqual(specs[0].buildFrom, "alpine:3.20")
+        XCTAssertEqual(specs[0].forceRebuild, false)
+        XCTAssertEqual(specs[1].forceRebuild, true)
+
+        try await runtime.suspend()
+    }
+
     private func makeEndpoint() throws -> SupervisorAppsEndpoint {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }

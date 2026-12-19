@@ -593,7 +593,7 @@ actor SupervisorAppsEndpoint {
             value = Self.installedModel(record, app: nil)
             value["advanced"] = false
             value["arch"] = [String]()
-            value["build"] = false
+            value["build"] = record.image.hasPrefix("local/")
             value["documentation"] = false
             value["homeassistant"] = NSNull()
             value["url"] = NSNull()
@@ -952,6 +952,16 @@ actor SupervisorAppsEndpoint {
         } catch let error as SupervisorAppDefinitionError {
             report("App \(slug) \(action) rejected due to invalid or unsupported metadata.")
             return .error(400, error.localizedDescription)
+        } catch let error as SupervisorAppBuildError {
+            report("App \(slug) \(action) build failed: \(error.localizedDescription)")
+            switch error {
+            case .missingDockerfile, .invalidBuildConfig:
+                return .error(400, error.localizedDescription)
+            case .builderUnavailable:
+                return .error(503, error.localizedDescription)
+            case .buildFailed:
+                return .error(500, error.localizedDescription)
+            }
         } catch let error as SupervisorAppOptionsError {
             return .error(400, error.localizedDescription)
         } catch let error as SupervisorAppLogsError {
@@ -1306,7 +1316,7 @@ actor SupervisorAppsEndpoint {
         guard let app = try await loadApps().first(where: { $0.slug == slug }) else {
             throw SupervisorAppRegistryError.notFound
         }
-        return try SupervisorAppDefinition(slug: app.slug, configuration: app.config)
+        return try SupervisorAppDefinition(slug: app.slug, configuration: app.config, sourceDirectory: app.root)
     }
 
     func selfInfo(for record: SupervisorAppRecord) async -> SupervisorHTTPResponse {

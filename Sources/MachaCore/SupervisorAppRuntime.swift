@@ -43,10 +43,12 @@ protocol SupervisorAppGuest: Sendable {
     func stop(graceful: Bool) async throws
     func address() async throws -> String
     func stats() async throws -> SupervisorAppStats
+    func writeStdin(_ data: Data) async throws
 }
 
 extension SupervisorAppGuest {
     func stats() async throws -> SupervisorAppStats { .zero }
+    func writeStdin(_ data: Data) async throws { throw SupervisorAppRuntimeError.unavailable }
 }
 
 enum SupervisorAppRuntimeError: LocalizedError {
@@ -54,6 +56,7 @@ enum SupervisorAppRuntimeError: LocalizedError {
     case busy
     case alreadyRunning
     case notRunning
+    case stdinDisabled
     case cleanup(String)
 
     var errorDescription: String? {
@@ -62,6 +65,7 @@ enum SupervisorAppRuntimeError: LocalizedError {
         case .busy: "The app is already changing state."
         case .alreadyRunning: "The app is already running."
         case .notRunning: "The app is not running."
+        case .stdinDisabled: "The app does not enable stdin."
         case .cleanup(let message): "App cleanup failed: \(message)"
         }
     }
@@ -316,6 +320,8 @@ actor SupervisorAppRuntime {
             discovery: definition.discovery.isEmpty ? nil : definition.discovery,
             environment: definition.environment,
             ports: definition.ports, ingress: newIngress, useInit: definition.useInit,
+            tmpfs: definition.tmpfs, stdin: definition.stdin,
+            ulimits: definition.ulimits, journald: definition.journald,
             mappings: definition.mappings,
             boot: preservedBoot,
             bootConfig: definition.bootConfig,
@@ -383,6 +389,16 @@ actor SupervisorAppRuntime {
             return .zero
         }
         return try await instance.guest.stats()
+    }
+
+    func writeStdin(_ data: Data, to slug: String) async throws {
+        guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
+        guard let record = try await registry.get(slug) else { throw SupervisorAppRegistryError.notFound }
+        guard record.stdin else { throw SupervisorAppRuntimeError.stdinDisabled }
+        guard let instance = active[slug], !operations.contains(slug) else {
+            throw SupervisorAppRuntimeError.notRunning
+        }
+        try await instance.guest.writeStdin(data)
     }
 
     // Reject new starts and wait for in-flight transitions before stopping guests.

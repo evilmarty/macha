@@ -6,6 +6,7 @@ private actor EndpointAppGuest: SupervisorAppGuest {
     private let statsValue: SupervisorAppStats
     private var continuation: CheckedContinuation<Int32, any Error>?
     private var finished = false
+    private(set) var stdinWrites: [Data] = []
 
     init(stats: SupervisorAppStats = .zero) {
         self.statsValue = stats
@@ -27,6 +28,7 @@ private actor EndpointAppGuest: SupervisorAppGuest {
 
     func address() async throws -> String { "192.0.2.1" }
     func stats() async throws -> SupervisorAppStats { statsValue }
+    func writeStdin(_ data: Data) async throws { stdinWrites.append(data) }
 }
 
 private actor GitCallRecorder {
@@ -1560,6 +1562,105 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let disabledData = try XCTUnwrap(try data(disabledResp)["data"] as? [String: Any])
         XCTAssertEqual(disabledData["valid"] as? Bool, true)
         XCTAssertEqual(disabledData["pwned"] as? Bool, false)
+
+        try await runtime.suspend()
+    }
+
+    func testContainerCapabilitiesInfoAndStdinEndpoint() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = directory.appendingPathComponent("fixture", isDirectory: true)
+        let stdinAppDir = fixture.appendingPathComponent("stdinapp", isDirectory: true)
+        let plainAppDir = fixture.appendingPathComponent("plainapp", isDirectory: true)
+        try FileManager.default.createDirectory(at: stdinAppDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: plainAppDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
+                                                withIntermediateDirectories: true)
+        try Data("name: Custom Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
+        try Data("""
+        name: Stdin App
+        slug: stdinapp
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/stdinapp
+        stdin: true
+        tmpfs: true
+        journald: true
+        ulimits:
+          nofile: 4096
+        """.utf8).write(to: stdinAppDir.appendingPathComponent("config.yaml"))
+        try Data("""
+        name: Plain App
+        slug: plainapp
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/plainapp
+        """.utf8).write(to: plainAppDir.appendingPathComponent("config.yaml"))
+
+        let guest = EndpointAppGuest()
+        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
+            if arguments.first == "clone", let destination = arguments.last {
+                try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
+            }
+        }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData, launch: { _, _ in guest },
+            resolve: { _ in "sha256:" + String(repeating: "d", count: 64) }, report: { _ in }
+        )
+        try await runtime.activate()
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
+
+        let addRepo = await endpoint.response(to: request(
+            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/caps-repo"}"#
+        ))
+        XCTAssertEqual(addRepo.status, 200)
+        let reposResp = await endpoint.response(to: request("/store/repositories"))
+        let repos = try XCTUnwrap(try data(reposResp)["data"] as? [[String: Any]])
+        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/caps-repo" }?["slug"] as? String)
+        let stdinSlug = "\(repoSlug)_stdinapp"
+        let plainSlug = "\(repoSlug)_plainapp"
+
+        let installStdin = await endpoint.response(to: request("/addons/\(stdinSlug)/install", method: "POST"))
+        XCTAssertEqual(installStdin.status, 200)
+        let installPlain = await endpoint.response(to: request("/addons/\(plainSlug)/install", method: "POST"))
+        XCTAssertEqual(installPlain.status, 200)
+
+        // Info exposes stdin, tmpfs, journald
+        let infoResp = await endpoint.response(to: request("/addons/\(stdinSlug)/info"))
+        let info = try XCTUnwrap(try data(infoResp)["data"] as? [String: Any])
+        XCTAssertEqual(info["stdin"] as? Bool, true)
+        XCTAssertEqual(info["tmpfs"] as? Bool, true)
+        XCTAssertEqual(info["journald"] as? Bool, true)
+
+        // Stdin to missing app -> 404
+        let missingResp = await endpoint.response(to: request("/addons/does_not_exist/stdin", method: "POST", body: "hi"))
+        XCTAssertEqual(missingResp.status, 404)
+
+        // Stdin to app without stdin enabled -> 400
+        let disabledResp = await endpoint.response(to: request("/addons/\(plainSlug)/stdin", method: "POST", body: "hi"))
+        XCTAssertEqual(disabledResp.status, 400)
+
+        // Stdin to stopped app -> 409
+        let stoppedResp = await endpoint.response(to: request("/addons/\(stdinSlug)/stdin", method: "POST", body: "hi"))
+        XCTAssertEqual(stoppedResp.status, 409)
+
+        // Start app and send stdin
+        let started = await endpoint.response(to: request("/addons/\(stdinSlug)/start", method: "POST"))
+        XCTAssertEqual(started.status, 200)
+        let writeResp = await endpoint.response(to: request(
+            "/addons/\(stdinSlug)/stdin", method: "POST", body: #"{"command":"ping"}"#
+        ))
+        XCTAssertEqual(writeResp.status, 200)
+        let writes = await guest.stdinWrites
+        XCTAssertEqual(writes, [Data("{\"command\":\"ping\"}\n".utf8)])
 
         try await runtime.suspend()
     }

@@ -68,9 +68,31 @@ struct SupervisorAppVMFactory: Sendable {
     }
 }
 
+private struct SupervisorAppStdinStream: ReaderStream {
+    private let asyncStream: AsyncStream<Data>
+    private let continuation: AsyncStream<Data>.Continuation
+
+    init() {
+        let (stream, continuation) = AsyncStream<Data>.makeStream()
+        self.asyncStream = stream
+        self.continuation = continuation
+    }
+
+    func stream() -> AsyncStream<Data> { asyncStream }
+
+    func write(_ data: Data) {
+        continuation.yield(data)
+    }
+
+    func finish() {
+        continuation.finish()
+    }
+}
+
 private actor SupervisorAppVM: SupervisorAppGuest {
     private static let guestSupervisorSocket = "/run/supervisor.sock"
     private var container: LinuxContainer?
+    private var stdinStream: SupervisorAppStdinStream?
     private var network: VmnetNetwork?
     private var networkID: String?
     private var gateway: SupervisorAppGateway?
@@ -182,6 +204,16 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             process.stdout = factory.output
             process.stderr = factory.errors
         }
+        if record.stdin {
+            let stream = SupervisorAppStdinStream()
+            stdinStream = stream
+            process.stdin = stream
+        }
+        if !record.ulimits.isEmpty {
+            process.rlimits = try record.ulimits.map { limit in
+                LinuxRLimit(kind: try LinuxRLimit.Kind(limit.name), hard: limit.hard, soft: limit.soft)
+            }
+        }
         var config = LinuxContainer.Configuration()
         config.process = process
         config.useInit = record.useInit
@@ -199,6 +231,18 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         let mappings = record.mappings ?? []
         let dataDestination = mappings.first(where: { $0.folder == .data })?.destination ?? "/data"
         config.mounts.append(.block(format: "ext4", source: volume.path, destination: dataDestination, options: []))
+        if record.tmpfs {
+            config.mounts.append(.any(type: "tmpfs", source: "tmpfs", destination: "/tmp",
+                                      options: ["mode=1777", "size=65536k"]))
+        }
+        if record.journald {
+            if let sharedDirectory = factory.sharedDirectory {
+                config.mounts.append(try SupervisorSharedFolders.journalMount(in: sharedDirectory))
+            } else {
+                config.mounts.append(.any(type: "tmpfs", source: "tmpfs", destination: "/var/log/journal",
+                                          options: ["ro", "size=1024k"]))
+            }
+        }
         for mapping in mappings where mapping.folder != .data {
             guard let sharedDirectory = factory.sharedDirectory else {
                 throw SupervisorAppRuntimeError.unavailable
@@ -384,6 +428,11 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         return guestAddress
     }
 
+    func writeStdin(_ data: Data) throws {
+        guard started, let stdinStream else { throw SupervisorAppRuntimeError.notRunning }
+        stdinStream.write(data)
+    }
+
     func stats() async throws -> SupervisorAppStats {
         guard let container, started else { return .zero }
         let raw = try await container.statistics(categories: .all)
@@ -434,6 +483,8 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         guard !stopping else { throw SupervisorAppRuntimeError.busy }
         stopping = true
         defer { stopping = false }
+        stdinStream?.finish()
+        stdinStream = nil
         var failures: [String] = []
         if let reservation {
             do {

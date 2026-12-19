@@ -29,6 +29,10 @@ struct SupervisorAppDefinition: Sendable {
     let ports: [SupervisorAppPort]
     let ingress: SupervisorAppIngress?
     let useInit: Bool
+    let tmpfs: Bool
+    let stdin: Bool
+    let ulimits: [SupervisorAppUlimit]
+    let journald: Bool
     let mappings: [SupervisorAppMapping]
     let bootConfig: SupervisorAppBootConfig
     let watchdogURL: String?
@@ -61,7 +65,7 @@ struct SupervisorAppDefinition: Sendable {
         }
         for field in ["host_network", "host_pid", "host_ipc", "host_uts", "host_dbus", "full_access",
                       "docker_api", "audio", "video", "gpio", "usb", "uart",
-                      "devicetree", "kernel_modules", "realtime", "udev", "tmpfs", "stdin", "journald"] {
+                      "devicetree", "kernel_modules", "realtime", "udev"] {
             if try Self.boolean(field, in: configuration, default: false) {
                 throw SupervisorAppDefinitionError.unsupported(field)
             }
@@ -170,9 +174,32 @@ struct SupervisorAppDefinition: Sendable {
                 mappings.append(mapping)
             }
         }
+        var ulimits: [SupervisorAppUlimit] = []
         if let value = configuration["ulimits"] {
             guard let limits = value as? [String: Any] else { throw SupervisorAppDefinitionError.invalid("ulimits") }
-            if !limits.isEmpty { throw SupervisorAppDefinitionError.unsupported("ulimits") }
+            var seenLimits: Set<String> = []
+            for (rawName, rawValue) in limits.sorted(by: { $0.key < $1.key }) {
+                guard let canonical = SupervisorAppUlimit.canonicalName(rawName),
+                      seenLimits.insert(canonical).inserted else {
+                    throw SupervisorAppDefinitionError.invalid("ulimits")
+                }
+                let soft: UInt64
+                let hard: UInt64
+                if let single = Self.nonNegativeUInt64(rawValue) {
+                    soft = single
+                    hard = single
+                } else if let dict = rawValue as? [String: Any],
+                          Set(dict.keys) == ["soft", "hard"],
+                          let parsedSoft = Self.nonNegativeUInt64(dict["soft"] as Any),
+                          let parsedHard = Self.nonNegativeUInt64(dict["hard"] as Any),
+                          parsedSoft <= parsedHard {
+                    soft = parsedSoft
+                    hard = parsedHard
+                } else {
+                    throw SupervisorAppDefinitionError.invalid("ulimits")
+                }
+                ulimits.append(SupervisorAppUlimit(name: canonical, soft: soft, hard: hard))
+            }
         }
         let bootConfig: SupervisorAppBootConfig
         if let rawBoot = configuration["boot"] {
@@ -280,6 +307,10 @@ struct SupervisorAppDefinition: Sendable {
         self.ports = ports
         self.ingress = ingress
         useInit = try Self.boolean("init", in: configuration, default: true)
+        tmpfs = try Self.boolean("tmpfs", in: configuration, default: false)
+        stdin = try Self.boolean("stdin", in: configuration, default: false)
+        self.ulimits = ulimits
+        journald = try Self.boolean("journald", in: configuration, default: false)
         self.mappings = mappings
         self.bootConfig = bootConfig
         self.watchdogURL = watchdogURL
@@ -304,7 +335,8 @@ struct SupervisorAppDefinition: Sendable {
                                    services: services.isEmpty ? nil : services,
                                    discovery: discovery.isEmpty ? nil : discovery,
                                    environment: environment, ports: ports, ingress: resolvedIngress,
-                                   useInit: useInit, mappings: mappings,
+                                   useInit: useInit, tmpfs: tmpfs, stdin: stdin, ulimits: ulimits,
+                                   journald: journald, mappings: mappings,
                                    boot: bootConfig == .auto ? .auto : .manual,
                                    bootConfig: bootConfig,
                                    watchdogURL: watchdogURL,
@@ -327,5 +359,13 @@ struct SupervisorAppDefinition: Sendable {
             throw SupervisorAppDefinitionError.invalid(key)
         }
         return number.boolValue
+    }
+
+    private static func nonNegativeUInt64(_ value: Any) -> UInt64? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.isFinite,
+              number.doubleValue.rounded(.towardZero) == number.doubleValue,
+              number.doubleValue >= 0 else { return nil }
+        return UInt64(exactly: number.int64Value) ?? (number.uint64Value)
     }
 }

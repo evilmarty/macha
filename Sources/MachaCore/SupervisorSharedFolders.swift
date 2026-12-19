@@ -3,6 +3,28 @@ import Darwin
 import Foundation
 
 enum SupervisorSharedFolders {
+    static func journalMount(in directory: URL) throws -> Mount {
+        let root = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard root >= 0 else { throw posixError() }
+        defer { close(root) }
+        var rootInfo = stat()
+        guard fstat(root, &rootInfo) == 0, rootInfo.st_uid == getuid(),
+              rootInfo.st_mode & 0o077 == 0 else {
+            throw SupervisorAppRegistryError.invalidDirectory
+        }
+        if mkdirat(root, "journal", 0o700) != 0 && errno != EEXIST { throw posixError() }
+        let fd = openat(root, "journal", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw posixError() }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == getuid() else {
+            throw SupervisorAppRegistryError.invalidDirectory
+        }
+        guard fsync(root) == 0 else { throw posixError() }
+        let source = directory.appendingPathComponent("journal", isDirectory: true)
+        return .share(source: source.path, destination: "/var/log/journal", options: ["ro"])
+    }
+
     static func mount(_ mapping: SupervisorAppMapping, in directory: URL, slug: String? = nil) throws -> Mount {
         guard SupervisorAppMapping.validDestination(mapping.destination) else {
             throw SupervisorAppRegistryError.invalidRecord

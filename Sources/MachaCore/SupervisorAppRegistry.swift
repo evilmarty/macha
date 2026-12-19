@@ -140,6 +140,29 @@ struct SupervisorAppMapping: Codable, Equatable, Sendable {
     }
 }
 
+struct SupervisorAppUlimit: Codable, Equatable, Sendable {
+    static let supportedNames: Set<String> = [
+        "RLIMIT_AS", "RLIMIT_CORE", "RLIMIT_CPU", "RLIMIT_DATA",
+        "RLIMIT_FSIZE", "RLIMIT_LOCKS", "RLIMIT_MEMLOCK", "RLIMIT_MSGQUEUE",
+        "RLIMIT_NICE", "RLIMIT_NOFILE", "RLIMIT_NPROC", "RLIMIT_RSS",
+        "RLIMIT_RTPRIO", "RLIMIT_RTTIME", "RLIMIT_SIGPENDING", "RLIMIT_STACK"
+    ]
+
+    let name: String
+    let soft: UInt64
+    let hard: UInt64
+
+    static func canonicalName(_ raw: String) -> String? {
+        let upper = raw.uppercased()
+        let prefixed = upper.hasPrefix("RLIMIT_") ? upper : "RLIMIT_\(upper)"
+        return supportedNames.contains(prefixed) ? prefixed : nil
+    }
+
+    var isValid: Bool {
+        Self.supportedNames.contains(name) && soft <= hard
+    }
+}
+
 struct SupervisorAppRecord: Codable, Equatable, Sendable {
     enum State: String, Codable, Sendable {
         case stopped, starting, running, stopping, interrupted
@@ -161,6 +184,10 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     var ports: [SupervisorAppPort]
     var ingress: SupervisorAppIngress?
     let useInit: Bool
+    let tmpfs: Bool
+    let stdin: Bool
+    let ulimits: [SupervisorAppUlimit]
+    let journald: Bool
     let mappings: [SupervisorAppMapping]?
     var boot: SupervisorAppBoot
     let bootConfig: SupervisorAppBootConfig
@@ -183,7 +210,9 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
          discovery: [String]? = nil,
          environment: [String: String] = [:], ports: [SupervisorAppPort] = [],
          ingress: SupervisorAppIngress? = nil,
-         useInit: Bool = true, mappings: [SupervisorAppMapping]? = nil,
+         useInit: Bool = true, tmpfs: Bool = false, stdin: Bool = false,
+         ulimits: [SupervisorAppUlimit] = [], journald: Bool = false,
+         mappings: [SupervisorAppMapping]? = nil,
          boot: SupervisorAppBoot = .manual, bootConfig: SupervisorAppBootConfig = .auto,
          autoUpdate: Bool = false, watchdog: Bool = false, watchdogURL: String? = nil,
          protected: Bool = true, systemManaged: Bool = false,
@@ -204,6 +233,10 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
         self.ports = ports
         self.ingress = ingress
         self.useInit = useInit
+        self.tmpfs = tmpfs
+        self.stdin = stdin
+        self.ulimits = ulimits
+        self.journald = journald
         self.mappings = mappings
         self.boot = boot
         self.bootConfig = bootConfig
@@ -527,6 +560,8 @@ actor SupervisorAppRegistry {
               app.ports.count <= 64, app.ports.allSatisfy({ $0.host != 0 && $0.guest != 0 }),
               Set(app.ports.map { "\($0.host)/\($0.transport.rawValue)" }).count == app.ports.count,
               Set(app.ports.map(\.key)).count == app.ports.count,
+              app.ulimits.count <= 16, app.ulimits.allSatisfy(\.isValid),
+              Set(app.ulimits.map(\.name)).count == app.ulimits.count,
               (app.mappings?.count ?? 0) <= 11,
               Set((app.mappings ?? []).map(\.folder)).count == (app.mappings?.count ?? 0),
               (app.mappings ?? []).allSatisfy({

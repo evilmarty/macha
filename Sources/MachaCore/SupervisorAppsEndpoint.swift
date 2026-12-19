@@ -335,6 +335,10 @@ actor SupervisorAppsEndpoint {
                 guard request.method == "POST" else { return .error(405, "Method not allowed") }
                 return try await updateSystemOptions(request, slug: parts[1])
             }
+            if parts.count == 3, parts[0] == "addons", parts[2] == "stdin" {
+                guard request.method == "POST" else { return .error(405, "Method not allowed") }
+                return try await writeStdin(request, slug: parts[1])
+            }
             if parts.count == 3, parts[0] == "addons", parts[2] == "stats" {
                 guard request.method == "GET" else { return .error(405, "Method not allowed") }
                 guard validRead(request), SupervisorAppRecord.validSlug(parts[1]) else {
@@ -623,10 +627,13 @@ actor SupervisorAppsEndpoint {
         value["system_managed_config_entry"] = record.systemManagedConfigEntry ?? NSNull()
         value["machine"] = app?.config["machine"] as? [String] ?? []
         value["network_description"] = app?.config["ports_description"] as? [String: String] ?? [:]
-        for key in ["host_ipc", "host_uts", "host_dbus", "stdin", "gpio", "usb", "uart",
+        for key in ["host_ipc", "host_uts", "host_dbus", "gpio", "usb", "uart",
                     "kernel_modules", "devicetree", "udev", "video", "audio"] {
             value[key] = app?.config[key] as? Bool ?? false
         }
+        value["stdin"] = record.stdin
+        value["tmpfs"] = record.tmpfs
+        value["journald"] = record.journald
         for key in ["privileged", "devices"] {
             value[key] = app?.config[key] as? [String] ?? []
         }
@@ -983,6 +990,29 @@ actor SupervisorAppsEndpoint {
         guard let app = try await loadApps().first(where: { $0.slug == record.slug }),
               app.config["version"] as? String == record.version else { return nil }
         return app.config["schema"] as? [String: Any]
+    }
+
+    private func writeStdin(_ request: SupervisorHTTPRequest, slug: String) async throws -> SupervisorHTTPResponse {
+        guard SupervisorAppRecord.validSlug(slug), request.range == nil, request.upload == nil else {
+            return .error(400, "Invalid app request")
+        }
+        guard let runtime else { return .error(503, "App operation is not available") }
+        var payload = request.body
+        if !payload.isEmpty && payload.last != 0x0A {
+            payload.append(0x0A)
+        }
+        do {
+            try await runtime.writeStdin(payload, to: slug)
+            return try json(["result": "ok", "data": [:] as [String: Any]])
+        } catch SupervisorAppRegistryError.notFound {
+            return .error(404, "App not found")
+        } catch SupervisorAppRuntimeError.stdinDisabled {
+            return .error(400, "App does not support stdin")
+        } catch SupervisorAppRuntimeError.notRunning {
+            return .error(409, "App is not running")
+        } catch SupervisorAppRuntimeError.unavailable {
+            return .error(503, "App runtime is unavailable")
+        }
     }
 
     private func updateSecurity(_ request: SupervisorHTTPRequest, slug: String) async throws -> SupervisorHTTPResponse {

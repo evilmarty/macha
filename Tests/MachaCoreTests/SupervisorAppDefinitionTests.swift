@@ -266,4 +266,44 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         XCTAssertTrue(SupervisorAppIngress.dynamicPortRange.contains(port))
         XCTAssertEqual(record.ingress?.dynamicPort, true)
     }
+
+    func testContainerCapabilitiesTmpfsStdinUlimitsAndJournald() throws {
+        let base: [String: Any] = ["version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"]
+        var config = base
+        config["tmpfs"] = true
+        config["stdin"] = true
+        config["journald"] = true
+        config["ulimits"] = [
+            "nofile": 4096,
+            "memlock": ["soft": 1024, "hard": 2048],
+            "RLIMIT_NPROC": 512
+        ]
+        let definition = try SupervisorAppDefinition(slug: "core_caps", configuration: config)
+        XCTAssertTrue(definition.tmpfs)
+        XCTAssertTrue(definition.stdin)
+        XCTAssertTrue(definition.journald)
+        XCTAssertEqual(definition.ulimits, [
+            SupervisorAppUlimit(name: "RLIMIT_NPROC", soft: 512, hard: 512),
+            SupervisorAppUlimit(name: "RLIMIT_MEMLOCK", soft: 1024, hard: 2048),
+            SupervisorAppUlimit(name: "RLIMIT_NOFILE", soft: 4096, hard: 4096)
+        ])
+        let record = definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
+        XCTAssertEqual(try PropertyListDecoder().decode(SupervisorAppRecord.self,
+                                                        from: PropertyListEncoder().encode(record)), record)
+
+        // Invalid ulimits cases
+        let invalidUlimits: [[String: Any]] = [
+            ["unknown_limit": 100],
+            ["nofile": -1],
+            ["nofile": true],
+            ["nofile": ["soft": 2048, "hard": 1024]],
+            ["nofile": ["soft": 1024]],
+            ["nofile": 1024, "RLIMIT_NOFILE": 2048]
+        ]
+        for bad in invalidUlimits {
+            var invalid = base
+            invalid["ulimits"] = bad
+            XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_caps", configuration: invalid))
+        }
+    }
 }

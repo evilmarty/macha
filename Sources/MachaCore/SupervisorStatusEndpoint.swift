@@ -112,6 +112,10 @@ actor SupervisorStatusEndpoint {
         (try? await readFacts().coreVersion) ?? MachaRuntime.supervisedCoreVersion
     }
 
+    func currentFacts() async throws -> Facts {
+        try await readFacts()
+    }
+
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard let target = URLComponents(string: request.target), target.scheme == nil, target.host == nil,
               target.percentEncodedPath == target.path else {

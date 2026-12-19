@@ -30,6 +30,8 @@ struct SupervisorAppDefinition: Sendable {
     let ingress: SupervisorAppIngress?
     let useInit: Bool
     let mappings: [SupervisorAppMapping]
+    let bootConfig: SupervisorAppBootConfig
+    let watchdogURL: String?
 
     init(slug: String, configuration: [String: Any]) throws {
         guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppDefinitionError.invalid("slug") }
@@ -171,7 +173,24 @@ struct SupervisorAppDefinition: Sendable {
             guard let limits = value as? [String: Any] else { throw SupervisorAppDefinitionError.invalid("ulimits") }
             if !limits.isEmpty { throw SupervisorAppDefinitionError.unsupported("ulimits") }
         }
-        if configuration["watchdog"] != nil { throw SupervisorAppDefinitionError.unsupported("watchdog") }
+        let bootConfig: SupervisorAppBootConfig
+        if let rawBoot = configuration["boot"] {
+            guard let text = rawBoot as? String, let parsed = SupervisorAppBootConfig(rawValue: text) else {
+                throw SupervisorAppDefinitionError.invalid("boot")
+            }
+            bootConfig = parsed
+        } else {
+            bootConfig = .auto
+        }
+        let watchdogURL: String?
+        if let rawWatchdog = configuration["watchdog"] {
+            guard let text = rawWatchdog as? String, SupervisorAppWatchdog.validTemplate(text) else {
+                throw SupervisorAppDefinitionError.invalid("watchdog")
+            }
+            watchdogURL = text
+        } else {
+            watchdogURL = nil
+        }
         let role: SupervisorAppRole
         if let value = configuration["hassio_role"] {
             guard let value = value as? String else { throw SupervisorAppDefinitionError.invalid("hassio_role") }
@@ -258,6 +277,8 @@ struct SupervisorAppDefinition: Sendable {
         self.ingress = ingress
         useInit = try Self.boolean("init", in: configuration, default: true)
         self.mappings = mappings
+        self.bootConfig = bootConfig
+        self.watchdogURL = watchdogURL
         guard SupervisorAppRegistry.valid(record(imageDigest: "sha256:" + String(repeating: "0", count: 64))) else {
             throw SupervisorAppDefinitionError.invalid("runtime configuration")
         }
@@ -270,7 +291,11 @@ struct SupervisorAppDefinition: Sendable {
                             services: services.isEmpty ? nil : services,
                             discovery: discovery.isEmpty ? nil : discovery,
                             environment: environment, ports: ports, ingress: ingress,
-                            useInit: useInit, mappings: mappings, state: .stopped)
+                            useInit: useInit, mappings: mappings,
+                            boot: bootConfig == .auto ? .auto : .manual,
+                            bootConfig: bootConfig,
+                            watchdogURL: watchdogURL,
+                            state: .stopped)
     }
 
     private static func boolean(_ key: String, in configuration: [String: Any], default fallback: Bool) throws -> Bool {

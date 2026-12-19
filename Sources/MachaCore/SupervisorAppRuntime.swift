@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct SupervisorAppStats: Equatable, Sendable {
@@ -70,6 +71,7 @@ actor SupervisorAppRuntime {
     typealias Launch = @Sendable (SupervisorAppRecord, URL) async throws -> any SupervisorAppGuest
     typealias Resolve = @Sendable (SupervisorAppDefinition) async throws -> String
     typealias Report = @Sendable (String) -> Void
+    typealias WatchdogProbe = @Sendable (URL) async -> Bool
 
     private struct Active {
         let id: UUID
@@ -82,7 +84,14 @@ actor SupervisorAppRuntime {
     private let launch: Launch
     private let resolve: Resolve
     private let report: Report
+    private let watchdogProbe: WatchdogProbe
+    private let watchdogInterval: Duration
+    private let watchdogRestartDelay: Duration
+    private let watchdogMaxRetries: Int
+    private let watchdogFailureThreshold: Int
     private var active: [String: Active] = [:]
+    private var watchdogTasks: [String: Task<Void, Never>] = [:]
+    private var watchdogFailures: [String: Int] = [:]
     private var operations: Set<String> = []
     private var pendingExits: [String: (id: UUID, result: Result<Int32, any Error>)] = [:]
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -93,18 +102,46 @@ actor SupervisorAppRuntime {
     init(registry: SupervisorAppRegistry, data: SupervisorAppData,
          launch: @escaping Launch,
          resolve: @escaping Resolve = { _ in throw SupervisorAppRuntimeError.unavailable },
-         report: @escaping Report) {
+         report: @escaping Report,
+         watchdogProbe: @escaping WatchdogProbe = SupervisorAppRuntime.defaultWatchdogProbe,
+         watchdogInterval: Duration = .seconds(30),
+         watchdogRestartDelay: Duration = .seconds(5),
+         watchdogMaxRetries: Int = 3,
+         watchdogFailureThreshold: Int = 3) {
         self.registry = registry
         self.data = data
         self.launch = launch
         self.resolve = resolve
         self.report = report
+        self.watchdogProbe = watchdogProbe
+        self.watchdogInterval = watchdogInterval
+        self.watchdogRestartDelay = watchdogRestartDelay
+        self.watchdogMaxRetries = watchdogMaxRetries
+        self.watchdogFailureThreshold = watchdogFailureThreshold
     }
 
     // The Supervisor must hold a durable guest fence before enabling launches.
     func activate() throws {
         guard cleanupFailure == nil, !suspending else { throw SupervisorAppRuntimeError.unavailable }
         accepting = true
+    }
+
+    func startAutoBootApps() async {
+        guard accepting, cleanupFailure == nil else { return }
+        let installed: [SupervisorAppRecord]
+        do { installed = try await registry.all() }
+        catch {
+            report("Unable to read installed apps for auto-boot: \(error.localizedDescription)")
+            return
+        }
+        for record in installed where record.boot == .auto && (record.state == .stopped || record.state == .interrupted) {
+            guard accepting, cleanupFailure == nil else { return }
+            do {
+                try await start(record.slug)
+            } catch {
+                report("App \(record.slug) auto-boot failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     func prepare(_ definition: SupervisorAppDefinition) async throws {
@@ -134,6 +171,7 @@ actor SupervisorAppRuntime {
         guard active[slug] == nil else { throw SupervisorAppRuntimeError.alreadyRunning }
         operations.insert(slug)
         defer { finishOperation(slug) }
+        cancelWatchdog(slug, resetFailures: true)
         try await startReserved(slug)
         completed = true
     }
@@ -158,7 +196,11 @@ actor SupervisorAppRuntime {
                 guard !Task.isCancelled else { return }
                 await self?.exited(slug, id: id, result: result)
             }
-            active[slug] = Active(id: id, guest: started, watcher: watcher)
+            let instance = Active(id: id, guest: started, watcher: watcher)
+            active[slug] = instance
+            if record.watchdog, let template = record.watchdogURL {
+                startHealthcheck(slug, instance: instance, template: template, ingressPort: record.ingress?.port)
+            }
         } catch {
             let original = error
             if let guest {
@@ -176,7 +218,9 @@ actor SupervisorAppRuntime {
         }
     }
 
-    func configure(_ slug: String, options: Data? = nil, panel: Bool? = nil) async throws {
+    func configure(_ slug: String, options: Data? = nil, panel: Bool? = nil,
+                   boot: SupervisorAppBoot? = nil, autoUpdate: Bool? = nil,
+                   watchdog: Bool? = nil) async throws {
         let label = "App \(Self.logSlug(slug)) configuration"
         report("\(label) requested.")
         var completed = false
@@ -185,7 +229,19 @@ actor SupervisorAppRuntime {
         guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
         operations.insert(slug)
         defer { finishOperation(slug) }
-        try await registry.configure(slug, options: options, panel: panel)
+        try await registry.configure(slug, options: options, panel: panel,
+                                     boot: boot, autoUpdate: autoUpdate, watchdog: watchdog)
+        if let watchdog {
+            if watchdog {
+                if let instance = active[slug], watchdogTasks[slug] == nil,
+                   let record = try await registry.get(slug),
+                   let template = record.watchdogURL {
+                    startHealthcheck(slug, instance: instance, template: template, ingressPort: record.ingress?.port)
+                }
+            } else {
+                cancelWatchdog(slug, resetFailures: true)
+            }
+        }
         completed = true
     }
 
@@ -226,11 +282,13 @@ actor SupervisorAppRuntime {
         guard let original = try await registry.get(slug) else { throw SupervisorAppRegistryError.notFound }
         let digest = try await resolve(definition)
         try Task.checkCancellation()
+        cancelWatchdog(slug, resetFailures: true)
         let wasRunning = active[slug] != nil
         if wasRunning { try await stopReserved(slug, graceful: true) }
         guard let current = try await registry.get(slug) else { throw SupervisorAppRegistryError.notFound }
         var newIngress = definition.ingress
         if original.ingress?.panel == true { newIngress?.panel = true }
+        let preservedBoot: SupervisorAppBoot = definition.bootConfig == .manualOnly ? .manual : original.boot
         let replacement = SupervisorAppRecord(
             slug: slug, image: definition.image, imageDigest: digest, version: definition.version,
             options: original.options, optionsSchema: definition.optionsSchema,
@@ -241,6 +299,11 @@ actor SupervisorAppRuntime {
             environment: definition.environment,
             ports: definition.ports, ingress: newIngress, useInit: definition.useInit,
             mappings: definition.mappings,
+            boot: preservedBoot,
+            bootConfig: definition.bootConfig,
+            autoUpdate: original.autoUpdate,
+            watchdog: original.watchdog,
+            watchdogURL: definition.watchdogURL,
             protected: original.protected,
             systemManaged: original.systemManaged,
             systemManagedConfigEntry: original.systemManagedConfigEntry,
@@ -261,6 +324,7 @@ actor SupervisorAppRuntime {
         operations.insert(slug)
         defer { finishOperation(slug) }
         guard try await registry.get(slug) != nil else { throw SupervisorAppRegistryError.notFound }
+        cancelWatchdog(slug, resetFailures: true)
         if active[slug] != nil { try await stopReserved(slug, graceful: true) }
         if removeData { try data.remove(slug) }
         try await registry.unregister(slug)
@@ -276,6 +340,7 @@ actor SupervisorAppRuntime {
         guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
         operations.insert(slug)
         defer { finishOperation(slug) }
+        cancelWatchdog(slug, resetFailures: true)
         if active[slug] != nil { try await stopReserved(slug, graceful: true) }
         try await startReserved(slug)
         completed = true
@@ -283,6 +348,7 @@ actor SupervisorAppRuntime {
 
     func stop(_ slug: String) async throws {
         guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
+        cancelWatchdog(slug, resetFailures: true)
         try await stopActive(slug, graceful: true)
     }
 
@@ -307,6 +373,9 @@ actor SupervisorAppRuntime {
         suspending = true
         defer { suspending = false }
         accepting = false
+        for slug in Array(watchdogTasks.keys) {
+            cancelWatchdog(slug, resetFailures: true)
+        }
         if !operations.isEmpty {
             await withCheckedContinuation { waiters.append($0) }
         }
@@ -364,6 +433,7 @@ actor SupervisorAppRuntime {
         }
         operations.insert(slug)
         defer { finishOperation(slug) }
+        cancelWatchdog(slug, resetFailures: false)
         let reason: String
         switch result {
         case .success(let status): reason = "exited with status \(status)"
@@ -378,6 +448,180 @@ actor SupervisorAppRuntime {
         catch { failures.append(error.localizedDescription) }
         if !failures.isEmpty { cleanupFailure = failures.joined(separator: "; ") }
         report("App \(slug) \(reason)." + (failures.isEmpty ? "" : " Cleanup failed."))
+        if failures.isEmpty, accepting, !suspending, cleanupFailure == nil,
+           let record = try? await registry.get(slug), record.watchdog {
+            scheduleWatchdogExitRestart(slug)
+        }
+    }
+
+    private func cancelWatchdog(_ slug: String, resetFailures: Bool) {
+        watchdogTasks.removeValue(forKey: slug)?.cancel()
+        if resetFailures { watchdogFailures.removeValue(forKey: slug) }
+    }
+
+    private func scheduleWatchdogExitRestart(_ slug: String) {
+        let attempt = (watchdogFailures[slug] ?? 0) + 1
+        guard attempt <= watchdogMaxRetries else {
+            report("App \(slug) watchdog stopped restarting after \(watchdogMaxRetries) attempts.")
+            return
+        }
+        watchdogFailures[slug] = attempt
+        report("App \(slug) watchdog scheduling restart (attempt \(attempt)/\(watchdogMaxRetries)).")
+        let delay = watchdogRestartDelay
+        watchdogTasks[slug]?.cancel()
+        watchdogTasks[slug] = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.watchdogRestartAfterExit(slug)
+        }
+    }
+
+    private func watchdogRestartAfterExit(_ slug: String) async {
+        watchdogTasks.removeValue(forKey: slug)
+        guard accepting, !suspending, cleanupFailure == nil else { return }
+        guard active[slug] == nil, !operations.contains(slug) else { return }
+        guard let record = try? await registry.get(slug), record.watchdog else { return }
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        do {
+            try await startReserved(slug)
+            report("App \(slug) watchdog restart completed.")
+        } catch {
+            report("App \(slug) watchdog restart failed: \(error.localizedDescription)")
+            if accepting, !suspending, cleanupFailure == nil,
+               let latest = try? await registry.get(slug), latest.watchdog {
+                scheduleWatchdogExitRestart(slug)
+            }
+        }
+    }
+
+    private func startHealthcheck(_ slug: String, instance: Active, template: String, ingressPort: UInt16?) {
+        watchdogTasks[slug]?.cancel()
+        let interval = watchdogInterval
+        let threshold = watchdogFailureThreshold
+        let probe = watchdogProbe
+        let expectedID = instance.id
+        let guest = instance.guest
+        watchdogTasks[slug] = Task { [weak self] in
+            var consecutiveFailures = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard !Task.isCancelled, let self else { return }
+                guard await self.isActiveWatchdogTarget(slug, id: expectedID) else { return }
+                let healthy: Bool
+                if let host = try? await guest.address(),
+                   let url = SupervisorAppWatchdog.resolvedURL(template: template, host: host, ingressPort: ingressPort) {
+                    healthy = await probe(url)
+                } else {
+                    healthy = false
+                }
+                guard !Task.isCancelled else { return }
+                if healthy {
+                    consecutiveFailures = 0
+                    await self.resetWatchdogFailures(slug)
+                } else {
+                    consecutiveFailures += 1
+                    if consecutiveFailures >= threshold {
+                        await self.watchdogRestartUnhealthy(slug, expectedID: expectedID)
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    private func isActiveWatchdogTarget(_ slug: String, id: UUID) async -> Bool {
+        guard accepting, !suspending, cleanupFailure == nil else { return false }
+        guard active[slug]?.id == id else { return false }
+        guard let record = try? await registry.get(slug), record.watchdog else { return false }
+        return true
+    }
+
+    private func resetWatchdogFailures(_ slug: String) {
+        watchdogFailures.removeValue(forKey: slug)
+    }
+
+    private func watchdogRestartUnhealthy(_ slug: String, expectedID: UUID) async {
+        watchdogTasks.removeValue(forKey: slug)
+        guard accepting, !suspending, cleanupFailure == nil else { return }
+        guard active[slug]?.id == expectedID, !operations.contains(slug) else { return }
+        guard let record = try? await registry.get(slug), record.watchdog else { return }
+        let attempt = (watchdogFailures[slug] ?? 0) + 1
+        guard attempt <= watchdogMaxRetries else {
+            report("App \(slug) watchdog healthcheck stopped restarting after \(watchdogMaxRetries) attempts.")
+            return
+        }
+        watchdogFailures[slug] = attempt
+        report("App \(slug) watchdog healthcheck failed; restarting (attempt \(attempt)/\(watchdogMaxRetries)).")
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        do {
+            if active[slug]?.id == expectedID {
+                try await stopReserved(slug, graceful: true)
+            }
+            try await startReserved(slug)
+        } catch {
+            report("App \(slug) watchdog healthcheck restart failed: \(error.localizedDescription)")
+        }
+    }
+
+    static func defaultWatchdogProbe(_ url: URL) async -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        switch scheme {
+        case "http", "https":
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 5
+            config.timeoutIntervalForResource = 5
+            let session = URLSession(configuration: config)
+            defer { session.invalidateAndCancel() }
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            do {
+                let (_, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else { return false }
+                return (200..<500).contains(http.statusCode)
+            } catch {
+                return false
+            }
+        case "tcp":
+            guard let host = url.host, let port = url.port, (1...65535).contains(port) else { return false }
+            return await Task.detached(priority: .utility) {
+                Self.probeTCP(host: host, port: port, timeoutMilliseconds: 5000)
+            }.value
+        default:
+            return false
+        }
+    }
+
+    private static func probeTCP(host: String, port: Int, timeoutMilliseconds: Int32) -> Bool {
+        var hints = addrinfo()
+        hints.ai_socktype = SOCK_STREAM
+        var result: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, String(port), &hints, &result) == 0, let first = result else { return false }
+        defer { freeaddrinfo(first) }
+        var current: UnsafeMutablePointer<addrinfo>? = first
+        while let info = current {
+            let fd = socket(info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
+            if fd >= 0 {
+                defer { close(fd) }
+                let flags = fcntl(fd, F_GETFL, 0)
+                if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+                let rc = connect(fd, info.pointee.ai_addr, info.pointee.ai_addrlen)
+                if rc == 0 { return true }
+                if errno == EINPROGRESS {
+                    var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                    if poll(&pfd, 1, timeoutMilliseconds) > 0 {
+                        var err: Int32 = 0
+                        var len = socklen_t(MemoryLayout<Int32>.size)
+                        if getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0, err == 0 {
+                            return true
+                        }
+                    }
+                }
+            }
+            current = info.pointee.ai_next
+        }
+        return false
     }
 
     private func finishOperation(_ slug: String) {

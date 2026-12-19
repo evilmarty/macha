@@ -123,6 +123,41 @@ final class SupervisorAppRegistryTests: XCTestCase {
         }
     }
 
+    func testBootAutoUpdateAndWatchdogPersistAndValidate() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let autoRecord = SupervisorAppRecord(slug: "core_auto", image: "ghcr.io/example/app:1",
+                                             imageDigest: "sha256:" + String(repeating: "a", count: 64),
+                                             version: "1", options: Data("{}".utf8),
+                                             boot: .manual, bootConfig: .auto,
+                                             watchdogURL: "http://[HOST]:[PORT:8099]/health",
+                                             state: .stopped)
+        let manualOnlyRecord = SupervisorAppRecord(slug: "core_manual", image: "ghcr.io/example/app:1",
+                                                   imageDigest: "sha256:" + String(repeating: "a", count: 64),
+                                                   version: "1", options: Data("{}".utf8),
+                                                   boot: .manual, bootConfig: .manualOnly,
+                                                   state: .stopped)
+        do {
+            let registry = try SupervisorAppRegistry(directory: directory)
+            try await registry.register(autoRecord)
+            try await registry.register(manualOnlyRecord)
+            try await registry.configure(autoRecord.slug, boot: .auto, autoUpdate: true, watchdog: true)
+            do {
+                try await registry.configure(manualOnlyRecord.slug, boot: .auto)
+                XCTFail("manual_only app must reject boot=auto")
+            } catch SupervisorAppRegistryError.invalidRecord {}
+        }
+        do {
+            let registry = try SupervisorAppRegistry(directory: directory)
+            let saved = try await registry.get(autoRecord.slug)
+            XCTAssertEqual(saved?.boot, .auto)
+            XCTAssertEqual(saved?.bootConfig, .auto)
+            XCTAssertEqual(saved?.autoUpdate, true)
+            XCTAssertEqual(saved?.watchdog, true)
+            XCTAssertEqual(saved?.watchdogURL, "http://[HOST]:[PORT:8099]/health")
+        }
+    }
+
     func testRejectsLinkedStateFile() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

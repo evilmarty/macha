@@ -195,4 +195,46 @@ final class SupervisorAppDefinitionTests: XCTestCase {
             "version": "1", "arch": ["aarch64"], "image": "/"
         ]))
     }
+
+    func testBootConfigAndWatchdogURLParsing() throws {
+        let base: [String: Any] = ["version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"]
+        let defaultDef = try SupervisorAppDefinition(slug: "core_test", configuration: base)
+        XCTAssertEqual(defaultDef.bootConfig, .auto)
+        XCTAssertEqual(defaultDef.record(imageDigest: "sha256:" + String(repeating: "a", count: 64)).boot, .auto)
+        XCTAssertNil(defaultDef.watchdogURL)
+
+        var manualConfig = base
+        manualConfig["boot"] = "manual"
+        let manualDef = try SupervisorAppDefinition(slug: "core_test", configuration: manualConfig)
+        XCTAssertEqual(manualDef.bootConfig, .manual)
+        XCTAssertEqual(manualDef.record(imageDigest: "sha256:" + String(repeating: "a", count: 64)).boot, .manual)
+
+        var manualOnlyConfig = base
+        manualOnlyConfig["boot"] = "manual_only"
+        let manualOnlyDef = try SupervisorAppDefinition(slug: "core_test", configuration: manualOnlyConfig)
+        XCTAssertEqual(manualOnlyDef.bootConfig, .manualOnly)
+        XCTAssertEqual(manualOnlyDef.record(imageDigest: "sha256:" + String(repeating: "a", count: 64)).boot, .manual)
+
+        for template in [
+            "http://[HOST]:[PORT:8080]/health",
+            "https://[HOST]:[PORT:ingress]/ready",
+            "tcp://[HOST]:[PORT:1883]"
+        ] {
+            var config = base
+            config["watchdog"] = template
+            let parsed = try SupervisorAppDefinition(slug: "core_test", configuration: config)
+            XCTAssertEqual(parsed.watchdogURL, template)
+        }
+
+        for invalidBoot in ["always", 123] as [Any] {
+            var config = base
+            config["boot"] = invalidBoot
+            XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: config))
+        }
+        for invalidWatchdog in ["", "ftp://[HOST]:21", "tcp://[HOST]", "http://[HOST]:[PORT:0]", 42] as [Any] {
+            var config = base
+            config["watchdog"] = invalidWatchdog
+            XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: config))
+        }
+    }
 }

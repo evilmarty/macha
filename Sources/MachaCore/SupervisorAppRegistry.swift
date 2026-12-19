@@ -5,6 +5,50 @@ enum SupervisorAppRole: String, Codable, Sendable {
     case `default`, homeassistant
 }
 
+enum SupervisorAppBoot: String, Codable, Sendable {
+    case auto, manual
+}
+
+enum SupervisorAppBootConfig: String, Codable, Sendable {
+    case auto, manual
+    case manualOnly = "manual_only"
+}
+
+enum SupervisorAppWatchdog {
+    static func validTemplate(_ value: String) -> Bool {
+        guard !value.isEmpty, value.utf8.count <= 1024,
+              !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return false
+        }
+        return resolvedURL(template: value, host: "127.0.0.1", ingressPort: 8099) != nil
+    }
+
+    static func resolvedURL(template: String, host: String, ingressPort: UInt16? = nil) -> URL? {
+        var expanded = template.replacingOccurrences(of: "[HOST]", with: host)
+        if let ingressPort {
+            expanded = expanded.replacingOccurrences(of: "[PORT:ingress]", with: String(ingressPort))
+        }
+        // Replace [PORT:<number>] placeholders with the port number.
+        while let start = expanded.range(of: "[PORT:") {
+            guard let end = expanded[start.upperBound...].firstIndex(of: "]") else { return nil }
+            let portToken = String(expanded[start.upperBound..<end])
+            guard let port = UInt16(portToken), port > 0 else { return nil }
+            expanded.replaceSubrange(start.lowerBound...end, with: String(port))
+        }
+        guard !expanded.contains("["), !expanded.contains("]"),
+              let components = URLComponents(string: expanded),
+              let scheme = components.scheme?.lowercased(),
+              ["http", "https", "tcp"].contains(scheme),
+              let parsedHost = components.host, !parsedHost.isEmpty else {
+            return nil
+        }
+        if scheme == "tcp", components.port == nil {
+            return nil
+        }
+        return components.url
+    }
+}
+
 struct SupervisorAppServiceAccess: Codable, Equatable, Sendable {
     enum Role: String, Codable, Sendable {
         case need, want, provide
@@ -101,6 +145,11 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     var ingress: SupervisorAppIngress?
     let useInit: Bool
     let mappings: [SupervisorAppMapping]?
+    var boot: SupervisorAppBoot
+    let bootConfig: SupervisorAppBootConfig
+    var autoUpdate: Bool
+    var watchdog: Bool
+    let watchdogURL: String?
     var protected: Bool
     var systemManaged: Bool
     var systemManagedConfigEntry: String?
@@ -118,6 +167,8 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
          environment: [String: String] = [:], ports: [SupervisorAppPort] = [],
          ingress: SupervisorAppIngress? = nil,
          useInit: Bool = true, mappings: [SupervisorAppMapping]? = nil,
+         boot: SupervisorAppBoot = .manual, bootConfig: SupervisorAppBootConfig = .auto,
+         autoUpdate: Bool = false, watchdog: Bool = false, watchdogURL: String? = nil,
          protected: Bool = true, systemManaged: Bool = false,
          systemManagedConfigEntry: String? = nil, state: State) {
         self.slug = slug
@@ -137,6 +188,11 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
         self.ingress = ingress
         self.useInit = useInit
         self.mappings = mappings
+        self.boot = boot
+        self.bootConfig = bootConfig
+        self.autoUpdate = autoUpdate
+        self.watchdog = watchdog
+        self.watchdogURL = watchdogURL
         self.protected = protected
         self.systemManaged = systemManaged
         self.systemManagedConfigEntry = systemManagedConfigEntry
@@ -276,7 +332,9 @@ actor SupervisorAppRegistry {
         try save(next)
     }
 
-    func configure(_ slug: String, options: Data?, panel: Bool?) throws {
+    func configure(_ slug: String, options: Data? = nil, panel: Bool? = nil,
+                   boot: SupervisorAppBoot? = nil, autoUpdate: Bool? = nil,
+                   watchdog: Bool? = nil) throws {
         try ensureAvailable()
         guard var record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
         guard record.state == .stopped || record.state == .interrupted || record.state == .running else {
@@ -287,6 +345,14 @@ actor SupervisorAppRegistry {
             guard record.ingress != nil else { throw SupervisorAppRegistryError.invalidTransition }
             record.ingress?.panel = panel
         }
+        if let boot {
+            guard !(record.bootConfig == .manualOnly && boot == .auto) else {
+                throw SupervisorAppRegistryError.invalidRecord
+            }
+            record.boot = boot
+        }
+        if let autoUpdate { record.autoUpdate = autoUpdate }
+        if let watchdog { record.watchdog = watchdog }
         guard Self.valid(record) else { throw SupervisorAppRegistryError.invalidRecord }
         var next = apps
         next[slug] = record
@@ -450,7 +516,9 @@ actor SupervisorAppRegistry {
               app.systemManagedConfigEntry.map({ entry in
                   app.systemManaged && !entry.isEmpty && entry.utf8.count <= 256 &&
                       !entry.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
-              }) ?? true else { return false }
+              }) ?? true,
+              !(app.bootConfig == .manualOnly && app.boot == .auto),
+              app.watchdogURL.map({ SupervisorAppWatchdog.validTemplate($0) }) ?? true else { return false }
         var paths = (app.mappings ?? []).map(\.destination)
         if !(app.mappings ?? []).contains(where: { $0.folder == .data }) { paths.append("/data") }
         for (index, path) in paths.enumerated() {

@@ -489,6 +489,121 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         try await runtime.suspend()
     }
 
+    func testStartAutoBootAppsStartsOnlyAutoBootApps() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let autoApp = SupervisorAppRecord(slug: "core_auto", image: "ghcr.io/example/app:1",
+                                          imageDigest: "sha256:" + String(repeating: "a", count: 64),
+                                          version: "1", options: Data("{}".utf8),
+                                          boot: .auto, bootConfig: .auto, state: .stopped)
+        let manualApp = SupervisorAppRecord(slug: "core_manual", image: "ghcr.io/example/app:1",
+                                            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+                                            version: "1", options: Data("{}".utf8),
+                                            boot: .manual, bootConfig: .manual, state: .stopped)
+        try await registry.register(autoApp)
+        try await registry.register(manualApp)
+        let runtime = SupervisorAppRuntime(registry: registry, data: data,
+                                           launch: { _, _ in AppTestGuest() }, report: { _ in })
+        try await runtime.activate()
+        await runtime.startAutoBootApps()
+        let autoState = try await registry.get("core_auto")?.state
+        let manualState = try await registry.get("core_manual")?.state
+        XCTAssertEqual(autoState, .running)
+        XCTAssertEqual(manualState, .stopped)
+        try await runtime.suspend()
+    }
+
+    func testWatchdogRestartsOnUnexpectedExitWithRetryCap() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let record = SupervisorAppRecord(slug: "core_example", image: "ghcr.io/example/app:1",
+                                         imageDigest: "sha256:" + String(repeating: "a", count: 64),
+                                         version: "1", options: Data("{}".utf8),
+                                         watchdog: true, state: .stopped)
+        try await registry.register(record)
+        let guests = LockedGuestList()
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data,
+            launch: { _, _ in
+                let g = AppTestGuest()
+                guests.append(g)
+                return g
+            },
+            report: { _ in },
+            watchdogRestartDelay: .milliseconds(20),
+            watchdogMaxRetries: 2
+        )
+        try await runtime.activate()
+        try await runtime.start("core_example")
+        XCTAssertEqual(guests.count, 1)
+
+        // First crash -> watchdog restarts (launch #2)
+        await guests.last?.exit(1)
+        for _ in 0..<100 where guests.count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(guests.count, 2)
+
+        // Second crash -> watchdog restarts (launch #3)
+        await guests.last?.exit(1)
+        for _ in 0..<100 where guests.count < 3 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(guests.count, 3)
+
+        // Third crash -> exceeds watchdogMaxRetries (2), should stay interrupted
+        await guests.last?.exit(1)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(guests.count, 3)
+        let finalState = try await registry.get("core_example")?.state
+        XCTAssertEqual(finalState, .interrupted)
+        try await runtime.suspend()
+    }
+
+    func testWatchdogHealthcheckRestartsAfterThresholdFailures() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let record = SupervisorAppRecord(slug: "core_example", image: "ghcr.io/example/app:1",
+                                         imageDigest: "sha256:" + String(repeating: "a", count: 64),
+                                         version: "1", options: Data("{}".utf8),
+                                         watchdog: true, watchdogURL: "http://[HOST]:[PORT:8099]/health",
+                                         state: .stopped)
+        try await registry.register(record)
+        let guests = LockedGuestList()
+        let probedURLs = LockedURLBox()
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data,
+            launch: { _, _ in
+                let g = AppTestGuest()
+                guests.append(g)
+                return g
+            },
+            report: { _ in },
+            watchdogProbe: { url in
+                probedURLs.append(url)
+                return false
+            },
+            watchdogInterval: .milliseconds(15),
+            watchdogMaxRetries: 1,
+            watchdogFailureThreshold: 2
+        )
+        try await runtime.activate()
+        try await runtime.start("core_example")
+        for _ in 0..<100 where guests.count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(guests.count, 2)
+        let urls = probedURLs.all()
+        XCTAssertTrue(urls.contains(URL(string: "http://192.0.2.2:8099/health")!))
+        try await runtime.suspend()
+    }
+
     private func app() -> SupervisorAppRecord {
         SupervisorAppRecord(slug: "core_example", image: "ghcr.io/example/app:1",
                             imageDigest: "sha256:" + String(repeating: "a", count: 64), version: "1",
@@ -500,5 +615,45 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         return directory
+    }
+}
+
+private final class LockedGuestList: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [AppTestGuest] = []
+
+    func append(_ guest: AppTestGuest) {
+        lock.lock()
+        items.append(guest)
+        lock.unlock()
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return items.count
+    }
+
+    var last: AppTestGuest? {
+        lock.lock()
+        defer { lock.unlock() }
+        return items.last
+    }
+}
+
+private final class LockedURLBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [URL] = []
+
+    func append(_ url: URL) {
+        lock.lock()
+        items.append(url)
+        lock.unlock()
+    }
+
+    func all() -> [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
     }
 }

@@ -150,6 +150,7 @@ actor SupervisorAppsEndpoint {
                 value["schema"] = NSNull()
             }
             value["changelog"] = file("CHANGELOG.md") != nil
+            value["boot_config"] = (config["boot"] as? String) ?? SupervisorAppBootConfig.auto.rawValue
             value["system_managed"] = false
             value["system_managed_config_entry"] = NSNull()
             return value
@@ -272,6 +273,7 @@ actor SupervisorAppsEndpoint {
                 guard request.method == "POST" else { return .error(405, "Method not allowed") }
                 guard validEmptyPost(request) else { return .error(400, "Invalid app request") }
                 try await refreshRepositories()
+                await runAutoUpdates()
                 return try json(["result": "ok", "data": [:] as [String: Any]])
             }
             if parts.count == 4, parts[0] == "addons", parts[2] == "options", parts[3] == "validate" {
@@ -384,6 +386,7 @@ actor SupervisorAppsEndpoint {
                 guard request.method == "POST" else { return .error(405, "Method not allowed") }
                 guard validEmptyPost(request) else { return .error(400, "Invalid app request") }
                 try await refreshRepositories()
+                await runAutoUpdates()
                 return try json(["result": "ok", "data": [:] as [String: Any]])
             }
             if parts == ["store", "addons"] {
@@ -564,10 +567,10 @@ actor SupervisorAppsEndpoint {
             value["system_managed_config_entry"] = NSNull()
         }
         value["state"] = Self.state(record)
-        value["boot"] = "manual"
-        value["boot_config"] = "manual_only"
-        value["auto_update"] = false
-        value["watchdog"] = false
+        value["boot"] = record.boot.rawValue
+        value["boot_config"] = record.bootConfig.rawValue
+        value["auto_update"] = record.autoUpdate
+        value["watchdog"] = record.watchdog
         value["protected"] = record.protected
         value["system_managed"] = record.systemManaged
         value["system_managed_config_entry"] = record.systemManagedConfigEntry ?? NSNull()
@@ -747,11 +750,28 @@ actor SupervisorAppsEndpoint {
                 }
             case "options":
                 guard let existing else { return .error(404, "App not found") }
-                guard !body.isEmpty, Set(body.keys).isSubset(of: ["options", "ingress_panel"]),
-                      body["ingress_panel"] == nil || Self.requestBoolean("ingress_panel", in: body) != nil else {
+                guard !body.isEmpty,
+                      Set(body.keys).isSubset(of: ["options", "ingress_panel", "boot", "auto_update", "watchdog"]),
+                      body["ingress_panel"] == nil || Self.requestBoolean("ingress_panel", in: body) != nil,
+                      body["auto_update"] == nil || Self.requestBoolean("auto_update", in: body) != nil,
+                      body["watchdog"] == nil || Self.requestBoolean("watchdog", in: body) != nil else {
                     return .error(400, "Unsupported app configuration")
                 }
                 let panel = body["ingress_panel"] == nil ? nil : Self.requestBoolean("ingress_panel", in: body)
+                let autoUpdate = body["auto_update"] == nil ? nil : Self.requestBoolean("auto_update", in: body)
+                let watchdog = body["watchdog"] == nil ? nil : Self.requestBoolean("watchdog", in: body)
+                let boot: SupervisorAppBoot?
+                if let rawBoot = body["boot"] {
+                    guard let text = rawBoot as? String, let parsed = SupervisorAppBoot(rawValue: text) else {
+                        return .error(400, "Unsupported app configuration")
+                    }
+                    guard !(existing.bootConfig == .manualOnly && parsed == .auto) else {
+                        return .error(400, "App boot cannot be set to auto")
+                    }
+                    boot = parsed
+                } else {
+                    boot = nil
+                }
                 let data: Data?
                 if let raw = body["options"] {
                     if raw is NSNull {
@@ -786,7 +806,8 @@ actor SupervisorAppsEndpoint {
                 kind = .appOptions
                 background = false
                 work = {
-                    try await runtime.configure(slug, options: data, panel: panel)
+                    try await runtime.configure(slug, options: data, panel: panel,
+                                                boot: boot, autoUpdate: autoUpdate, watchdog: watchdog)
                     if let panel {
                         guard let notifyPanel else { throw SupervisorAppRuntimeError.unavailable }
                         try await notifyPanel(slug, panel)
@@ -985,6 +1006,43 @@ actor SupervisorAppsEndpoint {
             current[index] = try Self.readRepository(directory: path, slug: repository.slug, source: repository.source)
         }
         try save(current)
+    }
+
+    private func runAutoUpdates() async {
+        guard let runtime, let appJobs else { return }
+        let installed: [SupervisorAppRecord]
+        let apps: [App]
+        do {
+            installed = try await runtime.registry.all()
+            apps = try readLocalApps()
+        } catch {
+            report("Unable to check apps for auto-update: \(error.localizedDescription)")
+            return
+        }
+        let appsBySlug = Dictionary(uniqueKeysWithValues: apps.map { ($0.slug, $0) })
+        let notifyPanel = self.notifyPanel
+        for record in installed where record.autoUpdate {
+            guard let app = appsBySlug[record.slug],
+                  let latest = app.config["version"] as? String,
+                  latest != record.version else { continue }
+            do {
+                let definition = try SupervisorAppDefinition(slug: app.slug, configuration: app.config)
+                let (_, task) = try await appJobs.start(.appUpdate, slug: record.slug) {
+                    try await runtime.update(definition)
+                    if let previous = record.ingress, previous.panel {
+                        let updated = try await runtime.registry.get(record.slug)?.ingress
+                        if updated != previous {
+                            guard let notifyPanel else { throw SupervisorAppRuntimeError.unavailable }
+                            try await notifyPanel(record.slug, false)
+                            if updated?.panel == true { try await notifyPanel(record.slug, true) }
+                        }
+                    }
+                }
+                _ = try await task.value
+            } catch {
+                report("App \(record.slug) auto-update failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     private func repairRepository(_ slug: String) async throws {

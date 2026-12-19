@@ -380,6 +380,7 @@ public actor MachaRuntime: SupervisorRuntime {
                 try await session.service.finishResumedRestore(restore, directory: directory)
             }
             try await session.appRuntime.activate()
+            await session.appRuntime.startAutoBootApps()
             if let permit {
                 try await session.jobs.endLifecycleChange(permit)
             }

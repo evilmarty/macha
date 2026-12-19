@@ -532,7 +532,7 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(ownDetails["installed"] as? Bool, true)
         XCTAssertEqual(ownDetails["state"] as? String, "started")
         XCTAssertEqual(ownDetails["version"] as? String, "1.0")
-        XCTAssertEqual(ownDetails["boot"] as? String, "manual")
+        XCTAssertEqual(ownDetails["boot"] as? String, "auto")
         XCTAssertEqual(ownDetails["ip_address"] as? String, "0.0.0.0")
     }
 
@@ -731,8 +731,8 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(ownInfo["ingress_port"] as? Int, 8099)
         XCTAssertEqual(ownInfo["ingress_panel"] as? Bool, false)
         XCTAssertEqual((ownInfo["network"] as? [String: Int])?["8080/tcp"], 8081)
-        XCTAssertEqual(ownInfo["boot"] as? String, "manual")
-        XCTAssertEqual(ownInfo["boot_config"] as? String, "manual_only")
+        XCTAssertEqual(ownInfo["boot"] as? String, "auto")
+        XCTAssertEqual(ownInfo["boot_config"] as? String, "auto")
         XCTAssertEqual(ownInfo["protected"] as? Bool, true)
         XCTAssertEqual(ownInfo["startup"] as? String, "application")
 
@@ -1184,6 +1184,122 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(rightUpdate.status, 200)
         let updatedRecord = try await registry.get("\(repoSlug)_example")
         XCTAssertEqual(updatedRecord?.version, "2.0.0")
+
+        try await runtime.suspend()
+    }
+
+    func testLifecycleOptionsAndAutoUpdateOnReload() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = directory.appendingPathComponent("fixture", isDirectory: true)
+        let autoAppDir = fixture.appendingPathComponent("autoapp", isDirectory: true)
+        let manualAppDir = fixture.appendingPathComponent("manualapp", isDirectory: true)
+        try FileManager.default.createDirectory(at: autoAppDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: manualAppDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
+                                                withIntermediateDirectories: true)
+        try Data("name: Custom Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
+        try Data("""
+        name: Auto App
+        slug: autoapp
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/autoapp
+        boot: auto
+        watchdog: http://[HOST]:[PORT:8099]/health
+        """.utf8).write(to: autoAppDir.appendingPathComponent("config.yaml"))
+        try Data("""
+        name: Manual Only App
+        slug: manualapp
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/manualapp
+        boot: manual_only
+        """.utf8).write(to: manualAppDir.appendingPathComponent("config.yaml"))
+
+        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
+            if arguments.first == "clone", let destination = arguments.last {
+                try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
+            }
+        }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData, launch: { _, _ in EndpointAppGuest() },
+            resolve: { _ in "sha256:" + String(repeating: "a", count: 64) }, report: { _ in }
+        )
+        try await runtime.activate()
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
+
+        let addRepo = await endpoint.response(to: request(
+            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/lifecycle"}"#
+        ))
+        XCTAssertEqual(addRepo.status, 200)
+        let reposResponse = await endpoint.response(to: request("/store/repositories"))
+        let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
+        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/lifecycle" }?["slug"] as? String)
+        let autoSlug = "\(repoSlug)_autoapp"
+        let manualSlug = "\(repoSlug)_manualapp"
+
+        let installAuto = await endpoint.response(to: request("/addons/\(autoSlug)/install", method: "POST"))
+        XCTAssertEqual(installAuto.status, 200)
+        let installManual = await endpoint.response(to: request("/addons/\(manualSlug)/install", method: "POST"))
+        XCTAssertEqual(installManual.status, 200)
+
+        // Configure boot, auto_update, watchdog via POST /addons/{slug}/options
+        let setOpts = await endpoint.response(to: request(
+            "/addons/\(autoSlug)/options", method: "POST",
+            body: #"{"boot":"manual","auto_update":true,"watchdog":true}"#
+        ))
+        XCTAssertEqual(setOpts.status, 200)
+        let autoInfoResponse = await endpoint.response(to: request("/addons/\(autoSlug)/info"))
+        let autoInfo = try XCTUnwrap(try data(autoInfoResponse)["data"] as? [String: Any])
+        XCTAssertEqual(autoInfo["boot"] as? String, "manual")
+        XCTAssertEqual(autoInfo["boot_config"] as? String, "auto")
+        XCTAssertEqual(autoInfo["auto_update"] as? Bool, true)
+        XCTAssertEqual(autoInfo["watchdog"] as? Bool, true)
+
+        // manual_only app rejects boot: "auto"
+        let badBoot = await endpoint.response(to: request(
+            "/addons/\(manualSlug)/options", method: "POST",
+            body: #"{"boot":"auto"}"#
+        ))
+        XCTAssertEqual(badBoot.status, 400)
+
+        // Bump both apps to 2.0.0 in the local repo and trigger POST /store/reload
+        let repoRoot = directory.appendingPathComponent("catalog/repositories/\(repoSlug)")
+        try Data("""
+        name: Auto App
+        slug: autoapp
+        version: "2.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/autoapp
+        boot: auto
+        watchdog: http://[HOST]:[PORT:8099]/health
+        """.utf8).write(to: repoRoot.appendingPathComponent("autoapp/config.yaml"))
+        try Data("""
+        name: Manual Only App
+        slug: manualapp
+        version: "2.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/manualapp
+        boot: manual_only
+        """.utf8).write(to: repoRoot.appendingPathComponent("manualapp/config.yaml"))
+
+        let reload = await endpoint.response(to: request("/store/reload", method: "POST"))
+        XCTAssertEqual(reload.status, 200)
+        let updatedAuto = try await registry.get(autoSlug)
+        let unchangedManual = try await registry.get(manualSlug)
+        XCTAssertEqual(updatedAuto?.version, "2.0.0")
+        XCTAssertEqual(updatedAuto?.autoUpdate, true)
+        XCTAssertEqual(updatedAuto?.watchdog, true)
+        XCTAssertEqual(unchangedManual?.version, "1.0.0")
 
         try await runtime.suspend()
     }

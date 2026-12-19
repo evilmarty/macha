@@ -206,7 +206,7 @@ struct SupervisorRouter: Sendable {
              "/mounts", "/ingress/panels":
             guard let status else { return .error(503, "Supervisor operation is not available") }
             return await status.response(to: normalizedRequest, version: version)
-        case "/supervisor/logs", "/supervisor/logs/latest", "/supervisor/logs/follow":
+        case let path where path == "/supervisor/logs" || path.hasPrefix("/supervisor/logs/"):
             return logs.response(to: normalizedRequest)
         case "/jobs/info":
             return await jobs.info(to: normalizedRequest)

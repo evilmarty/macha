@@ -43,7 +43,7 @@ struct SupervisorBackupListingEndpoint: Sendable {
             }
             var data: [String: Any] = ["backups": summaries]
             if isInfoList {
-                data["days_until_stale"] = 30
+                data["days_until_stale"] = await storage.daysUntilStale()
             }
             return try Self.json(["result": "ok", "data": data])
         } catch {

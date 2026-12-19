@@ -50,6 +50,30 @@ struct SupervisorBackupService: Sendable {
         let ssl = directory.appendingPathComponent("ssl", isDirectory: true)
         let importer = SupervisorBackupImporter(jobs: jobs, storage: storage, maxArchiveBytes: limits.archiveBytes)
         let remover = SupervisorBackupRemover(jobs: jobs, storage: storage)
+        let freezeController = SupervisorBackupFreezeController(
+            jobs: jobs,
+            freezeCore: {
+                _ = try await core()
+                let imageDigest = try await image.descriptor(for: .current).digest
+                guard imageDigest == ArchiveHelper.supportedImageDigest else {
+                    throw ArchiveHelper.Error.unsupportedImage
+                }
+                _ = try await CoreSupervisorControl.run(
+                    socket: coreSocket, imageDigest: imageDigest,
+                    request: Data(#"{"operation":"start"}"#.utf8)
+                )
+            },
+            thawCore: {
+                let imageDigest = try await image.descriptor(for: .current).digest
+                guard imageDigest == ArchiveHelper.supportedImageDigest else {
+                    throw ArchiveHelper.Error.unsupportedImage
+                }
+                _ = try await CoreSupervisorControl.run(
+                    socket: coreSocket, imageDigest: imageDigest,
+                    request: Data(#"{"operation":"end"}"#.utf8)
+                )
+            }
+        )
         router = SupervisorRouter(
             logs: SupervisorLogEndpoint(log: log), jobs: SupervisorJobEndpoint(jobs: jobs),
             downloads: SupervisorBackupDownloadEndpoint(storage: storage), status: status, apps: apps, ingress: ingress,
@@ -97,7 +121,8 @@ struct SupervisorBackupService: Sendable {
             },
             deleteBackup: SupervisorBackupDeleteEndpoint { slug, locations in
                 try await remover.remove(slug: slug, locations: locations)
-            }
+            },
+            backupLifecycle: SupervisorBackupLifecycleEndpoint(storage: storage, freeze: freezeController)
         )
         self.jobs = jobs
         self.storage = storage

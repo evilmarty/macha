@@ -31,6 +31,7 @@ struct SupervisorRouter: Sendable {
     let restoreBackup: SupervisorBackupRestoreEndpoint?
     let uploadBackup: SupervisorBackupUploadEndpoint?
     let deleteBackup: SupervisorBackupDeleteEndpoint?
+    let backupLifecycle: SupervisorBackupLifecycleEndpoint?
 
     init(logs: SupervisorLogEndpoint, jobs: SupervisorJobEndpoint,
          downloads: SupervisorBackupDownloadEndpoint, status: SupervisorStatusEndpoint? = nil,
@@ -53,7 +54,8 @@ struct SupervisorRouter: Sendable {
          createBackup: SupervisorBackupCreateEndpoint? = nil,
          restoreBackup: SupervisorBackupRestoreEndpoint? = nil,
          uploadBackup: SupervisorBackupUploadEndpoint? = nil,
-         deleteBackup: SupervisorBackupDeleteEndpoint? = nil) {
+         deleteBackup: SupervisorBackupDeleteEndpoint? = nil,
+         backupLifecycle: SupervisorBackupLifecycleEndpoint? = nil) {
         self.logs = logs
         self.jobs = jobs
         self.downloads = downloads
@@ -79,6 +81,7 @@ struct SupervisorRouter: Sendable {
         self.restoreBackup = restoreBackup
         self.uploadBackup = uploadBackup
         self.deleteBackup = deleteBackup
+        self.backupLifecycle = backupLifecycle
     }
 
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
@@ -245,6 +248,9 @@ struct SupervisorRouter: Sendable {
         case let path where path.hasPrefix("/backups/") && path.hasSuffix("/restore/partial"):
             guard let restoreBackup else { return .error(503, "Supervisor operation is not available") }
             return await restoreBackup.response(to: normalizedRequest, version: version)
+        case "/backups/options", "/backups/reload", "/backups/freeze", "/backups/thaw":
+            guard let backupLifecycle else { return .error(503, "Supervisor operation is not available") }
+            return await backupLifecycle.response(to: normalizedRequest)
         case let path where path == "/backups" || path == "/backups/info" ||
                 (path.hasPrefix("/backups/") && path.hasSuffix("/info")):
             guard let listings else { return .error(503, "Supervisor operation is not available") }

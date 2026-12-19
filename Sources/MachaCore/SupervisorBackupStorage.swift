@@ -59,12 +59,21 @@ actor SupervisorBackupStorage {
         }
     }
 
+    private struct OptionsRecord: Codable {
+        let version: Int
+        let daysUntilStale: Int
+    }
+
+    private static let optionsFilename = ".options.plist"
+    static let defaultDaysUntilStale = 30
+
     private let rootFD: Int32
     private let workFD: Int32
     private let localFD: Int32
     private let cloudFD: Int32
     private let workURL: URL
     private var uploadsInFlight: Set<UUID> = []
+    private var configuredDaysUntilStale: Int
 
     // The caller must durably create this private directory first.
     init(directory: URL) throws {
@@ -91,12 +100,14 @@ actor SupervisorBackupStorage {
                   rootInfo.st_dev == cloudInfo.st_dev else {
                 throw SupervisorBackupStorageError.invalidDirectory
             }
+            let loadedOptions = try Self.readOptionsIfPresent(directory: root)
             guard fsync(root) == 0 else { throw Self.posixError() }
             rootFD = root
             workFD = work
             localFD = local
             cloudFD = cloud
             workURL = directory.appendingPathComponent("work", isDirectory: true)
+            configuredDaysUntilStale = loadedOptions?.daysUntilStale ?? Self.defaultDaysUntilStale
         } catch {
             if work >= 0 { close(work) }
             if local >= 0 { close(local) }
@@ -111,6 +122,34 @@ actor SupervisorBackupStorage {
         close(localFD)
         close(cloudFD)
         close(rootFD)
+    }
+
+    func daysUntilStale() -> Int {
+        configuredDaysUntilStale
+    }
+
+    func setDaysUntilStale(_ days: Int) throws {
+        guard days >= 1 else { throw SupervisorBackupStorageError.invalidManifest }
+        let record = OptionsRecord(version: 1, daysUntilStale: days)
+        let data = try PropertyListEncoder().encode(record)
+        let temporary = ".options-\(UUID().uuidString.lowercased()).tmp"
+        do {
+            try Self.writeNew(data, name: temporary, directory: rootFD)
+        } catch {
+            _ = unlinkat(rootFD, temporary, 0)
+            throw error
+        }
+        guard renameat(rootFD, temporary, rootFD, Self.optionsFilename) == 0 else {
+            let error = Self.posixError()
+            _ = unlinkat(rootFD, temporary, 0)
+            throw error
+        }
+        guard fsync(rootFD) == 0 else { throw Self.posixError() }
+        configuredDaysUntilStale = days
+    }
+
+    func reload() throws {
+        _ = try metadataSnapshot(slug: nil)
     }
 
     func createWorkspace(job: UUID, slug: String, location: SupervisorBackupLocation = .local) throws -> URL {
@@ -764,6 +803,36 @@ actor SupervisorBackupStorage {
             guard data.count <= 1_048_576 else { throw SupervisorBackupStorageError.invalidManifest }
         }
         return try PropertyListDecoder().decode(Manifest.self, from: data)
+    }
+
+    private static func readOptionsIfPresent(directory: Int32) throws -> OptionsRecord? {
+        let fd = openat(directory, optionsFilename, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        if fd < 0 {
+            if errno == ENOENT { return nil }
+            throw posixError()
+        }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { throw posixError() }
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+              info.st_mode & 0o077 == 0, info.st_size > 0, info.st_size <= 64 * 1024 else {
+            throw SupervisorBackupStorageError.invalidManifest
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = Darwin.read(fd, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count >= 0 else { throw posixError() }
+            if count == 0 { break }
+            data.append(contentsOf: buffer.prefix(count))
+            guard data.count <= 64 * 1024 else { throw SupervisorBackupStorageError.invalidManifest }
+        }
+        let record = try PropertyListDecoder().decode(OptionsRecord.self, from: data)
+        guard record.version == 1, record.daysUntilStale >= 1 else {
+            throw SupervisorBackupStorageError.invalidManifest
+        }
+        return record
     }
 
     private static func posixError() -> POSIXError {

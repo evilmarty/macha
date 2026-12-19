@@ -27,6 +27,7 @@ struct SupervisorBackupService: Sendable {
         time: SupervisorTimeEndpoint? = nil,
         host: SupervisorHostEndpoint? = nil,
         network: SupervisorNetworkEndpoint? = nil,
+        hardware: SupervisorHardwareEndpoint? = nil,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         coreSocket: URL,
         image: Image, directory: URL, config: URL, limits: Limits,
@@ -46,7 +47,7 @@ struct SupervisorBackupService: Sendable {
         router = SupervisorRouter(
             logs: SupervisorLogEndpoint(log: log), jobs: SupervisorJobEndpoint(jobs: jobs),
             downloads: SupervisorBackupDownloadEndpoint(storage: storage), status: status, apps: apps, ingress: ingress,
-            auth: auth, services: services, discovery: discovery, resolution: resolution, security: security, time: time, host: host, network: network,
+            auth: auth, services: services, discovery: discovery, resolution: resolution, security: security, time: time, host: host, network: network, hardware: hardware,
             coreCheck: SupervisorCoreCheckEndpoint(check: checkCore, report: { message in
                 do { try log.record(message) }
                 catch { NSLog("macha: unable to write Core check log") }

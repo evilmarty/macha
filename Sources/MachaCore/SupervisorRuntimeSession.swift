@@ -112,10 +112,11 @@ actor SupervisorRuntimeSession {
             let time = SupervisorTimeEndpoint(status: status)
             let host = SupervisorHostEndpoint(logs: SupervisorLogEndpoint(log: log))
             let network = SupervisorNetworkEndpoint(status: status)
+            let hardware = SupervisorHardwareEndpoint()
             let service = SupervisorBackupService(
                 jobs: jobs, storage: storage, log: log, status: status, apps: apps, ingress: ingress,
                 auth: auth, services: services, discovery: discovery, resolution: resolution, security: security,
-                time: time, host: host, network: network, core: core,
+                time: time, host: host, network: network, hardware: hardware, core: core,
                 coreSocket: coreSocket,
                 image: image, directory: directory, config: configuration,
                 limits: limits, notify: notify,

@@ -1,0 +1,98 @@
+import Foundation
+import XCTest
+@testable import MachaCore
+
+final class SupervisorHardwareEndpointTests: XCTestCase {
+    func testHardwareInfoAndAudio() async throws {
+        let endpoint = SupervisorHardwareEndpoint(enumerateDevices: {
+            [
+                .init(
+                    name: "cu.usbserial-1410",
+                    sysfs: "/dev/cu.usbserial-1410",
+                    devPath: "/dev/cu.usbserial-1410",
+                    subsystem: "tty",
+                    byID: nil,
+                    attributes: [:],
+                    children: []
+                )
+            ]
+        })
+
+        // GET /hardware/info
+        let infoRes = endpoint.response(to: .init(method: "GET", target: "/hardware/info", range: nil, body: Data()))
+        XCTAssertEqual(infoRes.status, 200)
+        let info = try decodeData(infoRes)
+        let devices = try XCTUnwrap(info["devices"] as? [[String: Any]])
+        XCTAssertEqual(devices.count, 1)
+        XCTAssertEqual(devices[0]["name"] as? String, "cu.usbserial-1410")
+        XCTAssertEqual(devices[0]["dev_path"] as? String, "/dev/cu.usbserial-1410")
+        XCTAssertEqual(devices[0]["subsystem"] as? String, "tty")
+        XCTAssertTrue(devices[0]["by_id"] is NSNull)
+        let drives = try XCTUnwrap(info["drives"] as? [[String: Any]])
+        XCTAssertTrue(drives.isEmpty)
+
+        // GET /hardware/audio
+        let audioRes = endpoint.response(to: .init(method: "GET", target: "/hardware/audio", range: nil, body: Data()))
+        XCTAssertEqual(audioRes.status, 200)
+        let audioData = try decodeData(audioRes)
+        let audio = try XCTUnwrap(audioData["audio"] as? [String: Any])
+        let input = try XCTUnwrap(audio["input"] as? [String: Any])
+        let output = try XCTUnwrap(audio["output"] as? [String: Any])
+        XCTAssertTrue(input.isEmpty)
+        XCTAssertTrue(output.isEmpty)
+
+        // Method checks and 404
+        XCTAssertEqual(endpoint.response(to: .init(method: "POST", target: "/hardware/info", range: nil, body: Data())).status, 405)
+        XCTAssertEqual(endpoint.response(to: .init(method: "POST", target: "/hardware/audio", range: nil, body: Data())).status, 405)
+        XCTAssertEqual(endpoint.response(to: .init(method: "GET", target: "/hardware/unknown", range: nil, body: Data())).status, 404)
+    }
+
+    func testSystemSerialDeviceEnumerationFiltersAndSortsCalloutDevices() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("macha-hw-dev-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        for name in ["cu.usbserial-2", "cu.Bluetooth-Incoming-Port", "tty.usbserial-2", "null", "disk0"] {
+            FileManager.default.createFile(atPath: dir.appendingPathComponent(name).path, contents: Data())
+        }
+
+        let devices = SupervisorHardwareEndpoint.systemSerialDevices(in: dir)
+        XCTAssertEqual(devices.map(\.name), ["cu.Bluetooth-Incoming-Port", "cu.usbserial-2"])
+        XCTAssertTrue(devices.allSatisfy { $0.subsystem == "tty" })
+    }
+
+    func testRouterDispatchesHardwareRoutes() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("macha-hw-router-\(UUID().uuidString)")
+        let logsDir = dir.appendingPathComponent("logs", isDirectory: true)
+        let jobsDir = dir.appendingPathComponent("jobs", isDirectory: true)
+        let backupsDir = dir.appendingPathComponent("backups", isDirectory: true)
+        for sub in [logsDir, jobsDir, backupsDir] {
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let hardware = SupervisorHardwareEndpoint(enumerateDevices: { [] })
+        let router = SupervisorRouter(
+            logs: SupervisorLogEndpoint(log: try SupervisorLog(directory: logsDir)),
+            jobs: SupervisorJobEndpoint(jobs: try SupervisorJobs(directory: jobsDir)),
+            downloads: SupervisorBackupDownloadEndpoint(storage: try SupervisorBackupStorage(directory: backupsDir)),
+            hardware: hardware
+        )
+
+        let info = try decodeData(await router.response(to: .init(method: "GET", target: "/hardware/info", range: nil, body: Data())))
+        XCTAssertTrue((info["devices"] as? [[String: Any]])?.isEmpty == true)
+
+        let audio = try decodeData(await router.response(to: .init(method: "GET", target: "/hardware/audio", range: nil, body: Data())))
+        XCTAssertNotNil(audio["audio"])
+    }
+
+    private func decodeData(_ response: SupervisorHTTPResponse) throws -> [String: Any] {
+        guard case .data(let body) = response.body else {
+            throw XCTSkip("Unexpected response body")
+        }
+        let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(obj["result"] as? String, "ok")
+        return try XCTUnwrap(obj["data"] as? [String: Any])
+    }
+}

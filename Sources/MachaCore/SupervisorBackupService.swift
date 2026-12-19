@@ -128,7 +128,8 @@ struct SupervisorBackupService: Sendable {
             backupLifecycle: SupervisorBackupLifecycleEndpoint(storage: storage, freeze: freezeController),
             mounts: mounts
         )
-        apps.setPreUpdateBackup { slug, version in
+        apps.setPreUpdateBackup { [weak apps] slug, version in
+            guard let apps else { return }
             let backupSlug = String(UUID().uuidString.lowercased().prefix(8))
             let snapshot = try await apps.backupSnapshot(
                 requestedSlugs: [slug], includeAllInstalled: false, directory: directory

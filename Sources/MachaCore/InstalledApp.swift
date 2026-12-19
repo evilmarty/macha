@@ -14,14 +14,17 @@ public struct InstalledApp: Equatable, Sendable {
     public let state: State
     public let hasIngress: Bool
     public let webUI: String?
+    public let sharedFolders: Set<SharedFolder>
 
     public init(slug: String, name: String, state: State,
-                hasIngress: Bool = false, webUI: String? = nil) {
+                hasIngress: Bool = false, webUI: String? = nil,
+                sharedFolders: Set<SharedFolder> = []) {
         self.slug = slug
         self.name = name
         self.state = state
         self.hasIngress = hasIngress
         self.webUI = webUI
+        self.sharedFolders = sharedFolders
     }
 
     public func uiURL(coreAddress: String?) -> URL? {

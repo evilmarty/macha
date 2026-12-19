@@ -67,4 +67,119 @@ final class MachaPreferencesTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         XCTAssertEqual(try MachaPreferences(defaults: defaults).logGenerations, 5)
     }
+
+    func testSharedFolderOriginsPersistenceAndReset() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let initial = try MachaPreferences(defaults: defaults)
+        XCTAssertEqual(initial.sharedFolderOrigins, .default)
+        XCTAssertNil(defaults.object(forKey: MachaPreferences.sharedFolderOriginsKey))
+
+        var origins = SharedFolderOrigins()
+        origins.setCustomURL(URL(fileURLWithPath: "/tmp/custom-media", isDirectory: true), for: .media)
+        origins.setCustomURL(URL(fileURLWithPath: "/tmp/custom-ssl", isDirectory: true), for: .ssl)
+        MachaPreferences.saveSharedFolderOrigins(origins, to: defaults)
+
+        let reloaded = try MachaPreferences(defaults: defaults)
+        XCTAssertEqual(reloaded.sharedFolderOrigins.customURL(for: .media)?.path, "/tmp/custom-media")
+        XCTAssertEqual(reloaded.sharedFolderOrigins.customURL(for: .ssl)?.path, "/tmp/custom-ssl")
+        XCTAssertNil(reloaded.sharedFolderOrigins.customURL(for: .share))
+
+        origins.setCustomURL(nil, for: .media)
+        MachaPreferences.saveSharedFolderOrigins(origins, to: defaults)
+        let afterSingleReset = try MachaPreferences(defaults: defaults)
+        XCTAssertNil(afterSingleReset.sharedFolderOrigins.customURL(for: .media))
+        XCTAssertEqual(afterSingleReset.sharedFolderOrigins.customURL(for: .ssl)?.path, "/tmp/custom-ssl")
+
+        origins.resetAll()
+        MachaPreferences.saveSharedFolderOrigins(origins, to: defaults)
+        XCTAssertNil(defaults.object(forKey: MachaPreferences.sharedFolderOriginsKey))
+        XCTAssertEqual(try MachaPreferences(defaults: defaults).sharedFolderOrigins, .default)
+    }
+
+    func testInvalidSharedFolderOriginsFailExplicitly() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let invalidValues: [Any] = [
+            "not-a-dictionary",
+            ["unknown_folder": "/tmp/foo"],
+            ["media": "relative/path"],
+            ["media": 123]
+        ]
+        for value in invalidValues {
+            defaults.set(value, forKey: MachaPreferences.sharedFolderOriginsKey)
+            XCTAssertThrowsError(try MachaPreferences(defaults: defaults))
+            defaults.removeObject(forKey: MachaPreferences.sharedFolderOriginsKey)
+        }
+    }
+
+    func testSharedFolderOriginValidation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let standardDir = root.appendingPathComponent("media", isDirectory: true)
+        try FileManager.default.createDirectory(at: standardDir, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o755])
+        XCTAssertEqual(
+            try MachaPreferences.validateSharedFolderOrigin(standardDir, for: .media).path,
+            standardDir.standardizedFileURL.path
+        )
+        XCTAssertThrowsError(try MachaPreferences.validateSharedFolderOrigin(standardDir, for: .ssl)) { error in
+            XCTAssertEqual(
+                error as? SharedFolderValidationError,
+                .insecurePermissions(standardDir.standardizedFileURL.path, requiresPrivate: true)
+            )
+        }
+
+        let privateSSL = root.appendingPathComponent("ssl", isDirectory: true)
+        try FileManager.default.createDirectory(at: privateSSL, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        XCTAssertEqual(
+            try MachaPreferences.validateSharedFolderOrigin(privateSSL, for: .ssl).path,
+            privateSSL.standardizedFileURL.path
+        )
+
+        let writableDir = root.appendingPathComponent("writable", isDirectory: true)
+        try FileManager.default.createDirectory(at: writableDir, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o775])
+        XCTAssertEqual(chmod(writableDir.path, 0o775), 0)
+        XCTAssertThrowsError(try MachaPreferences.validateSharedFolderOrigin(writableDir, for: .share)) { error in
+            XCTAssertEqual(
+                error as? SharedFolderValidationError,
+                .insecurePermissions(writableDir.standardizedFileURL.path, requiresPrivate: false)
+            )
+        }
+
+        let symlinkDir = root.appendingPathComponent("symlink", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: symlinkDir, withDestinationURL: standardDir)
+        XCTAssertThrowsError(try MachaPreferences.validateSharedFolderOrigin(symlinkDir, for: .media)) { error in
+            XCTAssertEqual(
+                error as? SharedFolderValidationError,
+                .symlinkNotAllowed(symlinkDir.standardizedFileURL.path)
+            )
+        }
+
+        let fileURL = root.appendingPathComponent("regular-file")
+        try Data("x".utf8).write(to: fileURL)
+        XCTAssertThrowsError(try MachaPreferences.validateSharedFolderOrigin(fileURL, for: .share)) { error in
+            XCTAssertEqual(
+                error as? SharedFolderValidationError,
+                .notADirectory(fileURL.standardizedFileURL.path)
+            )
+        }
+
+        let missingURL = root.appendingPathComponent("does-not-exist", isDirectory: true)
+        XCTAssertThrowsError(try MachaPreferences.validateSharedFolderOrigin(missingURL, for: .backup)) { error in
+            XCTAssertEqual(
+                error as? SharedFolderValidationError,
+                .doesNotExist(missingURL.standardizedFileURL.path)
+            )
+        }
+    }
 }

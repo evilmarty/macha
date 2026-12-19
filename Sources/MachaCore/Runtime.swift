@@ -130,6 +130,7 @@ public actor MachaRuntime: SupervisorRuntime {
     private let supervisedActivation: Bool
     private let hostPortOverride: UInt16?
     private let preferences: MachaPreferences?
+    private var sharedFolderOrigins: SharedFolderOrigins
     public nonisolated let logs: LogStore
     private nonisolated let coreLog: SupervisorLog
     public nonisolated let supervisorLog: SupervisorLog
@@ -167,6 +168,7 @@ public actor MachaRuntime: SupervisorRuntime {
         self.supervisedActivation = supervisedActivation
         self.hostPortOverride = hostPortOverride
         self.preferences = preferences
+        self.sharedFolderOrigins = preferences?.sharedFolderOrigins ?? .default
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent("macha.lock").path, O_CREAT | O_RDWR, 0o600)
@@ -201,6 +203,10 @@ public actor MachaRuntime: SupervisorRuntime {
     deinit {
         session.invalidateAndCancel()
         close(lockFD)
+    }
+
+    public func updateSharedFolderOrigins(_ origins: SharedFolderOrigins) {
+        sharedFolderOrigins = origins
     }
 
     public func start(report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String] {
@@ -289,6 +295,9 @@ public actor MachaRuntime: SupervisorRuntime {
                     directory: directory, jobs: jobs, storage: storage, log: supervisorLog, coreLog: coreLog, status: status,
                     apps: apps, logMaxBytes: preferences?.logMaxBytes ?? 1_048_576,
                     logGenerations: preferences?.logGenerations ?? 3,
+                    sharedFolderOrigins: { [weak self] in
+                        await self?.sharedFolderOrigins ?? .default
+                    },
                     core: { [weak self] in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
                         return try await self.currentCore()
@@ -465,11 +474,10 @@ public actor MachaRuntime: SupervisorRuntime {
         do {
             var mounts: [GuestMountSpecification] = [
                 .share(source: try SupervisorConfigurationLayout.configuration(directory: directory).path,
-                       destination: "/config"),
-                .share(source: directory.appendingPathComponent("ssl").path, destination: "/ssl")
+                       destination: "/config")
             ]
-            for folder in [SupervisorAppMapping.Folder.share, .media] {
-                let source = try SupervisorSharedFolders.prepare(folder, in: directory)
+            for folder in [SupervisorAppMapping.Folder.ssl, .share, .media] {
+                let source = try SupervisorSharedFolders.prepare(folder, in: directory, origins: sharedFolderOrigins)
                 mounts.append(.share(source: source.path, destination: "/\(folder.rawValue)"))
             }
             let restoreEnvironment = Self.restoreEnvironment(
@@ -869,7 +877,8 @@ public actor MachaRuntime: SupervisorRuntime {
                 slug: record.slug,
                 name: record.slug,
                 state: InstalledApp.State(record.state),
-                hasIngress: record.ingress != nil
+                hasIngress: record.ingress != nil,
+                sharedFolders: SupervisorSharedFolders.sharedFolders(for: record.mappings)
             )
         }
     }

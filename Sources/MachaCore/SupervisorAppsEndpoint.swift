@@ -331,6 +331,7 @@ actor SupervisorAppsEndpoint {
         isPwnedEnabled = nil
         pwnedLookup = SupervisorPwnedCheck.fetchHIBPRange
         notifyPanel = nil
+        preUpdateBackup.withLock { $0 = nil }
         report = { _ in }
     }
 
@@ -1468,7 +1469,8 @@ actor SupervisorAppsEndpoint {
                 name: name,
                 state: InstalledApp.State(record.state),
                 hasIngress: record.ingress != nil,
-                webUI: webUI
+                webUI: webUI,
+                sharedFolders: SupervisorSharedFolders.sharedFolders(for: record.mappings)
             )
         }
     }

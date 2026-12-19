@@ -12,14 +12,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let openURL: (URL) -> Bool
     private(set) lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var supervisor: Supervisor?
+    private var runtime: MachaRuntime?
+    private var dataDirectory: URL?
+    private let defaults: UserDefaults
+    private(set) var preferencesWindowController: PreferencesWindowController?
     private var logs: LogStore?
     private var launchError: String?
     private var displayedError: String?
     init(logs: LogStore? = nil,
+         defaults: UserDefaults = .standard,
+         dataDirectory: URL? = nil,
          openLog: @escaping (URL, String, @escaping @MainActor @Sendable (Error?) -> Void) -> Void,
          reportConsoleError: @escaping (Error) -> Void,
          openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
         self.logs = logs
+        self.defaults = defaults
+        self.dataDirectory = dataDirectory
         self.openLog = openLog
         self.reportConsoleError = reportConsoleError
         self.openURL = openURL
@@ -50,17 +58,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                       appropriateFor: nil, create: true)
-            let preferences = try MachaPreferences()
-            let runtime = try MachaRuntime(directory: support.appendingPathComponent("macha"), preferences: preferences)
+            let directory = support.appendingPathComponent("macha")
+            dataDirectory = directory
+            let preferences = try MachaPreferences(defaults: defaults)
+            let runtime = try MachaRuntime(directory: directory, preferences: preferences)
+            self.runtime = runtime
             logs = runtime.logs
             let supervisor = Supervisor(runtime: runtime, log: runtime.supervisorLog)
             self.supervisor = supervisor
             supervisor.onChange = { [weak self] state in
                 if case .failed(let message) = state { NSLog("macha: %@", message) }
                 self?.updateMenu()
+                self?.preferencesWindowController?.updateRuntimeState(
+                    coreState: state, installedApps: self?.supervisor?.installedApps ?? []
+                )
             }
-            supervisor.onAppsChange = { [weak self] _ in
+            supervisor.onAppsChange = { [weak self] apps in
                 self?.updateMenu()
+                self?.preferencesWindowController?.updateRuntimeState(
+                    coreState: self?.supervisor?.state, installedApps: apps
+                )
             }
             supervisor.onDiscoveryWarning = { message in
                 NSLog("macha: %@", message)
@@ -232,7 +249,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(core)
 
         menu.addItem(.separator())
-        menu.addItem(command("Quit", #selector(quit), key: "q"))
+        menu.addItem(command("Preferences…", #selector(openPreferences)))
+        menu.addItem(.separator())
+        menu.addItem(command("Quit", #selector(quit)))
         updateMenu(menu, state: state, launchError: launchError,
                    logsAvailable: logsAvailable, installedApps: installedApps)
         return menu
@@ -306,7 +325,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return order == .orderedSame ? lhs.slug < rhs.slug : order == .orderedAscending
         }
         let appStart = 3
-        let appCount = max(0, menu.items.count - 5)
+        let trailingCount = 4
+        let appCount = max(0, menu.items.count - appStart - trailingCount)
         let existingItems = Array(menu.items[appStart..<(appStart + appCount)])
         let existingSlugs = existingItems.compactMap { $0.representedObject as? String }
 
@@ -470,6 +490,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         supervisor?.restartApp(slug)
     }
     @objc private func quit() { NSApplication.shared.terminate(self) }
+
+    @objc func openPreferences() {
+        let controller: PreferencesWindowController
+        if let existing = preferencesWindowController {
+            controller = existing
+        } else {
+            let directory = resolvedDataDirectory()
+            let initialOrigins = (try? MachaPreferences(defaults: defaults).sharedFolderOrigins) ?? .default
+            controller = PreferencesWindowController(
+                dataDirectory: directory,
+                defaults: defaults,
+                initialOrigins: initialOrigins,
+                coreState: supervisor?.state,
+                installedApps: supervisor?.installedApps ?? [],
+                onOriginsChange: { [weak self] origins in
+                    guard let runtime = self?.runtime else { return }
+                    Task { await runtime.updateSharedFolderOrigins(origins) }
+                },
+                onRestart: { [weak self] restartCore, appSlugs in
+                    guard let supervisor = self?.supervisor else { return }
+                    if restartCore {
+                        supervisor.restart()
+                    } else {
+                        for slug in appSlugs {
+                            supervisor.restartApp(slug)
+                        }
+                    }
+                }
+            )
+            preferencesWindowController = controller
+        }
+        controller.updateRuntimeState(coreState: supervisor?.state, installedApps: supervisor?.installedApps ?? [])
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func resolvedDataDirectory() -> URL {
+        if let dataDirectory { return dataDirectory }
+        if let support = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                      appropriateFor: nil, create: true) {
+            return support.appendingPathComponent("macha")
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/macha")
+    }
 
     @objc private func showError() {
         guard let displayedError else { return }

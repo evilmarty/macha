@@ -32,4 +32,72 @@ final class SupervisorSharedFoldersTests: XCTestCase {
                                                    withDestinationURL: share)
         XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.backup, in: root))
     }
+
+    func testCustomOriginsResolveAndValidate() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let customRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: customRoot, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: customRoot)
+        }
+
+        let customMedia = customRoot.appendingPathComponent("media", isDirectory: true)
+        let customShare = customRoot.appendingPathComponent("share", isDirectory: true)
+        let customSSL = customRoot.appendingPathComponent("ssl", isDirectory: true)
+        let customBackup = customRoot.appendingPathComponent("backup", isDirectory: true)
+        let customAppConfigs = customRoot.appendingPathComponent("app_configs", isDirectory: true)
+        for dir in [customMedia, customShare, customBackup, customAppConfigs] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o755])
+        }
+        try FileManager.default.createDirectory(at: customSSL, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+
+        var origins = SharedFolderOrigins()
+        origins.setCustomURL(customMedia, for: .media)
+        origins.setCustomURL(customShare, for: .share)
+        origins.setCustomURL(customSSL, for: .ssl)
+        origins.setCustomURL(customBackup, for: .backup)
+        origins.setCustomURL(customAppConfigs, for: .appConfigs)
+
+        XCTAssertEqual(
+            try SupervisorSharedFolders.prepare(.media, in: root, origins: origins).path,
+            customMedia.standardizedFileURL.path
+        )
+        XCTAssertEqual(
+            try SupervisorSharedFolders.prepare(.share, in: root, origins: origins).path,
+            customShare.standardizedFileURL.path
+        )
+        XCTAssertEqual(
+            try SupervisorSharedFolders.prepare(.ssl, in: root, origins: origins).path,
+            customSSL.standardizedFileURL.path
+        )
+        XCTAssertEqual(
+            try SupervisorSharedFolders.prepare(.backup, in: root, origins: origins).path,
+            customBackup.standardizedFileURL.path
+        )
+        XCTAssertEqual(
+            try SupervisorSharedFolders.prepare(.allAppConfigs, in: root, origins: origins).path,
+            customAppConfigs.standardizedFileURL.path
+        )
+        let appConfig = try SupervisorSharedFolders.prepare(.appConfig, in: root, slug: "core_demo", origins: origins)
+        XCTAssertEqual(appConfig.path, customAppConfigs.appendingPathComponent("core_demo").standardizedFileURL.path)
+
+        try FileManager.default.createSymbolicLink(
+            at: customAppConfigs.appendingPathComponent("core_symlink"),
+            withDestinationURL: customShare
+        )
+        XCTAssertThrowsError(
+            try SupervisorSharedFolders.prepare(.appConfig, in: root, slug: "core_symlink", origins: origins)
+        )
+
+        let symlinkMedia = customRoot.appendingPathComponent("media_link", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: symlinkMedia, withDestinationURL: customMedia)
+        origins.setCustomURL(symlinkMedia, for: .media)
+        XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.media, in: root, origins: origins))
+    }
 }

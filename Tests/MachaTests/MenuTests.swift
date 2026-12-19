@@ -217,9 +217,13 @@ final class MenuTests: XCTestCase {
             launchError: nil, logsAvailable: true
         )
 
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Quit"])
+        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Preferences…", "", "Quit"])
         XCTAssertTrue(menu.items[1].isSeparatorItem)
         XCTAssertTrue(menu.items[3].isSeparatorItem)
+        XCTAssertEqual(menu.items[4].keyEquivalent, "")
+        XCTAssertEqual(menu.items[4].action.map(NSStringFromSelector), "openPreferences")
+        XCTAssertTrue(menu.items[5].isSeparatorItem)
+        XCTAssertEqual(menu.items[6].keyEquivalent, "")
         XCTAssertTrue(menu.items[0].isEnabled)
         XCTAssertEqual(menu.items[0].representedObject as? String, "http://starscream.local:8123")
         XCTAssertNil(menu.items[2].badge)
@@ -379,7 +383,7 @@ final class MenuTests: XCTestCase {
         delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
                             launchError: nil, logsAvailable: true, installedApps: [])
         let menu = try XCTUnwrap(delegate.item.menu)
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Quit"])
+        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Preferences…", "", "Quit"])
 
         let apps: [InstalledApp] = [
             InstalledApp(slug: "core_mariadb", name: "MariaDB", state: .running),
@@ -394,7 +398,7 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(menu.items.map(\.title), [
             "Open in browser", "", "Core",
             "Duck DNS", "MariaDB", "Studio Code Server", "Zigbee2MQTT",
-            "", "Quit"
+            "", "Preferences…", "", "Quit"
         ])
         let appItems = Array(menu.items[3..<7])
         XCTAssertTrue(appItems.allSatisfy(\.isEnabled))
@@ -469,7 +473,7 @@ final class MenuTests: XCTestCase {
         delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
                             launchError: nil, logsAvailable: true, installedApps: [])
         XCTAssertTrue(delegate.item.menu === menu)
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Quit"])
+        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Preferences…", "", "Quit"])
     }
 
     func testAppStatusIndicatorsCoverAllStates() {
@@ -479,5 +483,171 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(delegate.indicator(for: InstalledApp.State.stopping), .starting)
         XCTAssertEqual(delegate.indicator(for: InstalledApp.State.stopped), .stopped)
         XCTAssertEqual(delegate.indicator(for: InstalledApp.State.interrupted), .stopped)
+    }
+
+    func testPreferencesWindowConfiguresResetsAndCommunicatesRestart() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let customMedia = root.appendingPathComponent("custom-media", isDirectory: true)
+        let customBackup = root.appendingPathComponent("custom-backup", isDirectory: true)
+        let nonPrivateSSL = root.appendingPathComponent("open-ssl", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: customMedia, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createDirectory(at: customBackup, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createDirectory(at: nonPrivateSSL, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o755])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var observedOrigins: [SharedFolderOrigins] = []
+        var restartRequests: [(Bool, [String])] = []
+        let mediaApp = InstalledApp(slug: "core_media_app", name: "Media App", state: .running,
+                                    sharedFolders: [.media])
+        let backupApp = InstalledApp(slug: "core_backup_app", name: "Backup App", state: .running,
+                                     sharedFolders: [.backup])
+        let controller = PreferencesWindowController(
+            dataDirectory: root,
+            defaults: defaults,
+            initialOrigins: .default,
+            coreState: .running(["http://127.0.0.1:8123"]),
+            installedApps: [mediaApp, backupApp],
+            onOriginsChange: { observedOrigins.append($0) },
+            onRestart: { restartCore, slugs in restartRequests.append((restartCore, slugs)) }
+        )
+        defer { controller.close() }
+
+        XCTAssertFalse(controller.isRestartButtonVisible)
+        let mediaPopUp = try XCTUnwrap(controller.popUpButton(for: .media))
+        XCTAssertNotNil(controller.popUpButton(for: .share))
+        XCTAssertNotNil(controller.popUpButton(for: .backup))
+        XCTAssertNil(controller.popUpButton(for: .ssl))
+        XCTAssertNil(controller.popUpButton(for: .appConfigs))
+        XCTAssertEqual(mediaPopUp.itemTitles, ["Default", "", "Other…"])
+        XCTAssertEqual(mediaPopUp.titleOfSelectedItem, "Default")
+
+        // Selecting a valid custom media folder while Core and a media-using app are running shows Restart Core & Apps.
+        XCTAssertTrue(controller.selectFolder(customMedia, for: .media))
+        XCTAssertNil(controller.validationError)
+        XCTAssertEqual(controller.origins.customURL(for: .media)?.path, customMedia.standardizedFileURL.path)
+        XCTAssertEqual(mediaPopUp.itemTitles, ["custom-media", "Default", "", "Other…"])
+        XCTAssertEqual(mediaPopUp.titleOfSelectedItem, "custom-media")
+        XCTAssertEqual(observedOrigins.count, 1)
+        XCTAssertTrue(controller.canRestartAffected)
+        XCTAssertEqual(controller.restartButtonTitle, "Restart Core & Apps")
+        XCTAssertEqual(
+            try MachaPreferences(defaults: defaults).sharedFolderOrigins.customURL(for: .media)?.path,
+            customMedia.standardizedFileURL.path
+        )
+
+        // Changing back to Default before restarting hides the restart button again.
+        controller.resetFolder(.media)
+        XCTAssertFalse(controller.isRestartButtonVisible)
+        XCTAssertTrue(controller.selectFolder(customMedia, for: .media))
+        XCTAssertTrue(controller.canRestartAffected)
+        XCTAssertEqual(controller.restartButtonTitle, "Restart Core & Apps")
+
+        // Clicking restart requests Core + affected app slugs, immediately shows disabled Restarting… + spinner
+        // without duplicate notice text, stays in Restarting… even while affected apps haven't stopped yet,
+        // then hides the button once running again.
+        controller.restartAffected()
+        XCTAssertEqual(restartRequests.count, 1)
+        XCTAssertEqual(restartRequests[0].0, true)
+        XCTAssertEqual(restartRequests[0].1, ["core_media_app"])
+        XCTAssertTrue(controller.isRestartButtonVisible)
+        XCTAssertFalse(controller.canRestartAffected)
+        XCTAssertTrue(controller.isRestartSpinnerVisible)
+        XCTAssertFalse(controller.isRestartNoticeVisible)
+        XCTAssertEqual(controller.restartButtonTitle, "Restarting…")
+        controller.updateRuntimeState(
+            coreState: .stopping,
+            installedApps: [mediaApp, backupApp]
+        )
+        XCTAssertTrue(controller.isRestartButtonVisible)
+        XCTAssertFalse(controller.canRestartAffected)
+        XCTAssertTrue(controller.isRestartSpinnerVisible)
+        XCTAssertFalse(controller.isRestartNoticeVisible)
+        XCTAssertEqual(controller.restartButtonTitle, "Restarting…")
+        controller.updateRuntimeState(
+            coreState: .running(["http://127.0.0.1:8123"]),
+            installedApps: [mediaApp, backupApp]
+        )
+        XCTAssertFalse(controller.isRestartButtonVisible)
+        XCTAssertFalse(controller.isRestartSpinnerVisible)
+        XCTAssertTrue(controller.isRestartNoticeVisible)
+
+        // Selecting a non-private folder for /ssl fails validation and does not overwrite saved preferences.
+        XCTAssertFalse(controller.selectFolder(nonPrivateSSL, for: .ssl))
+        XCTAssertNotNil(controller.validationError)
+        XCTAssertNil(controller.origins.customURL(for: .ssl))
+        XCTAssertEqual(observedOrigins.count, 3)
+
+        // Changing /backup while Core and backupApp are running only affects backupApp (not Core).
+        XCTAssertTrue(controller.selectFolder(customBackup, for: .backup))
+        XCTAssertTrue(controller.canRestartAffected)
+        XCTAssertEqual(controller.restartButtonTitle, "Restart App")
+        controller.restartAffected()
+        XCTAssertEqual(restartRequests.count, 2)
+        XCTAssertEqual(restartRequests[1].0, false)
+        XCTAssertEqual(restartRequests[1].1, ["core_backup_app"])
+        controller.updateRuntimeState(
+            coreState: .running(["http://127.0.0.1:8123"]),
+            installedApps: [
+                mediaApp,
+                InstalledApp(slug: "core_backup_app", name: "Backup App", state: .stopping, sharedFolders: [.backup])
+            ]
+        )
+        XCTAssertTrue(controller.isRestartButtonVisible)
+        XCTAssertFalse(controller.canRestartAffected)
+        controller.updateRuntimeState(
+            coreState: .running(["http://127.0.0.1:8123"]),
+            installedApps: [mediaApp, backupApp]
+        )
+        XCTAssertFalse(controller.isRestartButtonVisible)
+
+        // Resetting each folder back to Default clears UserDefaults.
+        controller.updateRuntimeState(coreState: .stopped, installedApps: [])
+        controller.resetFolder(.backup)
+        XCTAssertNil(controller.origins.customURL(for: .backup))
+        XCTAssertNotNil(controller.origins.customURL(for: .media))
+        controller.resetFolder(.media)
+        XCTAssertEqual(mediaPopUp.itemTitles, ["Default", "", "Other…"])
+        XCTAssertEqual(controller.origins, .default)
+        XCTAssertNil(defaults.object(forKey: MachaPreferences.sharedFolderOriginsKey))
+        XCTAssertFalse(controller.isRestartButtonVisible)
+    }
+
+    func testPreferencesMenuActionOpensWindow() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let delegate = AppDelegate(
+            defaults: defaults,
+            dataDirectory: root,
+            openLog: { _, _, completion in completion(nil) },
+            reportConsoleError: { _ in }
+        )
+        defer {
+            delegate.preferencesWindowController?.close()
+            NSStatusBar.system.removeStatusItem(delegate.item)
+        }
+
+        let menu = delegate.makeMenu(state: .stopped, launchError: nil, logsAvailable: false)
+        let preferencesItem = menu.items[4]
+        XCTAssertEqual(preferencesItem.title, "Preferences…")
+        XCTAssertEqual(preferencesItem.keyEquivalent, "")
+        let action = try XCTUnwrap(preferencesItem.action)
+        XCTAssertTrue(NSApplication.shared.sendAction(action, to: preferencesItem.target, from: preferencesItem))
+        XCTAssertNotNil(delegate.preferencesWindowController)
+        XCTAssertEqual(delegate.preferencesWindowController?.window?.title, "Preferences")
     }
 }

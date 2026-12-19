@@ -76,7 +76,9 @@ Optional end-to-end VM integration tests in `SupervisorAppVMIntegrationTests` ar
 
 ### Preferences
 
-Quit macHA before changing preferences; they are read on launch from the `app.macha.supervisor` domain:
+Open **Preferences…** from the macHA menu bar icon to configure custom host origin folders for `/media`, `/share`, and `/backup`, or reset them to their defaults under `~/Library/Application Support/macha/`. Custom folders must be real directories owned by your user without group/world write permissions (and owner-only `700` permissions for `/ssl`). Restart Core or affected apps for updated folder mappings to take effect.
+
+Preferences are stored in the `app.macha.supervisor` domain (`StartCoreAutomatically`, `LogMaxBytes`, and `LogGenerations` are read on launch):
 
 ```sh
 defaults read app.macha.supervisor
@@ -87,6 +89,7 @@ defaults write app.macha.supervisor LogGenerations -int 3
 
 - `StartCoreAutomatically` defaults to `true`.
 - `LogMaxBytes` accepts `1`–`67108864` bytes and `LogGenerations` accepts `1`–`100` files (their product must not exceed `67108864` bytes). These limits apply to captured Core, Supervisor, and app logs, not Home Assistant's own log.
+- `SharedFolderOrigins` stores custom folder overrides keyed by `media`, `share`, `backup`, and (via `defaults`) `ssl` and `app_configs`.
 - Use `defaults delete app.macha.supervisor <key>` to restore a default.
 
 macHA's private state uses property lists. Older JSON state is not migrated; stop the old app and its guests and use a new data directory when switching formats. Home Assistant and app-owned JSON remains unchanged.

@@ -369,6 +369,32 @@ final class SupervisorBackupStorageTests: XCTestCase {
         } catch SupervisorBackupStorageError.invalidArchive {}
     }
 
+    func testDetachingAppsEndpointReleasesBackupStorageLock() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let backupDirectory = directory.appendingPathComponent("backups", isDirectory: true)
+        let appsDirectory = directory.appendingPathComponent("apps", isDirectory: true)
+        try FileManager.default.createDirectory(at: backupDirectory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: appsDirectory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+
+        let apps = try SupervisorAppsEndpoint(directory: appsDirectory)
+        do {
+            let store = try SupervisorBackupStorage(directory: backupDirectory)
+            apps.setPreUpdateBackup { [weak apps] _, _ in
+                _ = apps
+                _ = await store.daysUntilStale()
+            }
+            XCTAssertThrowsError(try SupervisorBackupStorage(directory: backupDirectory))
+            await apps.detach()
+        }
+
+        let reopened = try SupervisorBackupStorage(directory: backupDirectory)
+        let days = await reopened.daysUntilStale()
+        XCTAssertGreaterThan(days, 0)
+    }
+
     private func makeDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false,

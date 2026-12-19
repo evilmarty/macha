@@ -25,17 +25,41 @@ enum SupervisorSharedFolders {
         return .share(source: source.path, destination: "/var/log/journal", options: ["ro"])
     }
 
-    static func mount(_ mapping: SupervisorAppMapping, in directory: URL, slug: String? = nil) throws -> Mount {
+    static func mount(_ mapping: SupervisorAppMapping, in directory: URL, slug: String? = nil,
+                      origins: SharedFolderOrigins = .default) throws -> Mount {
         guard SupervisorAppMapping.validDestination(mapping.destination) else {
             throw SupervisorAppRegistryError.invalidRecord
         }
-        let source = try prepare(mapping.folder, in: directory, slug: slug)
+        let source = try prepare(mapping.folder, in: directory, slug: slug, origins: origins)
         return .share(source: source.path, destination: mapping.destination,
                       options: mapping.readOnly ? ["ro"] : [])
     }
 
-    static func prepare(_ folder: SupervisorAppMapping.Folder, in directory: URL, slug: String? = nil) throws -> URL {
+    static func prepare(_ folder: SupervisorAppMapping.Folder, in directory: URL, slug: String? = nil,
+                        origins: SharedFolderOrigins = .default) throws -> URL {
         guard folder != .data else { throw SupervisorAppRuntimeError.unavailable }
+        if let configured = sharedFolder(for: folder), let custom = origins.customURL(for: configured) {
+            let validated = try MachaPreferences.validateSharedFolderOrigin(custom, for: configured)
+            if folder == .appConfig || folder == .addonConfig {
+                guard let slug, SupervisorAppRecord.validSlug(slug) else {
+                    throw SupervisorAppRegistryError.invalidRecord
+                }
+                let fd = open(validated.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                guard fd >= 0 else { throw posixError() }
+                defer { close(fd) }
+                if mkdirat(fd, slug, 0o700) != 0 && errno != EEXIST { throw posixError() }
+                let app = openat(fd, slug, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                guard app >= 0 else { throw posixError() }
+                defer { close(app) }
+                var appInfo = stat()
+                guard fstat(app, &appInfo) == 0, appInfo.st_uid == getuid() else {
+                    throw SupervisorAppRegistryError.invalidDirectory
+                }
+                guard fsync(fd) == 0 else { throw posixError() }
+                return validated.appendingPathComponent(slug, isDirectory: true)
+            }
+            return validated
+        }
         let root = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard root >= 0 else { throw posixError() }
         defer { close(root) }
@@ -102,6 +126,21 @@ enum SupervisorSharedFolders {
         }
         guard fsync(root) == 0 else { throw posixError() }
         return directory.appendingPathComponent(name, isDirectory: true)
+    }
+
+    static func sharedFolder(for folder: SupervisorAppMapping.Folder) -> SharedFolder? {
+        switch folder {
+        case .media: .media
+        case .share: .share
+        case .ssl: .ssl
+        case .backup: .backup
+        case .allAppConfigs, .allAddonConfigs, .appConfig, .addonConfig: .appConfigs
+        case .config, .homeAssistantConfig, .data: nil
+        }
+    }
+
+    static func sharedFolders(for mappings: [SupervisorAppMapping]?) -> Set<SharedFolder> {
+        Set((mappings ?? []).compactMap { sharedFolder(for: $0.folder) })
     }
 
     private static func posixError() -> POSIXError {

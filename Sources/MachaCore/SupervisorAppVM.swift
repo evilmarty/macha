@@ -15,6 +15,7 @@ struct SupervisorAppVMFactory: Sendable {
     let errors: any Writer
     var appLogs: SupervisorAppLogs? = nil
     var sharedDirectory: URL? = nil
+    var sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)? = nil
     var timezone: (@Sendable () async -> String)? = nil
     var coreVersion: (@Sendable () async -> String)? = nil
     let handler: SupervisorHTTPTransport.Handler
@@ -252,11 +253,14 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                                           options: ["ro", "size=1024k"]))
             }
         }
+        let origins = await factory.sharedFolderOrigins?() ?? .default
         for mapping in mappings where mapping.folder != .data {
             guard let sharedDirectory = factory.sharedDirectory else {
                 throw SupervisorAppRuntimeError.unavailable
             }
-            config.mounts.append(try SupervisorSharedFolders.mount(mapping, in: sharedDirectory, slug: record.slug))
+            config.mounts.append(try SupervisorSharedFolders.mount(
+                mapping, in: sharedDirectory, slug: record.slug, origins: origins
+            ))
         }
         if let dns = interface.ipv4Gateway { config.dns = DNS(nameservers: [dns.description]) }
         let vmm = VZVirtualMachineManager(kernel: factory.kernel, initialFilesystem: factory.initfs)

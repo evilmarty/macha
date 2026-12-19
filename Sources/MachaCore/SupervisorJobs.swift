@@ -40,6 +40,8 @@ enum SupervisorJobError: LocalizedError {
     case invalidDirectory
     case inUse
     case storageUnavailable
+    case jobRunning
+    case invalidCondition
 
     var errorDescription: String? {
         switch self {
@@ -50,14 +52,38 @@ enum SupervisorJobError: LocalizedError {
         case .invalidDirectory: "The backup job directory is not private or is invalid."
         case .inUse: "Backup job storage is already open."
         case .storageUnavailable: "Backup job storage failed; reopen it before continuing."
+        case .jobRunning: "The job is still running and cannot be removed."
+        case .invalidCondition: "Unsupported job condition."
         }
     }
 }
 
 actor SupervisorJobs {
+    static let supportedConditions: Set<String> = [
+        "auto_update",
+        "free_space",
+        "haos",
+        "healthy",
+        "internet_host",
+        "internet_system",
+        "mount_available",
+        "os_agent",
+        "plugins_updated",
+        "running",
+        "supervisor_updated"
+    ]
+
+    private struct OptionsRecord: Codable {
+        let version: Int
+        var ignoreConditions: [String]
+    }
+
+    private static let optionsFilename = ".options.plist"
+
     private let directoryFD: Int32
     private let report: @Sendable (String) -> Void
     private var jobs: [UUID: SupervisorJob]
+    private var ignoreConditions: [String]
     private var activeID: UUID?
     private var lifecyclePermit: UUID?
     private var recoveryRequired: Bool
@@ -78,6 +104,7 @@ actor SupervisorJobs {
                 throw Self.posixError()
             }
             var loaded: [UUID: SupervisorJob] = [:]
+            var loadedOptions: [String] = []
             var active: UUID?
             var pending: SupervisorJob?
             var removedTemporary = false
@@ -85,6 +112,15 @@ actor SupervisorJobs {
                 if Self.isTemporaryName(name) {
                     guard unlinkat(fd, name, 0) == 0 else { throw Self.posixError() }
                     removedTemporary = true
+                    continue
+                }
+                if name == Self.optionsFilename {
+                    let options = try Self.readRecord(OptionsRecord.self, name: name, directoryFD: fd)
+                    guard options.version == 1,
+                          options.ignoreConditions.allSatisfy({ Self.supportedConditions.contains($0) }) else {
+                        throw SupervisorJobError.invalidRecord
+                    }
+                    loadedOptions = options.ignoreConditions
                     continue
                 }
                 if name == ".pending" {
@@ -126,6 +162,7 @@ actor SupervisorJobs {
             directoryFD = fd
             self.report = report
             jobs = loaded
+            ignoreConditions = loadedOptions
             activeID = active
             recoveryRequired = active != nil
         } catch {
@@ -199,6 +236,57 @@ actor SupervisorJobs {
         try ensureAvailable()
         guard let activeID, let job = try reported(activeID) else { return [] }
         return [job]
+    }
+
+    func currentIgnoreConditions() throws -> [String] {
+        try ensureAvailable()
+        return ignoreConditions
+    }
+
+    func setIgnoreConditions(_ conditions: [String]) throws {
+        try ensureAvailable()
+        var normalized: [String] = []
+        var seen: Set<String> = []
+        for condition in conditions {
+            guard Self.supportedConditions.contains(condition) else {
+                throw SupervisorJobError.invalidCondition
+            }
+            if seen.insert(condition).inserted {
+                normalized.append(condition)
+            }
+        }
+        let record = OptionsRecord(version: 1, ignoreConditions: normalized)
+        do {
+            let data = try PropertyListEncoder().encode(record)
+            try writeData(data, to: Self.optionsFilename)
+        } catch {
+            storageFailed = true
+            throw error
+        }
+        ignoreConditions = normalized
+    }
+
+    func resetOptions() throws {
+        try setIgnoreConditions([])
+    }
+
+    func remove(_ id: UUID) throws -> Bool {
+        try ensureAvailable()
+        guard let job = jobs[id] else { return false }
+        guard id != activeID, job.state != .running else {
+            throw SupervisorJobError.jobRunning
+        }
+        do {
+            if unlinkat(directoryFD, Self.filename(id), 0) != 0 && errno != ENOENT {
+                throw Self.posixError()
+            }
+            guard fsync(directoryFD) == 0 else { throw Self.posixError() }
+        } catch {
+            storageFailed = true
+            throw error
+        }
+        jobs.removeValue(forKey: id)
+        return true
     }
 
     func interrupted() throws -> SupervisorJob? {
@@ -362,6 +450,10 @@ actor SupervisorJobs {
 
     private func write(_ job: SupervisorJob, to name: String) throws {
         let data = try PropertyListEncoder().encode(job)
+        try writeData(data, to: name)
+    }
+
+    private func writeData(_ data: Data, to name: String) throws {
         guard data.count <= 16_384 else { throw SupervisorJobError.invalidRecord }
         let temporary = ".\(UUID().uuidString.lowercased()).tmp"
         let fd = openat(directoryFD, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -404,6 +496,10 @@ actor SupervisorJobs {
     }
 
     private static func read(name: String, directoryFD: Int32) throws -> SupervisorJob {
+        try readRecord(SupervisorJob.self, name: name, directoryFD: directoryFD)
+    }
+
+    private static func readRecord<T: Decodable>(_ type: T.Type, name: String, directoryFD: Int32) throws -> T {
         let fd = openat(directoryFD, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw posixError() }
         defer { close(fd) }
@@ -423,7 +519,7 @@ actor SupervisorJobs {
             data.append(contentsOf: buffer.prefix(count))
             guard data.count <= 16_384 else { throw SupervisorJobError.invalidRecord }
         }
-        return try PropertyListDecoder().decode(SupervisorJob.self, from: data)
+        return try PropertyListDecoder().decode(type, from: data)
     }
 
     private static func names(directoryFD: Int32) throws -> [String] {

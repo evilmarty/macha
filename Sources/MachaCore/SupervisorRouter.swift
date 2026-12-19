@@ -210,7 +210,11 @@ struct SupervisorRouter: Sendable {
             return logs.response(to: normalizedRequest)
         case "/jobs/info":
             return await jobs.info(to: normalizedRequest)
-        case let path where path.hasPrefix("/jobs/") && path != "/jobs/info":
+        case "/jobs/options":
+            return await jobs.options(to: normalizedRequest)
+        case "/jobs/reset":
+            return await jobs.reset(to: normalizedRequest)
+        case let path where path.hasPrefix("/jobs/"):
             return await jobs.response(to: normalizedRequest)
         case let path where path.hasPrefix("/backups/") && path.hasSuffix("/download"):
             return await downloads.response(to: normalizedRequest)

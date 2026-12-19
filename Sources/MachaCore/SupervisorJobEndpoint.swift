@@ -11,9 +11,13 @@ struct SupervisorJobEndpoint: Sendable {
         }
         do {
             let current = try await jobs.currentReported()
+            let ignoreConditions = try await jobs.currentIgnoreConditions()
             return SupervisorHTTPResponse(
                 status: 200, contentType: "application/json",
-                body: try Self.encode(JobsResponse(data: JobsInfo(jobs: current.map(Representation.init))))
+                body: try Self.encode(JobsResponse(data: JobsInfo(
+                    ignore_conditions: ignoreConditions,
+                    jobs: current.map(Representation.init)
+                )))
             )
         } catch {
             NSLog("macha: unable to read Supervisor jobs")
@@ -21,11 +25,74 @@ struct SupervisorJobEndpoint: Sendable {
         }
     }
 
+    func options(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+        guard request.method == "POST" else { return .error(405, "Method not allowed") }
+        guard request.target == "/jobs/options", request.range == nil, request.upload == nil,
+              let value = try? JSONSerialization.jsonObject(with: request.body),
+              let object = value as? [String: Any],
+              object.keys.allSatisfy({ $0 == "ignore_conditions" }) else {
+            return .error(400, "Unsupported job options")
+        }
+        if let rawConditions = object["ignore_conditions"] {
+            guard let conditions = rawConditions as? [String] else {
+                return .error(400, "Invalid ignore_conditions")
+            }
+            do {
+                try await jobs.setIgnoreConditions(conditions)
+            } catch SupervisorJobError.invalidCondition {
+                return .error(400, "Unsupported job condition")
+            } catch {
+                NSLog("macha: unable to persist Supervisor job options")
+                return .error(500, "Unable to update job options")
+            }
+        }
+        return SupervisorHTTPResponse(status: 200, contentType: "application/json",
+                                      body: Data(#"{"result":"ok","data":{}}"#.utf8))
+    }
+
+    func reset(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+        guard request.method == "POST" else { return .error(405, "Method not allowed") }
+        let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
+        guard request.target == "/jobs/reset", request.range == nil, request.upload == nil,
+              request.body.isEmpty || emptyObject else {
+            return .error(400, "Invalid jobs reset request")
+        }
+        do {
+            try await jobs.resetOptions()
+            return SupervisorHTTPResponse(status: 200, contentType: "application/json",
+                                          body: Data(#"{"result":"ok","data":{}}"#.utf8))
+        } catch {
+            NSLog("macha: unable to reset Supervisor job options")
+            return .error(500, "Unable to reset job options")
+        }
+    }
+
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
-        guard request.method == "GET" else { return .error(405, "Method not allowed") }
+        guard request.method == "GET" || request.method == "DELETE" else {
+            return .error(405, "Method not allowed")
+        }
         guard request.target.hasPrefix("/jobs/"),
               let id = Self.identifier(String(request.target.dropFirst("/jobs/".count))) else {
             return .error(404, "Job not found")
+        }
+        if request.method == "DELETE" {
+            let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
+            guard request.range == nil, request.upload == nil,
+                  request.body.isEmpty || emptyObject else {
+                return .error(400, "Invalid job delete request")
+            }
+            do {
+                guard try await jobs.remove(id) else {
+                    return .error(404, "Job not found")
+                }
+                return SupervisorHTTPResponse(status: 200, contentType: "application/json",
+                                              body: Data(#"{"result":"ok","data":{}}"#.utf8))
+            } catch SupervisorJobError.jobRunning {
+                return .error(400, "Cannot remove a running job")
+            } catch {
+                NSLog("macha: unable to remove Supervisor job")
+                return .error(500, "Unable to remove job")
+            }
         }
         do {
             guard let job = try await jobs.reported(id) else {
@@ -74,7 +141,7 @@ struct SupervisorJobEndpoint: Sendable {
     }
 
     private struct JobsInfo: Encodable {
-        let ignore_conditions: [String] = []
+        let ignore_conditions: [String]
         let jobs: [Representation]
     }
 

@@ -27,11 +27,7 @@ struct SupervisorBackupDownloadEndpoint: Sendable {
             if let value = items.first?.value, let location = SupervisorBackupLocation(rawValue: value) {
                 handle = try await storage.open(slug: slug, location: location)
             } else {
-                do {
-                    handle = try await storage.open(slug: slug, location: .local)
-                } catch let error as POSIXError where error.code == .ENOENT {
-                    handle = try await storage.open(slug: slug, location: .cloud)
-                }
+                handle = try await storage.openFirstAvailable(slug: slug)
             }
             let stream = AsyncThrowingStream<Data, any Error>(unfolding: {
                 guard let data = try handle.read(upToCount: 64 * 1024), !data.isEmpty else {

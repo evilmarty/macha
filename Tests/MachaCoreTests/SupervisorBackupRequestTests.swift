@@ -115,11 +115,21 @@ final class SupervisorBackupRequestTests: XCTestCase {
         XCTAssertTrue(full.background)
     }
 
+    func testDecodesMultipleLocationsIncludingMounts() throws {
+        let json = """
+        {"name":"Multi","homeassistant":true,"location":[".local",".cloud_backup","nas_backup"]}
+        """
+        let request = try JSONDecoder().decode(SupervisorBackupRequest.self, from: Data(json.utf8))
+        XCTAssertEqual(request.locations, [.local, .cloud, .mount("nas_backup")])
+        XCTAssertTrue(request.locationExplicit)
+    }
+
     func testRejectsUnsupportedScopesAndUnrecognizedFields() throws {
         for extra in [
             #""folders":["ssl","bogus"]"#,
             #""folders":["ssl"],"addons":["../bad"]"#,
-            #""folders":["ssl"],"location":[".local",".cloud_backup"]"#,
+            #""folders":["ssl"],"location":[".invalid"]"#,
+            #""folders":["ssl"],"location":["bad/mount"]"#,
             #""folders":["ssl"],"unknown":true"#
         ] {
             let json = """

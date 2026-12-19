@@ -70,7 +70,14 @@ struct SupervisorBackupListingEndpoint: Sendable {
 
         func build(version: SupervisorAPIVersion) -> Representation {
             let appsKey = version == .v2 ? "apps" : "addons"
-            let orderedLocations: [Any] = [SupervisorBackupLocation.local, .cloud]
+            let mountLocations = locations
+                .compactMap { location -> String? in
+                    if case .mount(let name) = location { return name }
+                    return nil
+                }
+                .sorted()
+                .map { SupervisorBackupLocation.mount($0) }
+            let orderedLocations: [Any] = ([SupervisorBackupLocation.local] + mountLocations + [.cloud])
                 .filter { locations.contains($0) }
                 .map { Self.apiLocation($0) }
             let sizeMB = (Double(primarySize) / 1_048_576 * 100).rounded() / 100
@@ -118,6 +125,7 @@ struct SupervisorBackupListingEndpoint: Sendable {
             switch location {
             case .local: NSNull()
             case .cloud: location.rawValue
+            case .mount(let name): name
             }
         }
     }

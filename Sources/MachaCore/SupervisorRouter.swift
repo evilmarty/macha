@@ -32,6 +32,7 @@ struct SupervisorRouter: Sendable {
     let uploadBackup: SupervisorBackupUploadEndpoint?
     let deleteBackup: SupervisorBackupDeleteEndpoint?
     let backupLifecycle: SupervisorBackupLifecycleEndpoint?
+    let mounts: SupervisorMountsEndpoint?
 
     init(logs: SupervisorLogEndpoint, jobs: SupervisorJobEndpoint,
          downloads: SupervisorBackupDownloadEndpoint, status: SupervisorStatusEndpoint? = nil,
@@ -55,7 +56,8 @@ struct SupervisorRouter: Sendable {
          restoreBackup: SupervisorBackupRestoreEndpoint? = nil,
          uploadBackup: SupervisorBackupUploadEndpoint? = nil,
          deleteBackup: SupervisorBackupDeleteEndpoint? = nil,
-         backupLifecycle: SupervisorBackupLifecycleEndpoint? = nil) {
+         backupLifecycle: SupervisorBackupLifecycleEndpoint? = nil,
+         mounts: SupervisorMountsEndpoint? = nil) {
         self.logs = logs
         self.jobs = jobs
         self.downloads = downloads
@@ -82,6 +84,7 @@ struct SupervisorRouter: Sendable {
         self.uploadBackup = uploadBackup
         self.deleteBackup = deleteBackup
         self.backupLifecycle = backupLifecycle
+        self.mounts = mounts
     }
 
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
@@ -162,6 +165,14 @@ struct SupervisorRouter: Sendable {
             normalizedPath == "/store" || normalizedPath.hasPrefix("/store/") {
             guard let apps else { return .error(503, "Supervisor operation is not available") }
             return await apps.response(to: normalizedRequest, version: version)
+        }
+        if normalizedPath == "/mounts" || normalizedPath.hasPrefix("/mounts/") {
+            if let mounts {
+                return await mounts.response(to: normalizedRequest)
+            }
+            if normalizedPath != "/mounts" {
+                return .error(503, "Supervisor operation is not available")
+            }
         }
         if normalizedPath == "/services" || normalizedPath.hasPrefix("/services/") {
             guard let services else { return .error(503, "Supervisor operation is not available") }

@@ -9,9 +9,22 @@ enum SupervisorBackupRequestError: Error {
     case unsupported
 }
 
-enum SupervisorBackupLocation: String, Codable, Sendable {
-    case local = ".local"
-    case cloud = ".cloud_backup"
+enum SupervisorBackupLocation: Hashable, Codable, Sendable {
+    case local
+    case cloud
+    case mount(String)
+
+    var rawValue: String {
+        switch self {
+        case .local: ".local"
+        case .cloud: ".cloud_backup"
+        case .mount(let name): name
+        }
+    }
+
+    init?(rawValue: String) {
+        self.init(apiValue: rawValue)
+    }
 
     init?(apiValue: String?) {
         switch apiValue {
@@ -19,9 +32,29 @@ enum SupervisorBackupLocation: String, Codable, Sendable {
             self = .local
         case ".cloud_backup":
             self = .cloud
+        case let name? where SupervisorMount.validName(name):
+            self = .mount(name)
         default:
             return nil
         }
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .local
+            return
+        }
+        let raw = try container.decode(String.self)
+        guard let location = SupervisorBackupLocation(apiValue: raw) else {
+            throw SupervisorBackupRequestError.unsupported
+        }
+        self = location
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 
     static func decodeSingleIfPresent<K: CodingKey>(
@@ -143,6 +176,7 @@ struct SupervisorBackupRequest: Decodable, Sendable {
     let addons: [String]
     let background: Bool
     let locations: [SupervisorBackupLocation]
+    let locationExplicit: Bool
     let extra: [String: SupervisorBackupExtraValue]
     let filename: String?
 
@@ -159,6 +193,7 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         addons: [String] = [],
         background: Bool = false,
         locations: [SupervisorBackupLocation] = [.local],
+        locationExplicit: Bool = false,
         extra: [String: SupervisorBackupExtraValue] = [:],
         filename: String? = nil
     ) {
@@ -172,6 +207,7 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         self.addons = addons
         self.background = background
         self.locations = locations
+        self.locationExplicit = locationExplicit
         self.extra = extra
         self.filename = filename
     }
@@ -253,9 +289,11 @@ struct SupervisorBackupRequest: Decodable, Sendable {
             folders = parsedFolders
             addons = parsedAddons
         }
-        let locations = try SupervisorBackupLocation.decodeListIfPresent(from: values, forKey: .location) ?? [.local]
-        guard locations.count == 1, let location = locations.first else {
-            throw SupervisorBackupRequestError.unsupported
+        let parsedLocations = try SupervisorBackupLocation.decodeListIfPresent(from: values, forKey: .location)
+        let locations = parsedLocations ?? [.local]
+        let locationExplicit = parsedLocations != nil
+        guard !locations.isEmpty else {
+            throw SupervisorBackupRequestError.invalid
         }
         self.type = backupType
         self.name = name
@@ -266,7 +304,8 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         self.folders = folders
         self.addons = addons
         self.background = background
-        self.locations = [location]
+        self.locations = locations
+        self.locationExplicit = locationExplicit
         self.extra = try values.decodeIfPresent([String: SupervisorBackupExtraValue].self, forKey: .extra) ?? [:]
         self.filename = try values.decodeIfPresent(String.self, forKey: .filename)
     }

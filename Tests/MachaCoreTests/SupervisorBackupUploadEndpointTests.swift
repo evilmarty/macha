@@ -77,8 +77,8 @@ final class SupervisorBackupUploadEndpointTests: XCTestCase {
             XCTFail("Invalid request reached importer")
             return "abcd1234"
         }
-        for path in ["/backups/new/upload?location=unsupported",
-                     "/backups/new/upload?location=.local&location=unsupported",
+        for path in ["/backups/new/upload?location=.unsupported",
+                     "/backups/new/upload?location=.local&location=bad-mount!",
                      "/backups/new/upload?filename=..%2Fsecret.tar",
                      "/backups/new/upload?filename=foo%5Cbar.tar",
                      "/backups/new/upload?filename=fixture.zip",

@@ -71,8 +71,17 @@ actor SupervisorBackupCoordinator {
             resolvedAddons: archiveAddons,
             repositories: snapshot.repositories
         )
+        let targetLocations: [SupervisorBackupLocation]
+        if options.locationExplicit {
+            targetLocations = options.locations
+        } else {
+            targetLocations = [await storage.defaultBackupLocation()]
+        }
         return try await startBackup(
-            slug: slug, storage: storage, location: options.locations[0], background: options.background,
+            slug: slug, storage: storage,
+            location: targetLocations[0],
+            additionalLocations: Array(targetLocations.dropFirst()),
+            background: options.background,
             core: core, coreSocket: coreSocket,
             image: image, config: config, ssl: ssl, folders: folders,
             addonDescriptors: snapshot.descriptors, apps: apps,
@@ -84,6 +93,7 @@ actor SupervisorBackupCoordinator {
 
     func startBackup(
         slug: String, storage: SupervisorBackupStorage, location: SupervisorBackupLocation = .local,
+        additionalLocations: [SupervisorBackupLocation] = [],
         background: Bool = true,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         coreSocket: URL,
@@ -126,6 +136,12 @@ actor SupervisorBackupCoordinator {
                     archiveRequest: archiveRequest,
                     validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
                 )
+                if !additionalLocations.isEmpty {
+                    try await storage.copyBackup(
+                        slug: slug, from: location, to: additionalLocations,
+                        maxArchiveBytes: maxArchiveBytes
+                    )
+                }
             } catch {
                 if let apps, !stoppedApps.isEmpty {
                     await apps.restartAppsAfterBackup(stoppedApps)

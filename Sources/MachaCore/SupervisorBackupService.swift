@@ -30,6 +30,7 @@ struct SupervisorBackupService: Sendable {
         network: SupervisorNetworkEndpoint? = nil,
         hardware: SupervisorHardwareEndpoint? = nil,
         platformPlugins: SupervisorPlatformPluginsEndpoint? = nil,
+        mounts: SupervisorMountsEndpoint? = nil,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         coreSocket: URL,
         image: Image, directory: URL, config: URL, limits: Limits,
@@ -124,7 +125,8 @@ struct SupervisorBackupService: Sendable {
             deleteBackup: SupervisorBackupDeleteEndpoint { slug, locations in
                 try await remover.remove(slug: slug, locations: locations)
             },
-            backupLifecycle: SupervisorBackupLifecycleEndpoint(storage: storage, freeze: freezeController)
+            backupLifecycle: SupervisorBackupLifecycleEndpoint(storage: storage, freeze: freezeController),
+            mounts: mounts
         )
         apps.setPreUpdateBackup { slug, version in
             let backupSlug = String(UUID().uuidString.lowercased().prefix(8))

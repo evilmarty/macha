@@ -74,6 +74,7 @@ actor SupervisorBackupStorage {
     private let workURL: URL
     private var uploadsInFlight: Set<UUID> = []
     private var configuredDaysUntilStale: Int
+    private var mounts: SupervisorMountsEndpoint?
 
     // The caller must durably create this private directory first.
     init(directory: URL) throws {
@@ -148,8 +149,21 @@ actor SupervisorBackupStorage {
         configuredDaysUntilStale = days
     }
 
-    func reload() throws {
-        _ = try metadataSnapshot(slug: nil)
+    func attachMounts(_ mounts: SupervisorMountsEndpoint) {
+        self.mounts = mounts
+    }
+
+    func defaultBackupLocation() async -> SupervisorBackupLocation {
+        guard let mounts,
+              let name = await mounts.currentDefaultBackupMount(),
+              await mounts.backupMountURL(named: name) != nil else {
+            return .local
+        }
+        return .mount(name)
+    }
+
+    func reload() async throws {
+        _ = try await metadataSnapshot(slug: nil)
     }
 
     func createWorkspace(job: UUID, slug: String, location: SupervisorBackupLocation = .local) throws -> URL {
@@ -185,12 +199,13 @@ actor SupervisorBackupStorage {
 
     // Archive validation and the archive guest shutdown must complete first.
     // Any failure here leaves the running job for explicit reconciliation.
-    func publish(job: UUID, slug: String, location: SupervisorBackupLocation = .local) throws {
+    func publish(job: UUID, slug: String, location: SupervisorBackupLocation = .local) async throws {
         guard !uploadsInFlight.contains(job) else { throw SupervisorBackupStorageError.inUse }
         try Self.checkSlug(slug)
         let workspace = try Self.openChild(Self.jobName(job), parent: workFD)
         defer { close(workspace) }
-        guard try Self.readManifest(directory: workspace).matches(job: job, slug: slug, location: location) else {
+        let manifest = try Self.readManifest(directory: workspace)
+        guard manifest.matches(job: job, slug: slug, location: location) else {
             throw SupervisorBackupStorageError.invalidManifest
         }
         let output = try Self.openChild("output", parent: workspace)
@@ -203,6 +218,18 @@ actor SupervisorBackupStorage {
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
               info.st_mode & 0o077 == 0, info.st_nlink == 1, info.st_size > 0 else {
             throw SupervisorBackupStorageError.invalidArchive
+        }
+        if case .mount(let mountName) = location {
+            let mountURL = try await mountDirectoryURL(named: mountName)
+            let sourceHandle = FileHandle(fileDescriptor: dup(archive), closeOnDealloc: true)
+            try Self.publishStreamToMount(
+                sourceHandle: sourceHandle, slug: slug,
+                metadata: manifest.metadata, mountURL: mountURL
+            )
+            guard unlinkat(output, "archive.tar", 0) == 0, fsync(output) == 0 else {
+                throw SupervisorBackupStorageError.uncertainPublication
+            }
+            return
         }
         let destination = directory(for: location)
         guard try !Self.names(in: destination).contains(where: {
@@ -221,7 +248,7 @@ actor SupervisorBackupStorage {
     }
 
     // Call only after reconciling Core's hooks and stopping the job's guests.
-    func recover(job: UUID) throws -> Recovery {
+    func recover(job: UUID) async throws -> Recovery {
         guard !uploadsInFlight.contains(job) else { throw SupervisorBackupStorageError.inUse }
         let workspace = try Self.openChild(Self.jobName(job), parent: workFD)
         defer { close(workspace) }
@@ -231,7 +258,15 @@ actor SupervisorBackupStorage {
         }
 
         try Self.checkSlug(manifest.slug)
-        let destination = directory(for: manifest.location ?? .local)
+        let location = manifest.location ?? .local
+        if case .mount(let mountName) = location {
+            guard let mountURL = try? await mountDirectoryURL(named: mountName) else {
+                return .unpublished
+            }
+            let target = mountURL.appendingPathComponent("\(manifest.slug).tar")
+            return FileManager.default.fileExists(atPath: target.path) ? .published(manifest.slug) : .unpublished
+        }
+        let destination = directory(for: location)
         let output = try Self.openChild("output", parent: workspace)
         defer { close(output) }
         let name = Self.archiveName(slug: manifest.slug, job: job)
@@ -260,11 +295,11 @@ actor SupervisorBackupStorage {
 
     // A job can be interrupted before its workspace is created. Do not
     // classify a missing workspace as harmless if its archive still exists.
-    func recoverIfPresent(job: UUID) throws -> Recovery? {
+    func recoverIfPresent(job: UUID) async throws -> Recovery? {
         var entry = stat()
         if fstatat(workFD, Self.jobName(job), &entry, AT_SYMLINK_NOFOLLOW) == 0 {
             guard entry.st_mode & S_IFMT == S_IFDIR else { throw SupervisorBackupStorageError.invalidManifest }
-            return try recover(job: job)
+            return try await recover(job: job)
         }
         guard errno == ENOENT else { throw Self.posixError() }
         let suffix = "-\(job.uuidString.lowercased()).tar"
@@ -276,14 +311,14 @@ actor SupervisorBackupStorage {
         return nil
     }
 
-    func validateRecoveredPublication(job: UUID, slug: String) throws {
+    func validateRecoveredPublication(job: UUID, slug: String) async throws {
         let workspace = try Self.openChild(Self.jobName(job), parent: workFD)
         defer { close(workspace) }
         let manifest = try Self.readManifest(directory: workspace)
         guard manifest.version == 1, manifest.job == job, manifest.slug == slug else {
             throw SupervisorBackupStorageError.invalidManifest
         }
-        _ = try metadata(slug: slug, location: manifest.location ?? .local)
+        _ = try await metadata(slug: slug, location: manifest.location ?? .local)
     }
 
     // The caller must validate the staged archive before publication.
@@ -299,7 +334,7 @@ actor SupervisorBackupStorage {
 
     func stageStoredArchive(job: UUID, slug: String, location: SupervisorBackupLocation,
                             maxArchiveBytes: UInt64) async throws {
-        let reader = try open(slug: slug, location: location)
+        let reader = try await open(slug: slug, location: location)
         defer {
             do { try reader.close() }
             catch { NSLog("macha: unable to close Supervisor backup reader") }
@@ -403,23 +438,76 @@ actor SupervisorBackupStorage {
             worker.cancel()
         }
         guard seal == inspection.seal else { throw SupervisorRestorePipeline.Error.changedArchive }
-        let otherLocation: SupervisorBackupLocation = location == .local ? .cloud : .local
-        do {
-            let existing = try metadata(slug: inspection.metadata.slug, location: otherLocation)
-            guard try SupervisorBackupMetadata.compatible(existing.document, inspection.document) else {
-                throw SupervisorBackupStorageError.invalidArchive
+        let existingLocations = await allKnownLocations()
+        for otherLocation in existingLocations where otherLocation != location {
+            do {
+                let existing = try await metadata(slug: inspection.metadata.slug, location: otherLocation)
+                guard try SupervisorBackupMetadata.compatible(existing.document, inspection.document) else {
+                    throw SupervisorBackupStorageError.invalidArchive
+                }
+            } catch let error as POSIXError where error.code == .ENOENT {
+                // This backup has not been published in the other location.
             }
-        } catch let error as POSIXError where error.code == .ENOENT {
-            // This backup has not been published in the other location.
         }
         let manifest = Manifest(job: job, slug: inspection.metadata.slug, location: location,
                                 metadata: inspection.document, archiveSize: Int64(seal.size))
         try Self.replaceManifest(manifest, directory: workspace)
         uploadsInFlight.remove(job)
-        try publish(job: job, slug: inspection.metadata.slug, location: location)
+        try await publish(job: job, slug: inspection.metadata.slug, location: location)
     }
 
-    func metadata(slug: String, location: SupervisorBackupLocation) throws -> (document: Data, size: Int64) {
+    func copyBackup(
+        slug: String, from source: SupervisorBackupLocation,
+        to destinations: [SupervisorBackupLocation], maxArchiveBytes: UInt64
+    ) async throws {
+        try Self.checkSlug(slug)
+        let sourceMeta = try await metadata(slug: slug, location: source)
+        for destination in destinations where destination != source {
+            if case .mount(let mountName) = destination {
+                let mountURL = try await mountDirectoryURL(named: mountName)
+                let reader = try await open(slug: slug, location: source)
+                defer { try? reader.close() }
+                try Self.publishStreamToMount(
+                    sourceHandle: reader, slug: slug,
+                    metadata: sourceMeta.document, mountURL: mountURL
+                )
+            } else {
+                let jobID = UUID()
+                _ = try createWorkspace(job: jobID, slug: slug, location: destination)
+                do {
+                    let reader = try await open(slug: slug, location: source)
+                    defer { try? reader.close() }
+                    try await stage(job: jobID, slug: slug, location: destination,
+                                    reader: reader, maxArchiveBytes: maxArchiveBytes)
+                    let workspace = try Self.openChild(Self.jobName(jobID), parent: workFD)
+                    defer { close(workspace) }
+                    let manifest = Manifest(
+                        job: jobID, slug: slug, location: destination,
+                        metadata: sourceMeta.document, archiveSize: sourceMeta.size
+                    )
+                    try Self.replaceManifest(manifest, directory: workspace)
+                    try await publish(job: jobID, slug: slug, location: destination)
+                } catch {
+                    try? await discardWorkspaceIfPresent(job: jobID)
+                    throw error
+                }
+            }
+        }
+    }
+
+    func metadata(slug: String, location: SupervisorBackupLocation) async throws -> (document: Data, size: Int64) {
+        if case .mount(let mountName) = location {
+            try Self.checkSlug(slug)
+            let mountURL = try await mountDirectoryURL(named: mountName)
+            let archiveURL = mountURL.appendingPathComponent("\(slug).tar")
+            let attrs = try Self.statRegularFile(at: archiveURL)
+            let sidecarURL = mountURL.appendingPathComponent(Self.mountMetadataFilename(slug: slug))
+            guard let document = try? Data(contentsOf: sidecarURL),
+                  (try? JSONDecoder().decode(SupervisorBackupMetadata.self, from: document).slug) == slug else {
+                throw SupervisorBackupStorageError.invalidManifest
+            }
+            return (document, attrs.st_size)
+        }
         let directory = directory(for: location)
         let name = try archiveName(slug: slug, directory: directory)
         let jobText = String(name.dropLast(4).dropFirst(9))
@@ -440,29 +528,41 @@ actor SupervisorBackupStorage {
         return (metadata, size)
     }
 
-    func metadataSnapshot(slug: String?) throws -> [MetadataEntry] {
+    func metadataSnapshot(slug: String?) async throws -> [MetadataEntry] {
         var result: [MetadataEntry] = []
-        for location in [SupervisorBackupLocation.local, .cloud] {
-            for id in try slugs(location: location) where slug == nil || slug == id {
-                let entry = try metadata(slug: id, location: location)
-                result.append(MetadataEntry(location: location, document: entry.document, size: entry.size))
+        for location in await allKnownLocations() {
+            let ids: [String]
+            do {
+                ids = try await slugs(location: location)
+            } catch {
+                if case .mount = location { continue }
+                throw error
+            }
+            for id in ids where slug == nil || slug == id {
+                do {
+                    let entry = try await metadata(slug: id, location: location)
+                    result.append(MetadataEntry(location: location, document: entry.document, size: entry.size))
+                } catch {
+                    if case .mount = location { continue }
+                    throw error
+                }
             }
         }
         return result
     }
 
     // Discard only an unpublished job workspace after every writer has stopped.
-    func discardWorkspaceIfPresent(job: UUID) throws {
+    func discardWorkspaceIfPresent(job: UUID) async throws {
         var entry = stat()
         if fstatat(workFD, Self.jobName(job), &entry, AT_SYMLINK_NOFOLLOW) != 0 {
             if errno == ENOENT { return }
             throw Self.posixError()
         }
         guard entry.st_mode & S_IFMT == S_IFDIR else { throw SupervisorBackupStorageError.invalidManifest }
-        try discardWorkspace(job: job)
+        try await discardWorkspace(job: job)
     }
 
-    func discardWorkspace(job: UUID) throws {
+    func discardWorkspace(job: UUID) async throws {
         guard !uploadsInFlight.contains(job) else { throw SupervisorBackupStorageError.inUse }
         let name = Self.jobName(job)
         let workspace = try Self.openChild(name, parent: workFD)
@@ -470,12 +570,22 @@ actor SupervisorBackupStorage {
         let manifest = try Self.readManifest(directory: workspace)
         guard manifest.version == 1, manifest.job == job else { throw SupervisorBackupStorageError.invalidManifest }
         try Self.checkSlug(manifest.slug)
-        let destination = directory(for: manifest.location ?? .local)
-        var published = stat()
-        if fstatat(destination, Self.archiveName(slug: manifest.slug, job: job), &published, AT_SYMLINK_NOFOLLOW) == 0 {
-            throw SupervisorBackupStorageError.uncertainPublication
+        let location = manifest.location ?? .local
+        if case .mount(let mountName) = location {
+            if let mountURL = try? await mountDirectoryURL(named: mountName) {
+                let target = mountURL.appendingPathComponent("\(manifest.slug).tar")
+                if FileManager.default.fileExists(atPath: target.path) {
+                    throw SupervisorBackupStorageError.uncertainPublication
+                }
+            }
+        } else {
+            let destination = directory(for: location)
+            var published = stat()
+            if fstatat(destination, Self.archiveName(slug: manifest.slug, job: job), &published, AT_SYMLINK_NOFOLLOW) == 0 {
+                throw SupervisorBackupStorageError.uncertainPublication
+            }
+            guard errno == ENOENT else { throw Self.posixError() }
         }
-        guard errno == ENOENT else { throw Self.posixError() }
         guard Set(try Self.names(in: workspace)) == Set(["manifest.plist", "output"]) else {
             throw SupervisorBackupStorageError.invalidManifest
         }
@@ -530,14 +640,14 @@ actor SupervisorBackupStorage {
         guard fsync(directory) == 0 else { throw SupervisorBackupStorageError.uncertainPublication }
     }
 
-    func localSlugs() throws -> [String] {
-        try slugs(location: .local)
+    func localSlugs() async throws -> [String] {
+        try await slugs(location: .local)
     }
 
     // The caller must hold the lifecycle permit so no backup job or transfer
     // can race retention. Local backups are never subject to this policy.
-    func expireCloudBackups(olderThan cutoff: Date) throws {
-        for slug in try slugs(location: .cloud) {
+    func expireCloudBackups(olderThan cutoff: Date) async throws {
+        for slug in try await slugs(location: .cloud) {
             let name = try archiveName(slug: slug, directory: cloudFD)
             let fd = try Self.openArchive(name, directory: cloudFD)
             var info = stat()
@@ -550,12 +660,26 @@ actor SupervisorBackupStorage {
                 Double(info.st_birthtimespec.tv_sec) + Double(info.st_birthtimespec.tv_nsec) / 1_000_000_000
             )
             guard Date(timeIntervalSince1970: newest) < cutoff else { continue }
-            _ = try metadata(slug: slug, location: .cloud)
-            try delete(slug: slug, locations: [.cloud])
+            _ = try await metadata(slug: slug, location: .cloud)
+            try await delete(slug: slug, locations: [.cloud])
         }
     }
 
-    func slugs(location: SupervisorBackupLocation) throws -> [String] {
+    func slugs(location: SupervisorBackupLocation) async throws -> [String] {
+        if case .mount(let mountName) = location {
+            let mountURL = try await mountDirectoryURL(named: mountName)
+            let items = try FileManager.default.contentsOfDirectory(atPath: mountURL.path)
+            var result: Set<String> = []
+            for item in items where item.hasSuffix(".tar") && !item.hasPrefix(".") {
+                let candidate = String(item.dropLast(4))
+                guard candidate.utf8.count == 8,
+                      candidate.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                    continue
+                }
+                result.insert(candidate)
+            }
+            return result.sorted()
+        }
         let fd = directory(for: location)
         var result: Set<String> = []
         for name in try Self.names(in: fd) {
@@ -574,22 +698,55 @@ actor SupervisorBackupStorage {
     }
 
     // The returned handle remains readable if the archive is subsequently deleted.
-    func openLocal(slug: String) throws -> FileHandle {
-        try open(slug: slug, location: .local)
+    func openLocal(slug: String) async throws -> FileHandle {
+        try await open(slug: slug, location: .local)
     }
 
-    func open(slug: String, location: SupervisorBackupLocation) throws -> FileHandle {
+    func openFirstAvailable(slug: String) async throws -> FileHandle {
+        for location in await allKnownLocations() {
+            do {
+                return try await open(slug: slug, location: location)
+            } catch let error as POSIXError where error.code == .ENOENT {
+                continue
+            }
+        }
+        throw POSIXError(.ENOENT)
+    }
+
+    func open(slug: String, location: SupervisorBackupLocation) async throws -> FileHandle {
+        if case .mount(let mountName) = location {
+            try Self.checkSlug(slug)
+            let mountURL = try await mountDirectoryURL(named: mountName)
+            let target = mountURL.appendingPathComponent("\(slug).tar")
+            let fd = Darwin.open(target.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else { throw Self.posixError() }
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else {
+                close(fd)
+                throw SupervisorBackupStorageError.invalidArchive
+            }
+            return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        }
         let fd = directory(for: location)
         let name = try archiveName(slug: slug, directory: fd)
         return FileHandle(fileDescriptor: try Self.openArchive(name, directory: fd), closeOnDealloc: true)
     }
 
     // The caller must serialize deletion with publication and job recovery.
-    func deleteLocal(slug: String) throws {
-        try delete(slug: slug, location: .local)
+    func deleteLocal(slug: String) async throws {
+        try await delete(slug: slug, location: .local)
     }
 
-    func delete(slug: String, location: SupervisorBackupLocation) throws {
+    func delete(slug: String, location: SupervisorBackupLocation) async throws {
+        if case .mount(let mountName) = location {
+            try Self.checkSlug(slug)
+            let mountURL = try await mountDirectoryURL(named: mountName)
+            let target = mountURL.appendingPathComponent("\(slug).tar")
+            guard unlink(target.path) == 0 else { throw Self.posixError() }
+            let sidecar = mountURL.appendingPathComponent(Self.mountMetadataFilename(slug: slug))
+            _ = unlink(sidecar.path)
+            return
+        }
         let directory = directory(for: location)
         let name = try archiveName(slug: slug, directory: directory)
         let fd = try Self.openArchive(name, directory: directory)
@@ -609,12 +766,21 @@ actor SupervisorBackupStorage {
     }
 
     // The caller must hold the shared job slot for the entire operation.
-    func delete(slug: String, locations: Set<SupervisorBackupLocation>?) throws {
+    func delete(slug: String, locations: Set<SupervisorBackupLocation>?) async throws {
         try Self.checkSlug(slug)
-        let selected = locations ?? Set([.local, .cloud])
+        let known = await allKnownLocations()
+        let selected = locations ?? Set(known)
         guard !selected.isEmpty else { throw SupervisorBackupStorageError.invalidName }
-        var existing: [(SupervisorBackupLocation, UUID)] = []
-        for location in [SupervisorBackupLocation.local, .cloud] where selected.contains(location) {
+        var existing: [(SupervisorBackupLocation, UUID?)] = []
+        for location in known where selected.contains(location) {
+            if case .mount(let mountName) = location {
+                guard let mountURL = try? await mountDirectoryURL(named: mountName) else { continue }
+                let target = mountURL.appendingPathComponent("\(slug).tar")
+                if FileManager.default.fileExists(atPath: target.path) {
+                    existing.append((location, nil))
+                }
+                continue
+            }
             let directory = directory(for: location)
             let name: String
             do {
@@ -632,9 +798,11 @@ actor SupervisorBackupStorage {
         var deleted = false
         do {
             for (location, job) in existing {
-                try delete(slug: slug, location: location)
+                try await delete(slug: slug, location: location)
                 deleted = true
-                try discardWorkspace(job: job)
+                if let job {
+                    try await discardWorkspace(job: job)
+                }
             }
         } catch {
             if deleted { throw SupervisorBackupStorageError.uncertainDeletion }
@@ -642,10 +810,79 @@ actor SupervisorBackupStorage {
         }
     }
 
+    private func allKnownLocations() async -> [SupervisorBackupLocation] {
+        let activeMounts = (await mounts?.activeBackupMounts() ?? []).map { SupervisorBackupLocation.mount($0.name) }
+        return [.local] + activeMounts + [.cloud]
+    }
+
+    private func mountDirectoryURL(named name: String) async throws -> URL {
+        guard let mounts, let url = await mounts.backupMountURL(named: name) else {
+            throw POSIXError(.ENOENT)
+        }
+        return url
+    }
+
+    private static func mountMetadataFilename(slug: String) -> String {
+        ".macha-meta-\(slug).json"
+    }
+
+    private static func statRegularFile(at url: URL) throws -> stat {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { throw posixError() }
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else {
+            throw SupervisorBackupStorageError.invalidArchive
+        }
+        return info
+    }
+
+    private static func publishStreamToMount(
+        sourceHandle: FileHandle, slug: String, metadata: Data?, mountURL: URL
+    ) throws {
+        let finalURL = mountURL.appendingPathComponent("\(slug).tar")
+        if FileManager.default.fileExists(atPath: finalURL.path) {
+            throw POSIXError(.EEXIST)
+        }
+        let tempName = ".staging-\(UUID().uuidString.lowercased()).tar"
+        let tempURL = mountURL.appendingPathComponent(tempName)
+        let destFD = Darwin.open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+        guard destFD >= 0 else { throw posixError() }
+        do {
+            while let chunk = try sourceHandle.read(upToCount: 64 * 1024), !chunk.isEmpty {
+                try chunk.withUnsafeBytes { bytes in
+                    var offset = 0
+                    while offset < bytes.count {
+                        let written = Darwin.write(destFD, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                        if written < 0 && errno == EINTR { continue }
+                        guard written > 0 else { throw written == 0 ? POSIXError(.EIO) : posixError() }
+                        offset += written
+                    }
+                }
+            }
+            _ = fsync(destFD)
+            close(destFD)
+        } catch {
+            close(destFD)
+            _ = unlink(tempURL.path)
+            throw error
+        }
+        guard rename(tempURL.path, finalURL.path) == 0 else {
+            let error = posixError()
+            _ = unlink(tempURL.path)
+            throw error
+        }
+        if let metadata {
+            let metaTemp = mountURL.appendingPathComponent(".meta-\(UUID().uuidString.lowercased()).tmp")
+            let metaFinal = mountURL.appendingPathComponent(mountMetadataFilename(slug: slug))
+            try metadata.write(to: metaTemp, options: .atomic)
+            _ = rename(metaTemp.path, metaFinal.path)
+        }
+    }
+
     private func directory(for location: SupervisorBackupLocation) -> Int32 {
         switch location {
         case .local: localFD
         case .cloud: cloudFD
+        case .mount: preconditionFailure("Mount locations use URL-based cross-filesystem I/O")
         }
     }
 

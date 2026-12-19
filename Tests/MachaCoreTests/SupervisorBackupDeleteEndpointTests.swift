@@ -54,8 +54,8 @@ final class SupervisorBackupDeleteEndpointTests: XCTestCase {
             XCTFail("Invalid request reached deletion")
         }
         for body in [
-            #"{"location":["unavailable"]}"#,
-            #"{"location":"unavailable"}"#,
+            #"{"location":[".invalid"]}"#,
+            #"{"location":"bad/name"}"#,
             #"{"location":[]}"#,
             #"{"unknown":true}"#
         ] {

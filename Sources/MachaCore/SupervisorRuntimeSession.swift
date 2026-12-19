@@ -184,6 +184,8 @@ actor SupervisorRuntimeSession {
             )
             await ingress.attach(appRuntime)
             await apps.attach(runtime: appRuntime, jobs: appJobs, logs: appLogs, ingress: ingress,
+                              sharedDirectory: directory,
+                              isPwnedEnabled: { await security.isPwnedEnabled() },
                               notifyPanel: { slug, enabled in
                 let request = SupervisorHTTPRequest(method: enabled ? "POST" : "DELETE",
                                                     target: "/api/hassio_push/panel/\(slug)", range: nil,

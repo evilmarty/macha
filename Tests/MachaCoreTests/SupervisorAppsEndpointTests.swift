@@ -1407,6 +1407,163 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         try await runtime.suspend()
     }
 
+    func testOptionsSecretsPwnedValidationAndTranslations() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let sharedDir = directory.appendingPathComponent("shared", isDirectory: true)
+        let configDir = sharedDir.appendingPathComponent("config", isDirectory: true)
+        let sslDir = sharedDir.appendingPathComponent("ssl", isDirectory: true)
+        try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: sslDir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sharedDir.path)
+        try Data("mqtt_pass: breached-pass\nclean_pass: super-unique-pass\n".utf8)
+            .write(to: configDir.appendingPathComponent("secrets.yaml"))
+
+        let fixture = directory.appendingPathComponent("fixture-options")
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent("optapp/translations"),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try Data("name: Options Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
+        try Data("""
+        name: Options App
+        version: "1.0.0"
+        slug: optapp
+        description: Options test app
+        arch:
+          - aarch64
+        image: ghcr.io/example/optapp
+        options:
+          device_path: /dev/ttyUSB0
+          password: initial
+        schema:
+          device_path: device(subsystem=tty)
+          password: password
+        """.utf8).write(to: fixture.appendingPathComponent("optapp/config.yaml"))
+        try Data("""
+        configuration:
+          device_path:
+            name: Serial Device
+          password:
+            name: Password
+        """.utf8).write(to: fixture.appendingPathComponent("optapp/translations/en.yaml"))
+        try Data(#"{"configuration":{"password":{"name":"Passwort"}}}"#.utf8)
+            .write(to: fixture.appendingPathComponent("optapp/translations/de.json"))
+
+        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("apps")) { arguments in
+            if arguments.first == "clone", let destination = arguments.last {
+                try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
+            }
+        }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData, launch: { _, _ in EndpointAppGuest() },
+            resolve: { _ in "sha256:" + String(repeating: "a", count: 64) }, report: { _ in }
+        )
+        try await runtime.activate()
+        let security = SupervisorSecurityEndpoint(directory: sharedDir)
+        let breachedHash = SupervisorPwnedCheck.sha1Hex("breached-pass")
+        let breachedPrefix = String(breachedHash.prefix(5))
+        let breachedSuffix = String(breachedHash.dropFirst(5))
+        await endpoint.attach(
+            runtime: runtime, jobs: appJobs, logs: logs,
+            sharedDirectory: sharedDir,
+            isPwnedEnabled: { await security.isPwnedEnabled() },
+            pwnedLookup: { prefix in
+                prefix == breachedPrefix ? "\(breachedSuffix):99\r\n" : ""
+            }
+        )
+
+        let addRepo = await endpoint.response(to: request(
+            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/opt"}"#
+        ))
+        XCTAssertEqual(addRepo.status, 200)
+        let reposResponse = await endpoint.response(to: request("/store/repositories"))
+        let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
+        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/opt" }?["slug"] as? String)
+        let slug = "\(repoSlug)_optapp"
+
+        // Uninstalled info exposes translations
+        let uninstalledResp = await endpoint.response(to: request("/addons/\(slug)/info"))
+        let uninstalled = try XCTUnwrap(try data(uninstalledResp)["data"] as? [String: Any])
+        let uninstalledTranslations = try XCTUnwrap(uninstalled["translations"] as? [String: Any])
+        XCTAssertNotNil(uninstalledTranslations["en"])
+        XCTAssertNotNil(uninstalledTranslations["de"])
+
+        let install = await endpoint.response(to: request("/addons/\(slug)/install", method: "POST"))
+        XCTAssertEqual(install.status, 200)
+
+        // Installed info exposes translations and device schema
+        let infoResp = await endpoint.response(to: request("/addons/\(slug)/info"))
+        let info = try XCTUnwrap(try data(infoResp)["data"] as? [String: Any])
+        let translations = try XCTUnwrap(info["translations"] as? [String: Any])
+        let enConfig = try XCTUnwrap((translations["en"] as? [String: Any])?["configuration"] as? [String: Any])
+        XCTAssertEqual((enConfig["device_path"] as? [String: Any])?["name"] as? String, "Serial Device")
+
+        // Save !secret option; /info preserves !secret, selfOptions resolves it
+        let saveSecret = await endpoint.response(to: request(
+            "/addons/\(slug)/options", method: "POST",
+            body: #"{"options":{"device_path":"/dev/ttyACM0","password":"!secret mqtt_pass"}}"#
+        ))
+        XCTAssertEqual(saveSecret.status, 200)
+
+        let afterSaveResp = await endpoint.response(to: request("/addons/\(slug)/info"))
+        let afterSave = try XCTUnwrap(try data(afterSaveResp)["data"] as? [String: Any])
+        let savedOptions = try XCTUnwrap(afterSave["options"] as? [String: Any])
+        XCTAssertEqual(savedOptions["password"] as? String, "!secret mqtt_pass")
+
+        let currentRecord = try await registry.get(slug)
+        let unwrappedRecord = try XCTUnwrap(currentRecord)
+        let selfOptResp = await endpoint.selfOptions(for: unwrappedRecord)
+        let selfOptData = try XCTUnwrap(try data(selfOptResp)["data"] as? [String: Any])
+        XCTAssertEqual(selfOptData["password"] as? String, "breached-pass")
+
+        // Validate saved options detects pwned secret via HIBP
+        let pwnedResp = await endpoint.response(to: request("/addons/\(slug)/options/validate", method: "POST"))
+        let pwnedData = try XCTUnwrap(try data(pwnedResp)["data"] as? [String: Any])
+        XCTAssertEqual(pwnedData["valid"] as? Bool, true)
+        XCTAssertEqual(pwnedData["pwned"] as? Bool, true)
+
+        // Clean secret reports pwned: false
+        let cleanResp = await endpoint.response(to: request(
+            "/addons/\(slug)/options/validate", method: "POST",
+            body: #"{"device_path":"/dev/ttyACM0","password":"!secret clean_pass"}"#
+        ))
+        let cleanData = try XCTUnwrap(try data(cleanResp)["data"] as? [String: Any])
+        XCTAssertEqual(cleanData["valid"] as? Bool, true)
+        XCTAssertEqual(cleanData["pwned"] as? Bool, false)
+
+        // Missing secret reports valid: false
+        let missingResp = await endpoint.response(to: request(
+            "/addons/\(slug)/options/validate", method: "POST",
+            body: #"{"device_path":"/dev/ttyACM0","password":"!secret does_not_exist"}"#
+        ))
+        let missingData = try XCTUnwrap(try data(missingResp)["data"] as? [String: Any])
+        XCTAssertEqual(missingData["valid"] as? Bool, false)
+
+        // Disabling pwned in security endpoint skips pwned detection
+        let disablePwned = await security.response(to: request(
+            "/security/options", method: "POST", body: #"{"pwned":false}"#
+        ))
+        XCTAssertEqual(disablePwned.status, 200)
+        let disabledResp = await endpoint.response(to: request("/addons/\(slug)/options/validate", method: "POST"))
+        let disabledData = try XCTUnwrap(try data(disabledResp)["data"] as? [String: Any])
+        XCTAssertEqual(disabledData["valid"] as? Bool, true)
+        XCTAssertEqual(disabledData["pwned"] as? Bool, false)
+
+        try await runtime.suspend()
+    }
+
     private func makeEndpoint() throws -> SupervisorAppsEndpoint {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }

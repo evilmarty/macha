@@ -150,10 +150,45 @@ actor SupervisorAppsEndpoint {
                 value["schema"] = NSNull()
             }
             value["changelog"] = file("CHANGELOG.md") != nil
+            value["translations"] = translations
             value["boot_config"] = (config["boot"] as? String) ?? SupervisorAppBootConfig.auto.rawValue
             value["system_managed"] = false
             value["system_managed_config_entry"] = NSNull()
             return value
+        }
+
+        var translations: [String: Any] {
+            let folder = root.appendingPathComponent("translations", isDirectory: true)
+            guard let values = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  values.isDirectory == true, values.isSymbolicLink != true,
+                  let entries = try? FileManager.default.contentsOfDirectory(
+                      at: folder,
+                      includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+                      options: [.skipsHiddenFiles]
+                  ) else {
+                return [:]
+            }
+            var result: [String: Any] = [:]
+            for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let ext = entry.pathExtension.lowercased()
+                guard ["yaml", "yml", "json"].contains(ext),
+                      let itemValues = try? entry.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                      itemValues.isRegularFile == true, itemValues.isSymbolicLink != true else {
+                    continue
+                }
+                let language = entry.deletingPathExtension().lastPathComponent
+                guard !language.isEmpty, language.utf8.count <= 32,
+                      language.utf8.allSatisfy({
+                          (48...57).contains($0) || (65...90).contains($0) ||
+                              (97...122).contains($0) || $0 == 95 || $0 == 45
+                      }),
+                      let mapping = try? SupervisorAppsEndpoint.readMapping(entry),
+                      JSONSerialization.isValidJSONObject(mapping) else {
+                    continue
+                }
+                result[language] = mapping
+            }
+            return result
         }
 
         func file(_ name: String) -> URL? {
@@ -175,6 +210,9 @@ actor SupervisorAppsEndpoint {
     private var appJobs: SupervisorAppJobs?
     private var appLogs: SupervisorAppLogs?
     private var ingress: SupervisorIngress?
+    private var sharedDirectory: URL?
+    private var isPwnedEnabled: (@Sendable () async -> Bool)?
+    private var pwnedLookup: SupervisorPwnedCheck.RangeLookup = SupervisorPwnedCheck.fetchHIBPRange
     private var notifyPanel: (@Sendable (String, Bool) async throws -> Void)?
 
     init(directory: URL, repositoryPreferences: RepositoryPreferences? = nil,
@@ -202,12 +240,18 @@ actor SupervisorAppsEndpoint {
 
     func attach(runtime: SupervisorAppRuntime, jobs: SupervisorAppJobs, logs: SupervisorAppLogs,
                 ingress: SupervisorIngress? = nil,
-         notifyPanel: (@Sendable (String, Bool) async throws -> Void)? = nil,
+                sharedDirectory: URL? = nil,
+                isPwnedEnabled: (@Sendable () async -> Bool)? = nil,
+                pwnedLookup: @escaping SupervisorPwnedCheck.RangeLookup = SupervisorPwnedCheck.fetchHIBPRange,
+                notifyPanel: (@Sendable (String, Bool) async throws -> Void)? = nil,
                 report: @escaping @Sendable (String) -> Void = { _ in }) {
         self.runtime = runtime
         self.appJobs = jobs
         self.appLogs = logs
         self.ingress = ingress
+        self.sharedDirectory = sharedDirectory
+        self.isPwnedEnabled = isPwnedEnabled
+        self.pwnedLookup = pwnedLookup
         self.notifyPanel = notifyPanel
         self.report = report
     }
@@ -217,6 +261,9 @@ actor SupervisorAppsEndpoint {
         appJobs = nil
         appLogs = nil
         ingress = nil
+        sharedDirectory = nil
+        isPwnedEnabled = nil
+        pwnedLookup = SupervisorPwnedCheck.fetchHIBPRange
         notifyPanel = nil
         report = { _ in }
     }
@@ -585,7 +632,7 @@ actor SupervisorAppsEndpoint {
         }
         value["services"] = record.declaredServices.map(\.declaration)
         value["discovery"] = record.declaredDiscovery
-        value["translations"] = [:] as [String: Any]
+        value["translations"] = app?.translations ?? [:] as [String: Any]
         value["ingress_entry"] = NSNull()
         value["ingress_url"] = NSNull()
         value["ingress_port"] = NSNull()
@@ -848,7 +895,9 @@ actor SupervisorAppsEndpoint {
                         }
                         let validated: [String: Any]
                         if let schema = try await optionsSchema(for: existing) {
-                            validated = try SupervisorAppOptions.validate(options, schema: schema)
+                            validated = try SupervisorAppOptions.validate(
+                                options, schema: schema, resolveSecret: secretResolver()
+                            )
                         } else {
                             validated = options
                         }
@@ -1015,9 +1064,19 @@ actor SupervisorAppsEndpoint {
         } else {
             options = submitted
         }
+        let resolver = secretResolver()
         do {
-            try SupervisorAppOptions.validate(options, schema: schema)
-            return try json(["result": "ok", "data": ["valid": true, "message": "", "pwned": false]])
+            let validated = try SupervisorAppOptions.validate(options, schema: schema, resolveSecret: resolver)
+            let pwned: Bool
+            if await isPwnedEnabled?() ?? false {
+                let passwords = SupervisorAppOptions.passwordValues(
+                    in: validated, schema: schema, resolveSecret: resolver
+                )
+                pwned = await SupervisorPwnedCheck.isPwned(passwords, lookup: pwnedLookup)
+            } else {
+                pwned = false
+            }
+            return try json(["result": "ok", "data": ["valid": true, "message": "", "pwned": pwned]])
         } catch let error as SupervisorAppOptionsError {
             guard case .unsupported = error else {
                 return try json(["result": "ok", "data": [
@@ -1026,6 +1085,12 @@ actor SupervisorAppsEndpoint {
             }
             return .error(400, "The app options schema uses an unsupported type.")
         }
+    }
+
+    private func secretResolver() -> SupervisorAppOptions.SecretResolver? {
+        guard let sharedDirectory else { return nil }
+        let secrets = SupervisorAppOptions.loadSecrets(from: sharedDirectory)
+        return { secrets[$0] }
     }
 
     private func repositories() throws -> [Repository] {
@@ -1230,7 +1295,13 @@ actor SupervisorAppsEndpoint {
             guard let options = try JSONSerialization.jsonObject(with: record.options) as? [String: Any] else {
                 throw SupervisorAppRegistryError.invalidRecord
             }
-            return try json(["result": "ok", "data": options])
+            let exposed: [String: Any]
+            if let resolver = secretResolver() {
+                exposed = try SupervisorAppOptions.resolveSecrets(in: options, resolveSecret: resolver)
+            } else {
+                exposed = options
+            }
+            return try json(["result": "ok", "data": exposed])
         } catch {
             NSLog("macha: unable to load app configuration")
             return .error(500, "Unable to load app configuration")

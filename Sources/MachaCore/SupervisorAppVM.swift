@@ -241,7 +241,14 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                                 throw RuntimeError.startup("App options transfer was interrupted")
                             }
                             do {
-                                try connection.write(contentsOf: record.options)
+                                let payload: Data
+                                if let sharedDirectory = factory.sharedDirectory {
+                                    let secrets = SupervisorAppOptions.loadSecrets(from: sharedDirectory)
+                                    payload = try SupervisorAppOptions.resolveSecrets(in: record.options) { secrets[$0] }
+                                } else {
+                                    payload = record.options
+                                }
+                                try connection.write(contentsOf: payload)
                                 try connection.close()
                             } catch {
                                 let original = error

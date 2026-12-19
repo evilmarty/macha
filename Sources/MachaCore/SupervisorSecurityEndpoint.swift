@@ -21,6 +21,10 @@ actor SupervisorSecurityEndpoint {
         self.configuration = directory.flatMap(Self.loadStored) ?? Configuration()
     }
 
+    func isPwnedEnabled() -> Bool {
+        configuration.pwned
+    }
+
     func response(to request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
               let url = URLComponents(string: request.target),

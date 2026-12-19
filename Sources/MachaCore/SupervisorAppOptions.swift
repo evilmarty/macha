@@ -1,21 +1,179 @@
 import CoreFoundation
+import CryptoKit
 import Foundation
+import Yams
 
 enum SupervisorAppOptionsError: LocalizedError {
     case invalid
     case invalidOption(String)
+    case missingSecret(String)
     case unsupported
 
     var errorDescription: String? {
         switch self {
         case .invalid: "The app options do not match its schema."
         case .invalidOption(let path): "Invalid app option: \(path)."
+        case .missingSecret(let name): "Secret '\(name)' not found."
         case .unsupported: "The app options schema uses an unsupported type."
         }
     }
 }
 
+enum SupervisorPwnedCheck {
+    typealias RangeLookup = @Sendable (String) async throws -> String
+
+    static func sha1Hex(_ secret: String) -> String {
+        Insecure.SHA1.hash(data: Data(secret.utf8))
+            .map { String(format: "%02X", $0) }
+            .joined()
+    }
+
+    static func isPwned(_ secrets: [String],
+                        lookup: RangeLookup = SupervisorPwnedCheck.fetchHIBPRange) async -> Bool {
+        var seen: Set<String> = []
+        for secret in secrets where !secret.isEmpty && seen.insert(secret).inserted {
+            let digest = sha1Hex(secret)
+            let prefix = String(digest.prefix(5))
+            let suffix = String(digest.dropFirst(5))
+            do {
+                let body = try await lookup(prefix)
+                for line in body.split(whereSeparator: \.isNewline) {
+                    let parts = line.split(separator: ":", maxSplits: 1)
+                    guard parts.count == 2,
+                          parts[0].trimmingCharacters(in: .whitespaces).uppercased() == suffix,
+                          let count = Int(parts[1].trimmingCharacters(in: .whitespaces)),
+                          count > 0 else { continue }
+                    return true
+                }
+            } catch {
+                NSLog("macha: unable to query pwned passwords service")
+            }
+        }
+        return false
+    }
+
+    static func fetchHIBPRange(prefix: String) async throws -> String {
+        guard prefix.count == 5, prefix.allSatisfy(\.isHexDigit),
+              let url = URL(string: "https://api.pwnedpasswords.com/range/\(prefix)") else {
+            throw URLError(.badURL)
+        }
+        var request = URLRequest(url: url, timeoutInterval: 5)
+        request.setValue("true", forHTTPHeaderField: "Add-Padding")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let text = String(data: data, encoding: .utf8) else {
+            throw URLError(.badServerResponse)
+        }
+        return text
+    }
+}
+
 enum SupervisorAppOptions {
+    typealias SecretResolver = (String) -> Any?
+
+    static func secretName(in value: Any) -> String? {
+        guard let text = value as? String, text.hasPrefix("!secret ") else { return nil }
+        let name = text.dropFirst(8).trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
+    }
+
+    static func loadSecrets(from sharedDirectory: URL) -> [String: Any] {
+        guard let configDirectory = try? SupervisorConfigurationLayout.configuration(directory: sharedDirectory) else {
+            return [:]
+        }
+        return loadSecrets(at: configDirectory.appendingPathComponent("secrets.yaml"))
+    }
+
+    static func loadSecrets(at fileURL: URL) -> [String: Any] {
+        guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              (values.fileSize ?? 0) <= 1_048_576,
+              let data = try? Data(contentsOf: fileURL),
+              let text = String(data: data, encoding: .utf8),
+              let parsed = try? Yams.load(yaml: text) as? [String: Any] else {
+            return [:]
+        }
+        return parsed
+    }
+
+    static func resolveSecrets(in options: [String: Any], resolveSecret: SecretResolver) throws -> [String: Any] {
+        var resolved: [String: Any] = [:]
+        for (key, value) in options {
+            resolved[key] = try resolveSecretValue(value, resolveSecret: resolveSecret)
+        }
+        return resolved
+    }
+
+    static func resolveSecrets(in data: Data, resolveSecret: SecretResolver) throws -> Data {
+        guard let options = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw SupervisorAppOptionsError.invalid
+        }
+        let resolved = try resolveSecrets(in: options, resolveSecret: resolveSecret)
+        guard JSONSerialization.isValidJSONObject(resolved) else {
+            throw SupervisorAppOptionsError.invalid
+        }
+        return try JSONSerialization.data(withJSONObject: resolved, options: [.sortedKeys])
+    }
+
+    private static func resolveSecretValue(_ value: Any, resolveSecret: SecretResolver) throws -> Any {
+        if let nested = value as? [String: Any] {
+            return try resolveSecrets(in: nested, resolveSecret: resolveSecret)
+        }
+        if let list = value as? [Any] {
+            return try list.map { try resolveSecretValue($0, resolveSecret: resolveSecret) }
+        }
+        if let text = value as? String, text == "!secret" || text.hasPrefix("!secret ") {
+            guard let name = secretName(in: text) else { throw SupervisorAppOptionsError.invalid }
+            guard let resolved = resolveSecret(name) else {
+                throw SupervisorAppOptionsError.missingSecret(name)
+            }
+            return resolved
+        }
+        return value
+    }
+
+    static func passwordValues(in options: [String: Any], schema: [String: Any],
+                               resolveSecret: SecretResolver? = nil) -> [String] {
+        var result: [String] = []
+        collectPasswords(options, schema: schema, resolveSecret: resolveSecret, into: &result)
+        return result
+    }
+
+    private static func collectPasswords(_ value: [String: Any], schema: [String: Any],
+                                         resolveSecret: SecretResolver?, into result: inout [String]) {
+        for key in schema.keys.sorted() {
+            guard let specification = schema[key], let item = value[key] else { continue }
+            collectPasswordValue(item, specification: specification, resolveSecret: resolveSecret, into: &result)
+        }
+    }
+
+    private static func collectPasswordValue(_ value: Any, specification: Any,
+                                             resolveSecret: SecretResolver?, into result: inout [String]) {
+        if let nested = specification as? [String: Any], let object = value as? [String: Any] {
+            collectPasswords(object, schema: nested, resolveSecret: resolveSecret, into: &result)
+            return
+        }
+        if let list = specification as? [Any], list.count == 1, let values = value as? [Any] {
+            for item in values {
+                collectPasswordValue(item, specification: list[0], resolveSecret: resolveSecret, into: &result)
+            }
+            return
+        }
+        guard let raw = specification as? String else { return }
+        let type = raw.hasSuffix("?") ? String(raw.dropLast()) : raw
+        let name = String(type.prefix(while: { $0 != "(" }))
+        guard name == "password" else { return }
+        let actual: Any
+        if let key = secretName(in: value), let resolved = resolveSecret?(key) {
+            actual = resolved
+        } else {
+            actual = value
+        }
+        if let text = actual as? String, !text.isEmpty {
+            result.append(text)
+        }
+    }
+
     static func uiSchema(_ schema: [String: Any]) -> [[String: Any]]? {
         var result: [[String: Any]] = []
         for key in schema.keys.sorted() {
@@ -25,6 +183,15 @@ enum SupervisorAppOptions {
             result.append(item)
         }
         return result
+    }
+
+    private static func validDeviceSpec(_ type: String) -> Bool {
+        if type == "device" { return true }
+        guard type.hasPrefix("device("), type.hasSuffix(")") else { return false }
+        let inner = type.dropFirst(7).dropLast()
+        guard !inner.isEmpty else { return false }
+        let parts = inner.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        return parts.count == 2 && parts[0] == "subsystem" && !parts[1].isEmpty
     }
 
     private static func uiNode(_ key: String, specification: Any, multiple: Bool = false) -> [String: Any]? {
@@ -47,6 +214,9 @@ enum SupervisorAppOptions {
         case "str", "password", "match", "url", "email":
             result["type"] = "string"
             if name == "password" || name == "url" || name == "email" { result["format"] = name }
+        case "device":
+            guard validDeviceSpec(type) else { return nil }
+            result["type"] = "string"
         case "int", "port": result["type"] = "integer"
         case "float": result["type"] = "float"
         case "bool": result["type"] = "boolean"
@@ -70,11 +240,13 @@ enum SupervisorAppOptions {
     }
 
     @discardableResult
-    static func validate(_ options: [String: Any], schema: [String: Any]) throws -> [String: Any] {
-        try validateMap(options, schema: schema)
+    static func validate(_ options: [String: Any], schema: [String: Any],
+                         resolveSecret: SecretResolver? = nil) throws -> [String: Any] {
+        try validateMap(options, schema: schema, resolveSecret: resolveSecret)
     }
 
-    private static func validateMap(_ value: [String: Any], schema: [String: Any]) throws -> [String: Any] {
+    private static func validateMap(_ value: [String: Any], schema: [String: Any],
+                                    resolveSecret: SecretResolver?) throws -> [String: Any] {
         var sanitized: [String: Any] = [:]
         for key in value.keys.sorted() where schema[key] == nil {
             NSLog("macha: ignoring unknown app option '%@'", key)
@@ -89,7 +261,7 @@ enum SupervisorAppOptions {
                 throw safeKey ? SupervisorAppOptionsError.invalidOption(key) : .invalid
             }
             do {
-                sanitized[key] = try validateValue(item, specification: specification)
+                sanitized[key] = try validateValue(item, specification: specification, resolveSecret: resolveSecret)
             } catch SupervisorAppOptionsError.invalid {
                 throw safeKey ? SupervisorAppOptionsError.invalidOption(key) : .invalid
             } catch SupervisorAppOptionsError.invalidOption(let child) {
@@ -105,20 +277,34 @@ enum SupervisorAppOptions {
         return false
     }
 
-    private static func validateValue(_ value: Any, specification: Any) throws -> Any {
+    private static func validateValue(_ value: Any, specification: Any,
+                                      resolveSecret: SecretResolver?) throws -> Any {
         if let nested = specification as? [String: Any] {
             guard let object = value as? [String: Any] else { throw SupervisorAppOptionsError.invalid }
-            return try validateMap(object, schema: nested)
+            return try validateMap(object, schema: nested, resolveSecret: resolveSecret)
         }
         if let list = specification as? [Any] {
             guard list.count == 1 else { throw SupervisorAppOptionsError.unsupported }
             guard let values = value as? [Any] else { throw SupervisorAppOptionsError.invalid }
-            return try values.map { try validateValue($0, specification: list[0]) }
+            return try values.map { try validateValue($0, specification: list[0], resolveSecret: resolveSecret) }
         }
         guard let raw = specification as? String else { throw SupervisorAppOptionsError.unsupported }
         let type = raw.hasSuffix("?") ? String(raw.dropLast()) : raw
-        if let text = value as? String, text.hasPrefix("!secret ") {
-            throw SupervisorAppOptionsError.unsupported
+        if let text = value as? String, text == "!secret" || text.hasPrefix("!secret ") {
+            guard let key = secretName(in: text) else { throw SupervisorAppOptionsError.invalid }
+            guard let resolved = resolveSecret?(key) else {
+                throw SupervisorAppOptionsError.missingSecret(key)
+            }
+            _ = try validateValue(resolved, specification: specification, resolveSecret: nil)
+            return text
+        }
+        if type == "device" || type.hasPrefix("device(") {
+            guard validDeviceSpec(type) else { throw SupervisorAppOptionsError.unsupported }
+            guard let text = value as? String, text.hasPrefix("/"), text.count > 1,
+                  !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+                throw SupervisorAppOptionsError.invalid
+            }
+            return text
         }
         if type.hasPrefix("list("), type.hasSuffix(")") {
             guard let text = value as? String else { throw SupervisorAppOptionsError.invalid }

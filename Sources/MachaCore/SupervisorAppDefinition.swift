@@ -114,8 +114,8 @@ struct SupervisorAppDefinition: Sendable {
             let rawPort = configuration["ingress_port"] ?? 8099
             guard let number = rawPort as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
                   number.doubleValue.rounded(.towardZero) == number.doubleValue,
-                  let port = UInt16(exactly: number.int64Value), port > 0 else {
-                throw SupervisorAppDefinitionError.unsupported("dynamic or invalid ingress port")
+                  let port = UInt16(exactly: number.int64Value) else {
+                throw SupervisorAppDefinitionError.invalid("ingress port")
             }
             guard configuration["ingress_entry"] == nil || configuration["ingress_entry"] is String else {
                 throw SupervisorAppDefinitionError.invalid("ingress entry")
@@ -131,7 +131,8 @@ struct SupervisorAppDefinition: Sendable {
                                            title: configuration["panel_title"] as? String
                                                ?? configuration["name"] as? String ?? slug,
                                            icon: configuration["panel_icon"] as? String ?? "mdi:puzzle",
-                                           stream: stream)
+                                           stream: stream,
+                                           dynamicPort: port == 0)
         } else {
             ingress = nil
         }
@@ -233,21 +234,24 @@ struct SupervisorAppDefinition: Sendable {
         if let value = configuration["ports"] {
             guard let mapping = value as? [String: Any] else { throw SupervisorAppDefinitionError.invalid("ports") }
             for (name, value) in mapping.sorted(by: { $0.key < $1.key }) {
-                if value is NSNull { continue }
                 let parts = name.split(separator: "/", omittingEmptySubsequences: false)
                 guard parts.count == 2, let guest = UInt16(parts[0]), guest > 0 else {
                     throw SupervisorAppDefinitionError.invalid("ports")
                 }
-                guard parts[1] == "tcp" else { throw SupervisorAppDefinitionError.unsupported("UDP ports") }
+                guard let transport = SupervisorAppPort.Transport(rawValue: String(parts[1])) else {
+                    throw SupervisorAppDefinitionError.unsupported("port protocol \(parts[1])")
+                }
+                if value is NSNull { continue }
                 guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
                       number.doubleValue.rounded(.towardZero) == number.doubleValue,
                       let host = UInt16(exactly: number.int64Value), host > 0 else {
                     throw SupervisorAppDefinitionError.invalid("ports")
                 }
-                ports.append(SupervisorAppPort(host: host, guest: guest))
+                ports.append(SupervisorAppPort(host: host, guest: guest, transport: transport))
             }
         }
-        if let ingress, ports.contains(where: { $0.guest == ingress.port }) {
+        if let ingress, ingress.port > 0,
+           ports.contains(where: { $0.transport == .tcp && $0.guest == ingress.port }) {
             throw SupervisorAppDefinitionError.unsupported("exposing an ingress port")
         }
         self.slug = slug
@@ -284,18 +288,37 @@ struct SupervisorAppDefinition: Sendable {
         }
     }
 
-    func record(imageDigest: String) -> SupervisorAppRecord {
-        SupervisorAppRecord(slug: slug, image: image, imageDigest: imageDigest, version: version, options: options,
-                            optionsSchema: optionsSchema, supervisorAPI: supervisorAPI, supervisorRole: supervisorRole,
-                            homeAssistantAPI: homeAssistantAPI, authAPI: authAPI ? true : nil,
-                            services: services.isEmpty ? nil : services,
-                            discovery: discovery.isEmpty ? nil : discovery,
-                            environment: environment, ports: ports, ingress: ingress,
-                            useInit: useInit, mappings: mappings,
-                            boot: bootConfig == .auto ? .auto : .manual,
-                            bootConfig: bootConfig,
-                            watchdogURL: watchdogURL,
-                            state: .stopped)
+    func record(imageDigest: String, dynamicIngressPort: UInt16? = nil) -> SupervisorAppRecord {
+        let resolvedIngress: SupervisorAppIngress? = ingress.map { info in
+            guard info.dynamicPort else { return info }
+            let port = dynamicIngressPort ?? Self.allocateIngressPort(
+                excluding: Set(ports.filter { $0.transport == .tcp }.map(\.guest))
+            )
+            return SupervisorAppIngress(port: port, entry: info.entry, admin: info.admin,
+                                        title: info.title, icon: info.icon,
+                                        stream: info.stream ?? false, dynamicPort: true, panel: info.panel)
+        }
+        return SupervisorAppRecord(slug: slug, image: image, imageDigest: imageDigest, version: version, options: options,
+                                   optionsSchema: optionsSchema, supervisorAPI: supervisorAPI, supervisorRole: supervisorRole,
+                                   homeAssistantAPI: homeAssistantAPI, authAPI: authAPI ? true : nil,
+                                   services: services.isEmpty ? nil : services,
+                                   discovery: discovery.isEmpty ? nil : discovery,
+                                   environment: environment, ports: ports, ingress: resolvedIngress,
+                                   useInit: useInit, mappings: mappings,
+                                   boot: bootConfig == .auto ? .auto : .manual,
+                                   bootConfig: bootConfig,
+                                   watchdogURL: watchdogURL,
+                                   state: .stopped)
+    }
+
+    static func allocateIngressPort(excluding used: Set<UInt16>, preferred: UInt16? = nil) -> UInt16 {
+        if let preferred, SupervisorAppIngress.dynamicPortRange.contains(preferred), !used.contains(preferred) {
+            return preferred
+        }
+        for port in SupervisorAppIngress.dynamicPortRange where !used.contains(port) {
+            return port
+        }
+        return SupervisorAppIngress.dynamicPortRange.lowerBound
     }
 
     private static func boolean(_ key: String, in configuration: [String: Any], default fallback: Bool) throws -> Bool {

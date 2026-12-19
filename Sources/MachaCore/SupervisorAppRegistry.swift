@@ -61,27 +61,44 @@ struct SupervisorAppServiceAccess: Codable, Equatable, Sendable {
 }
 
 struct SupervisorAppPort: Codable, Equatable, Sendable {
+    enum Transport: String, Codable, Sendable {
+        case tcp, udp
+    }
+
     let host: UInt16
     let guest: UInt16
+    let transport: Transport
+
+    init(host: UInt16, guest: UInt16, transport: Transport = .tcp) {
+        self.host = host
+        self.guest = guest
+        self.transport = transport
+    }
+
+    var key: String { "\(guest)/\(transport.rawValue)" }
 }
 
 struct SupervisorAppIngress: Codable, Equatable, Sendable {
+    static let dynamicPortRange: ClosedRange<UInt16> = 62000...65500
+
     let port: UInt16
     let entry: String
     let admin: Bool
     let title: String
     let icon: String
     let stream: Bool?
+    let dynamicPort: Bool
     var panel: Bool
 
     init(port: UInt16, entry: String, admin: Bool, title: String = "",
-         icon: String = "mdi:puzzle", stream: Bool = false, panel: Bool = false) {
+         icon: String = "mdi:puzzle", stream: Bool = false, dynamicPort: Bool = false, panel: Bool = false) {
         self.port = port
         self.entry = entry
         self.admin = admin
         self.title = title
         self.icon = icon
         self.stream = stream
+        self.dynamicPort = dynamicPort
         self.panel = panel
     }
 }
@@ -141,7 +158,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     let services: [SupervisorAppServiceAccess]?
     let discovery: [String]?
     let environment: [String: String]
-    let ports: [SupervisorAppPort]
+    var ports: [SupervisorAppPort]
     var ingress: SupervisorAppIngress?
     let useInit: Bool
     let mappings: [SupervisorAppMapping]?
@@ -334,7 +351,7 @@ actor SupervisorAppRegistry {
 
     func configure(_ slug: String, options: Data? = nil, panel: Bool? = nil,
                    boot: SupervisorAppBoot? = nil, autoUpdate: Bool? = nil,
-                   watchdog: Bool? = nil) throws {
+                   watchdog: Bool? = nil, ports: [SupervisorAppPort]? = nil) throws {
         try ensureAvailable()
         guard var record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
         guard record.state == .stopped || record.state == .interrupted || record.state == .running else {
@@ -353,6 +370,7 @@ actor SupervisorAppRegistry {
         }
         if let autoUpdate { record.autoUpdate = autoUpdate }
         if let watchdog { record.watchdog = watchdog }
+        if let ports { record.ports = ports }
         guard Self.valid(record) else { throw SupervisorAppRegistryError.invalidRecord }
         var next = apps
         next[slug] = record
@@ -479,7 +497,7 @@ actor SupervisorAppRegistry {
                       CharacterSet.controlCharacters.contains($0)
                   }) && !ingress.icon.isEmpty && ingress.icon.utf8.count <= 128 &&
                   ingress.icon.utf8.allSatisfy({ (33...126).contains($0) }) &&
-                  !app.ports.contains(where: { $0.guest == ingress.port }) &&
+                  !app.ports.contains(where: { $0.transport == .tcp && $0.guest == ingress.port }) &&
                   !ingress.entry.hasPrefix("/") && ingress.entry.utf8.allSatisfy({
                       (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ||
                           [45, 46, 47, 95, 126].contains($0)
@@ -507,7 +525,8 @@ actor SupervisorAppRegistry {
                       value.utf8.count <= 4096 && !value.utf8.contains(0)
               }),
               app.ports.count <= 64, app.ports.allSatisfy({ $0.host != 0 && $0.guest != 0 }),
-              Set(app.ports.map(\.host)).count == app.ports.count,
+              Set(app.ports.map { "\($0.host)/\($0.transport.rawValue)" }).count == app.ports.count,
+              Set(app.ports.map(\.key)).count == app.ports.count,
               (app.mappings?.count ?? 0) <= 11,
               Set((app.mappings ?? []).map(\.folder)).count == (app.mappings?.count ?? 0),
               (app.mappings ?? []).allSatisfy({

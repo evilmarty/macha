@@ -330,7 +330,7 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                       let guestPort = NWEndpoint.Port(rawValue: port.guest) else {
                     throw SupervisorAppRegistryError.invalidRecord
                 }
-                let forwarder = PortForwarder(addresses: addresses, port: hostPort)
+                let forwarder = PortForwarder(addresses: addresses, port: hostPort, transport: port.transport)
                 forwarders.append(forwarder)
                 try await forwarder.start(guest: address, guestPort: guestPort) { [weak self] message in
                     Task { await self?.forwardingFailed(message) }

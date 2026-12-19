@@ -1304,6 +1304,109 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         try await runtime.suspend()
     }
 
+    func testNetworkPortRemappingAndUnmappingAndResetViaOptions() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = directory.appendingPathComponent("fixture", isDirectory: true)
+        let appDir = fixture.appendingPathComponent("netapp", isDirectory: true)
+        try FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
+                                                withIntermediateDirectories: true)
+        try Data("name: Custom Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
+        try Data("""
+        name: Net App
+        slug: netapp
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/netapp
+        ports:
+          "53/tcp": 5353
+          "53/udp": 5353
+          "8080/tcp": null
+        """.utf8).write(to: appDir.appendingPathComponent("config.yaml"))
+
+        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
+            if arguments.first == "clone", let destination = arguments.last {
+                try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
+            }
+        }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData, launch: { _, _ in EndpointAppGuest() },
+            resolve: { _ in "sha256:" + String(repeating: "a", count: 64) }, report: { _ in }
+        )
+        try await runtime.activate()
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
+
+        let addRepo = await endpoint.response(to: request(
+            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/net"}"#
+        ))
+        XCTAssertEqual(addRepo.status, 200)
+        let reposResponse = await endpoint.response(to: request("/store/repositories"))
+        let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
+        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/net" }?["slug"] as? String)
+        let slug = "\(repoSlug)_netapp"
+
+        let install = await endpoint.response(to: request("/addons/\(slug)/install", method: "POST"))
+        XCTAssertEqual(install.status, 200)
+
+        let initialInfoResp = await endpoint.response(to: request("/addons/\(slug)/info"))
+        let initialInfo = try XCTUnwrap(try data(initialInfoResp)["data"] as? [String: Any])
+        let initialNetwork = try XCTUnwrap(initialInfo["network"] as? [String: Any])
+        XCTAssertEqual(initialNetwork["53/tcp"] as? Int, 5353)
+        XCTAssertEqual(initialNetwork["53/udp"] as? Int, 5353)
+        XCTAssertTrue(initialNetwork["8080/tcp"] is NSNull)
+
+        // Remap 8080/tcp -> 9090 and unmap 53/tcp -> null
+        let remap = await endpoint.response(to: request(
+            "/addons/\(slug)/options", method: "POST",
+            body: #"{"network":{"8080/tcp":9090,"53/tcp":null}}"#
+        ))
+        XCTAssertEqual(remap.status, 200)
+        let remappedInfoResp = await endpoint.response(to: request("/addons/\(slug)/info"))
+        let remappedInfo = try XCTUnwrap(try data(remappedInfoResp)["data"] as? [String: Any])
+        let remappedNetwork = try XCTUnwrap(remappedInfo["network"] as? [String: Any])
+        XCTAssertTrue(remappedNetwork["53/tcp"] is NSNull)
+        XCTAssertEqual(remappedNetwork["53/udp"] as? Int, 5353)
+        XCTAssertEqual(remappedNetwork["8080/tcp"] as? Int, 9090)
+
+        // Unknown port key rejected
+        let unknownPort = await endpoint.response(to: request(
+            "/addons/\(slug)/options", method: "POST",
+            body: #"{"network":{"9999/tcp":9999}}"#
+        ))
+        XCTAssertEqual(unknownPort.status, 400)
+
+        // Host port collision on same transport rejected
+        let collision = await endpoint.response(to: request(
+            "/addons/\(slug)/options", method: "POST",
+            body: #"{"network":{"53/tcp":9090}}"#
+        ))
+        XCTAssertEqual(collision.status, 400)
+
+        // Reset network to defaults via null
+        let reset = await endpoint.response(to: request(
+            "/addons/\(slug)/options", method: "POST",
+            body: #"{"network":null}"#
+        ))
+        XCTAssertEqual(reset.status, 200)
+        let resetInfoResp = await endpoint.response(to: request("/addons/\(slug)/info"))
+        let resetInfo = try XCTUnwrap(try data(resetInfoResp)["data"] as? [String: Any])
+        let resetNetwork = try XCTUnwrap(resetInfo["network"] as? [String: Any])
+        XCTAssertEqual(resetNetwork["53/tcp"] as? Int, 5353)
+        XCTAssertEqual(resetNetwork["53/udp"] as? Int, 5353)
+        XCTAssertTrue(resetNetwork["8080/tcp"] is NSNull)
+
+        try await runtime.suspend()
+    }
+
     private func makeEndpoint() throws -> SupervisorAppsEndpoint {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }

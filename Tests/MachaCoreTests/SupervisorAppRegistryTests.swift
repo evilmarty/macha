@@ -158,6 +158,44 @@ final class SupervisorAppRegistryTests: XCTestCase {
         }
     }
 
+    func testConfigurePortsAllowsSamePortAcrossTCPAndUDPAndRejectsCollisions() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let record = SupervisorAppRecord(slug: "core_dns", image: "ghcr.io/example/dns:1",
+                                         imageDigest: "sha256:" + String(repeating: "a", count: 64),
+                                         version: "1", options: Data("{}".utf8),
+                                         ports: [.init(host: 53, guest: 53, transport: .tcp)],
+                                         ingress: .init(port: 8099, entry: "", admin: true),
+                                         state: .stopped)
+        let registry = try SupervisorAppRegistry(directory: directory)
+        try await registry.register(record)
+        let updated: [SupervisorAppPort] = [
+            .init(host: 5353, guest: 53, transport: .tcp),
+            .init(host: 5353, guest: 53, transport: .udp),
+            .init(host: 8099, guest: 8099, transport: .udp)
+        ]
+        try await registry.configure(record.slug, ports: updated)
+        let saved = try await registry.get(record.slug)
+        XCTAssertEqual(saved?.ports, updated)
+
+        // Duplicate host port on same transport must fail
+        do {
+            try await registry.configure(record.slug, ports: [
+                .init(host: 5353, guest: 53, transport: .tcp),
+                .init(host: 5353, guest: 80, transport: .tcp)
+            ])
+            XCTFail("Duplicate host port on TCP should fail")
+        } catch SupervisorAppRegistryError.invalidRecord {}
+
+        // TCP port matching ingress port must fail
+        do {
+            try await registry.configure(record.slug, ports: [
+                .init(host: 8099, guest: 8099, transport: .tcp)
+            ])
+            XCTFail("TCP guest port colliding with ingress port should fail")
+        } catch SupervisorAppRegistryError.invalidRecord {}
+    }
+
     func testRejectsLinkedStateFile() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

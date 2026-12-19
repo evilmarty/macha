@@ -84,6 +84,60 @@ final class PortForwarderTests: XCTestCase {
         try await forwarder.stop()
     }
 
+    func testForwardsUDPTrafficInBothDirections() async throws {
+        let target = try NWListener(using: .udp, on: .any)
+        let targetReady = expectation(description: "udp target listener ready")
+        target.stateUpdateHandler = { state in
+            if case .ready = state { targetReady.fulfill() }
+        }
+        target.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receiveMessage { data, _, _, _ in
+                connection.send(content: data, completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        target.start(queue: .global())
+        defer { target.cancel() }
+        await fulfillment(of: [targetReady], timeout: 3)
+        let targetPort = try XCTUnwrap(target.port)
+
+        let socketFD = socket(AF_INET, SOCK_DGRAM, 0)
+        XCTAssertGreaterThanOrEqual(socketFD, 0)
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr = in_addr(s_addr: in_addr_t(INADDR_LOOPBACK).bigEndian)
+        XCTAssertEqual(withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }, 0)
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        XCTAssertEqual(withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socketFD, $0, &length) }
+        }, 0)
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: UInt16(bigEndian: address.sin_port)))
+        close(socketFD)
+
+        let forwarder = PortForwarder(addresses: ["127.0.0.1"], port: port, transport: .udp)
+        try await forwarder.start(guest: "127.0.0.1", guestPort: targetPort) { _ in }
+        let received = expectation(description: "udp echo returned through the forwarder")
+        let client = NWConnection(host: "127.0.0.1", port: port, using: .udp)
+        defer { client.cancel() }
+        client.stateUpdateHandler = { state in
+            if case .ready = state {
+                client.send(content: Data("macha-udp".utf8), completion: .contentProcessed { _ in })
+                client.receiveMessage { data, _, _, _ in
+                    XCTAssertEqual(data, Data("macha-udp".utf8))
+                    received.fulfill()
+                }
+            }
+        }
+        client.start(queue: .global())
+        await fulfillment(of: [received], timeout: 3)
+        try await forwarder.stop()
+    }
+
     func testDistinctInterfacesSharePortButDuplicateAddressFails() async throws {
         let addresses = try localAddresses()
         guard addresses.count > 1 else { throw XCTSkip("No active LAN IPv4 address") }

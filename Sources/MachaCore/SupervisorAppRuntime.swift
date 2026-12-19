@@ -157,7 +157,15 @@ actor SupervisorAppRuntime {
         guard try await registry.get(slug) == nil else { throw SupervisorAppRegistryError.duplicate }
         let digest = try await resolve(definition)
         try Task.checkCancellation()
-        try await registry.register(definition.record(imageDigest: digest))
+        let dynamicIngressPort: UInt16?
+        if definition.ingress?.dynamicPort == true {
+            var used = Set((try await registry.all()).compactMap { $0.ingress?.port })
+            used.formUnion(definition.ports.filter { $0.transport == .tcp }.map(\.guest))
+            dynamicIngressPort = SupervisorAppDefinition.allocateIngressPort(excluding: used)
+        } else {
+            dynamicIngressPort = nil
+        }
+        try await registry.register(definition.record(imageDigest: digest, dynamicIngressPort: dynamicIngressPort))
         completed = true
     }
 
@@ -220,7 +228,7 @@ actor SupervisorAppRuntime {
 
     func configure(_ slug: String, options: Data? = nil, panel: Bool? = nil,
                    boot: SupervisorAppBoot? = nil, autoUpdate: Bool? = nil,
-                   watchdog: Bool? = nil) async throws {
+                   watchdog: Bool? = nil, ports: [SupervisorAppPort]? = nil) async throws {
         let label = "App \(Self.logSlug(slug)) configuration"
         report("\(label) requested.")
         var completed = false
@@ -230,7 +238,7 @@ actor SupervisorAppRuntime {
         operations.insert(slug)
         defer { finishOperation(slug) }
         try await registry.configure(slug, options: options, panel: panel,
-                                     boot: boot, autoUpdate: autoUpdate, watchdog: watchdog)
+                                     boot: boot, autoUpdate: autoUpdate, watchdog: watchdog, ports: ports)
         if let watchdog {
             if watchdog {
                 if let instance = active[slug], watchdogTasks[slug] == nil,
@@ -287,6 +295,16 @@ actor SupervisorAppRuntime {
         if wasRunning { try await stopReserved(slug, graceful: true) }
         guard let current = try await registry.get(slug) else { throw SupervisorAppRegistryError.notFound }
         var newIngress = definition.ingress
+        if let ingress = newIngress, ingress.dynamicPort {
+            var used = Set((try await registry.all()).filter { $0.slug != slug }.compactMap { $0.ingress?.port })
+            used.formUnion(definition.ports.filter { $0.transport == .tcp }.map(\.guest))
+            let preferred = original.ingress?.dynamicPort == true ? original.ingress?.port : nil
+            let allocated = SupervisorAppDefinition.allocateIngressPort(excluding: used, preferred: preferred)
+            newIngress = SupervisorAppIngress(port: allocated, entry: ingress.entry, admin: ingress.admin,
+                                              title: ingress.title, icon: ingress.icon,
+                                              stream: ingress.stream ?? false, dynamicPort: true,
+                                              panel: ingress.panel)
+        }
         if original.ingress?.panel == true { newIngress?.panel = true }
         let preservedBoot: SupervisorAppBoot = definition.bootConfig == .manualOnly ? .manual : original.boot
         let replacement = SupervisorAppRecord(

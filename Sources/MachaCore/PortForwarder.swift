@@ -193,29 +193,101 @@ private final class TCPRelay: @unchecked Sendable {
     }
 }
 
+private final class UDPRelay: @unchecked Sendable {
+    private let incoming: NWConnection
+    private let outgoing: NWConnection
+    private let queue: DispatchQueue
+    private let onFailure: @Sendable (String) -> Void
+    private var idleTimer: DispatchWorkItem?
+    private var cancelled = false
+
+    init(incoming: NWConnection, guest: String, port: NWEndpoint.Port, queue: DispatchQueue,
+         onFailure: @escaping @Sendable (String) -> Void) {
+        self.incoming = incoming
+        self.outgoing = NWConnection(host: NWEndpoint.Host(guest), port: port, using: .udp)
+        self.queue = queue
+        self.onFailure = onFailure
+    }
+
+    func start() {
+        outgoing.stateUpdateHandler = { [weak self] state in
+            guard let self, case .waiting = state,
+                  self.outgoing.currentPath?.unsatisfiedReason == .localNetworkDenied else { return }
+            self.onFailure("macOS denied local network access. Allow macha in System Settings > Privacy & Security > Local Network, then restart Core.")
+            self.cancel()
+        }
+        incoming.start(queue: queue)
+        outgoing.start(queue: queue)
+        resetIdleTimer()
+        transfer(from: incoming, to: outgoing)
+        transfer(from: outgoing, to: incoming)
+    }
+
+    private func resetIdleTimer() {
+        idleTimer?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.cancel() }
+        idleTimer = item
+        queue.asyncAfter(deadline: .now() + 60, execute: item)
+    }
+
+    private func transfer(from source: NWConnection, to destination: NWConnection) {
+        source.receiveMessage { [self] data, _, _, error in
+            guard !cancelled else { return }
+            if error != nil { cancel(); return }
+            resetIdleTimer()
+            if let data, !data.isEmpty {
+                destination.send(content: data, completion: .contentProcessed { [self] error in
+                    if error != nil { cancel(); return }
+                    transfer(from: source, to: destination)
+                })
+            } else {
+                transfer(from: source, to: destination)
+            }
+        }
+    }
+
+    private func cancel() {
+        guard !cancelled else { return }
+        cancelled = true
+        idleTimer?.cancel()
+        idleTimer = nil
+        incoming.cancel()
+        outgoing.cancel()
+    }
+}
+
 actor PortForwarder {
     private let queue = DispatchQueue(label: "app.macha.forwarder")
     private var listeners: [(NWListener, ListenerGate)] = []
     private var stopping: Task<Void, Error>?
     let addresses: [String]
     private let port: NWEndpoint.Port
+    private let transport: SupervisorAppPort.Transport
 
-    init(addresses: [String], port: NWEndpoint.Port = 8123) {
+    init(addresses: [String], port: NWEndpoint.Port = 8123, transport: SupervisorAppPort.Transport = .tcp) {
         self.addresses = addresses
         self.port = port
+        self.transport = transport
     }
 
     func start(guest: String, guestPort: NWEndpoint.Port? = nil,
                onFailure: @escaping @Sendable (String) -> Void) async throws {
         do {
             for address in addresses {
-                let parameters = NWParameters.tcp
+                let parameters: NWParameters = transport == .udp ? .udp : .tcp
                 parameters.allowLocalEndpointReuse = true
                 parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(address), port: port)
                 let listener = try NWListener(using: parameters)
+                let transport = self.transport
                 listener.newConnectionHandler = { [queue, port] connection in
-                    TCPRelay(incoming: connection, guest: guest, port: guestPort ?? port, queue: queue,
-                             onFailure: onFailure).start()
+                    switch transport {
+                    case .tcp:
+                        TCPRelay(incoming: connection, guest: guest, port: guestPort ?? port, queue: queue,
+                                 onFailure: onFailure).start()
+                    case .udp:
+                        UDPRelay(incoming: connection, guest: guest, port: guestPort ?? port, queue: queue,
+                                 onFailure: onFailure).start()
+                    }
                 }
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     let gate = ListenerGate(continuation, port: port.rawValue, onFailure: onFailure)

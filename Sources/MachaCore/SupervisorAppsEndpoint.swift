@@ -617,11 +617,17 @@ actor SupervisorAppsEndpoint {
             }
             value["schema"] = SupervisorAppOptions.uiSchema(schema) ?? NSNull() as Any
         }
-        var network: [String: UInt16] = [:]
+        var network: [String: Any] = [:]
+        if let declaredPorts = app?.config["ports"] as? [String: Any] {
+            for key in declaredPorts.keys {
+                network[key] = NSNull()
+            }
+        }
         for port in record.ports {
-            guard network.updateValue(port.host, forKey: "\(port.guest)/tcp") == nil else {
+            guard network[port.key] == nil || network[port.key] is NSNull else {
                 throw SupervisorAppRegistryError.invalidRecord
             }
+            network[port.key] = port.host
         }
         value["network"] = network
         return value
@@ -751,7 +757,7 @@ actor SupervisorAppsEndpoint {
             case "options":
                 guard let existing else { return .error(404, "App not found") }
                 guard !body.isEmpty,
-                      Set(body.keys).isSubset(of: ["options", "ingress_panel", "boot", "auto_update", "watchdog"]),
+                      Set(body.keys).isSubset(of: ["options", "ingress_panel", "boot", "auto_update", "watchdog", "network"]),
                       body["ingress_panel"] == nil || Self.requestBoolean("ingress_panel", in: body) != nil,
                       body["auto_update"] == nil || Self.requestBoolean("auto_update", in: body) != nil,
                       body["watchdog"] == nil || Self.requestBoolean("watchdog", in: body) != nil else {
@@ -771,6 +777,61 @@ actor SupervisorAppsEndpoint {
                     boot = parsed
                 } else {
                     boot = nil
+                }
+                let updatedPorts: [SupervisorAppPort]?
+                if let rawNetwork = body["network"] {
+                    let catalogApp = try await loadApps().first(where: { $0.slug == slug })
+                    if rawNetwork is NSNull {
+                        if let catalogApp {
+                            updatedPorts = try SupervisorAppDefinition(slug: catalogApp.slug,
+                                                                       configuration: catalogApp.config).ports
+                        } else {
+                            updatedPorts = []
+                        }
+                    } else {
+                        guard let mapping = rawNetwork as? [String: Any] else {
+                            return .error(400, "Unsupported app network configuration")
+                        }
+                        let allowedKeys: Set<String>
+                        if let declared = catalogApp?.config["ports"] as? [String: Any] {
+                            allowedKeys = Set(declared.keys)
+                        } else {
+                            allowedKeys = Set(existing.ports.map(\.key))
+                        }
+                        var byKey = Dictionary(uniqueKeysWithValues: existing.ports.map { ($0.key, $0) })
+                        for (name, rawValue) in mapping {
+                            let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+                            guard parts.count == 2,
+                                  let guest = UInt16(parts[0]), guest > 0,
+                                  let transport = SupervisorAppPort.Transport(rawValue: String(parts[1])),
+                                  allowedKeys.contains(name) else {
+                                return .error(400, "Unsupported app network configuration")
+                            }
+                            if rawValue is NSNull {
+                                byKey.removeValue(forKey: name)
+                                continue
+                            }
+                            guard let number = rawValue as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                                  number.doubleValue.rounded(.towardZero) == number.doubleValue,
+                                  let host = UInt16(exactly: number.int64Value), host > 0 else {
+                                return .error(400, "Unsupported app network configuration")
+                            }
+                            if let ingress = existing.ingress, transport == .tcp, guest == ingress.port {
+                                return .error(400, "Unsupported app network configuration")
+                            }
+                            byKey[name] = SupervisorAppPort(host: host, guest: guest, transport: transport)
+                        }
+                        let candidate = byKey.values.sorted {
+                            $0.key < $1.key
+                        }
+                        guard candidate.count <= 64,
+                              Set(candidate.map { "\($0.host)/\($0.transport.rawValue)" }).count == candidate.count else {
+                            return .error(400, "Unsupported app network configuration")
+                        }
+                        updatedPorts = candidate
+                    }
+                } else {
+                    updatedPorts = nil
                 }
                 let data: Data?
                 if let raw = body["options"] {
@@ -807,7 +868,8 @@ actor SupervisorAppsEndpoint {
                 background = false
                 work = {
                     try await runtime.configure(slug, options: data, panel: panel,
-                                                boot: boot, autoUpdate: autoUpdate, watchdog: watchdog)
+                                                boot: boot, autoUpdate: autoUpdate, watchdog: watchdog,
+                                                ports: updatedPorts)
                     if let panel {
                         guard let notifyPanel else { throw SupervisorAppRuntimeError.unavailable }
                         try await notifyPanel(slug, panel)

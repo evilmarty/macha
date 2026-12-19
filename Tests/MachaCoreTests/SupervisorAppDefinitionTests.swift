@@ -57,7 +57,7 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         XCTAssertEqual(try PropertyListDecoder().decode(SupervisorAppRecord.self,
                                                         from: PropertyListEncoder().encode(record)), record)
         for (key, value) in [
-            ("ingress_port", 0 as Any), ("ingress_stream", "true" as Any),
+            ("ingress_port", -1 as Any), ("ingress_stream", "true" as Any),
             ("ingress_entry", "../other" as Any), ("ports", ["8099/tcp": 8080] as Any),
             ("panel_title", 42 as Any), ("panel_icon", "" as Any)
         ] {
@@ -166,7 +166,7 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         for (field, value) in [
             ("host_network", true as Any), ("devices", ["/dev/tty0"] as Any),
             ("map", ["unknown"] as Any), ("hassio_role", "admin" as Any),
-            ("ports", ["53/udp": 53] as Any), ("homeassistant_api_proxy", false as Any)
+            ("ports", ["53/sctp": 53] as Any), ("homeassistant_api_proxy", false as Any)
         ] {
             var config = base
             config[field] = value
@@ -236,5 +236,22 @@ final class SupervisorAppDefinitionTests: XCTestCase {
             config["watchdog"] = invalidWatchdog
             XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: config))
         }
+    }
+
+    func testDynamicIngressPortAndUDPPortMappings() throws {
+        let definition = try SupervisorAppDefinition(slug: "core_dns", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/dns",
+            "ingress": true, "ingress_port": 0,
+            "ports": ["53/tcp": 5353, "53/udp": 5353, "853/tcp": NSNull()]
+        ])
+        XCTAssertEqual(definition.ingress?.dynamicPort, true)
+        XCTAssertEqual(definition.ports, [
+            .init(host: 5353, guest: 53, transport: .tcp),
+            .init(host: 5353, guest: 53, transport: .udp)
+        ])
+        let record = definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
+        let port = try XCTUnwrap(record.ingress?.port)
+        XCTAssertTrue(SupervisorAppIngress.dynamicPortRange.contains(port))
+        XCTAssertEqual(record.ingress?.dynamicPort, true)
     }
 }

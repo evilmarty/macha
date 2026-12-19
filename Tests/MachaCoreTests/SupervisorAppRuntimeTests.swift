@@ -604,6 +604,48 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         try await runtime.suspend()
     }
 
+    func testDynamicIngressPortAvoidsCollisionsAndPreservesAcrossUpdate() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let digest = "sha256:" + String(repeating: "a", count: 64)
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data,
+            launch: { _, _ in AppTestGuest() },
+            resolve: { _ in digest },
+            report: { _ in }
+        )
+        try await runtime.activate()
+        let first = try SupervisorAppDefinition(slug: "core_first", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/first",
+            "ingress": true, "ingress_port": 0
+        ])
+        let second = try SupervisorAppDefinition(slug: "core_second", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/second",
+            "ingress": true, "ingress_port": 0
+        ])
+        try await runtime.prepare(first)
+        try await runtime.prepare(second)
+        let firstRecord = try await registry.get("core_first")
+        let secondRecord = try await registry.get("core_second")
+        let firstPort = try XCTUnwrap(firstRecord?.ingress?.port)
+        let secondPort = try XCTUnwrap(secondRecord?.ingress?.port)
+        XCTAssertTrue(SupervisorAppIngress.dynamicPortRange.contains(firstPort))
+        XCTAssertTrue(SupervisorAppIngress.dynamicPortRange.contains(secondPort))
+        XCTAssertNotEqual(firstPort, secondPort)
+
+        let firstV2 = try SupervisorAppDefinition(slug: "core_first", configuration: [
+            "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/first",
+            "ingress": true, "ingress_port": 0
+        ])
+        try await runtime.update(firstV2)
+        let updatedFirstRecord = try await registry.get("core_first")
+        let preservedPort = try XCTUnwrap(updatedFirstRecord?.ingress?.port)
+        XCTAssertEqual(preservedPort, firstPort)
+        try await runtime.suspend()
+    }
+
     private func app() -> SupervisorAppRecord {
         SupervisorAppRecord(slug: "core_example", image: "ghcr.io/example/app:1",
                             imageDigest: "sha256:" + String(repeating: "a", count: 64), version: "1",

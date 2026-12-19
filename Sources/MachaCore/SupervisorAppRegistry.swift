@@ -289,11 +289,12 @@ actor SupervisorAppRegistry {
     private static let stateName = "installed.plist"
     private static let maximumBytes = 16 * 1024 * 1024
     private let directoryFD: Int32
+    private let onChange: (@Sendable ([SupervisorAppRecord]) -> Void)?
     private var apps: [String: SupervisorAppRecord]
     private var storageFailed = false
 
     // The parent Supervisor must hold its exclusive lock while this registry is open.
-    init(directory: URL) throws {
+    init(directory: URL, onChange: (@Sendable ([SupervisorAppRecord]) -> Void)? = nil) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -310,11 +311,27 @@ actor SupervisorAppRegistry {
             }
             let loaded = try Self.read(fd)
             directoryFD = fd
+            self.onChange = onChange
             apps = loaded
         } catch {
             close(fd)
             throw error
         }
+    }
+
+    static func readSnapshot(in directory: URL) throws -> [SupervisorAppRecord] {
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if fd < 0 {
+            if errno == ENOENT { return [] }
+            throw posixError()
+        }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { throw posixError() }
+        guard info.st_uid == getuid(), info.st_mode & 0o077 == 0 else {
+            throw SupervisorAppRegistryError.invalidDirectory
+        }
+        return try read(fd).values.sorted { $0.slug < $1.slug }
     }
 
     deinit { close(directoryFD) }
@@ -479,6 +496,7 @@ actor SupervisorAppRegistry {
             guard renameat(directoryFD, name, directoryFD, Self.stateName) == 0,
                   fsync(directoryFD) == 0 else { throw Self.posixError() }
             apps = next
+            onChange?(next.values.sorted { $0.slug < $1.slug })
         } catch {
             storageFailed = true
             if isOpen { close(fd) }

@@ -67,9 +67,18 @@ public final class Supervisor {
             onChange?(state)
         }
     }
+    public private(set) var installedApps: [InstalledApp] = [] {
+        didSet {
+            if oldValue != installedApps {
+                onAppsChange?(installedApps)
+            }
+        }
+    }
     public var onChange: (@MainActor (CoreState) -> Void)?
+    public var onAppsChange: (@MainActor ([InstalledApp]) -> Void)?
     public var onDiscoveryWarning: (@MainActor (String) -> Void)?
     public var onActionError: (@MainActor (String) -> Void)?
+    public var onAppActionError: (@MainActor (String) -> Void)?
     private let runtime: any SupervisorRuntime
     private let log: SupervisorLog?
     private var lastRunningState: CoreState?
@@ -124,6 +133,46 @@ public final class Supervisor {
         }
     }
 
+    public func refreshInstalledApps() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.installedApps = await self.runtime.installedApps()
+        }
+    }
+
+    public func startApp(_ slug: String) {
+        guard !quitting else { return }
+        Task {
+            do {
+                try await runtime.startApp(slug)
+            } catch {
+                onAppActionError?(error.localizedDescription)
+            }
+        }
+    }
+
+    public func stopApp(_ slug: String) {
+        guard !quitting else { return }
+        Task {
+            do {
+                try await runtime.stopApp(slug)
+            } catch {
+                onAppActionError?(error.localizedDescription)
+            }
+        }
+    }
+
+    public func restartApp(_ slug: String) {
+        guard !quitting else { return }
+        Task {
+            do {
+                try await runtime.restartApp(slug)
+            } catch {
+                onAppActionError?(error.localizedDescription)
+            }
+        }
+    }
+
     public func stop() {
         guard !quitting, operation == nil, case .running = state else { return }
         let previous = state
@@ -131,6 +180,7 @@ public final class Supervisor {
         operation = Task {
             do {
                 try await runtime.stop()
+                installedApps = await runtime.installedApps()
                 state = .stopped
             } catch {
                 if quitting { operationFailure = error }
@@ -238,6 +288,8 @@ public final class Supervisor {
                         case .starting, .downloading, .running: self.state = .running(addresses)
                         default: break
                         }
+                    case .installedApps(let apps):
+                        self.installedApps = apps
                     case .failed(let message):
                         self.generation = UUID()
                         self.state = .failed(message)

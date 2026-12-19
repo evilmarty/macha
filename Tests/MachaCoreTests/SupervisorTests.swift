@@ -32,6 +32,9 @@ private actor FakeRuntime: SupervisorRuntime {
     var failOnCancellation = false
     var delayStop = false
     var stopRefusal: SupervisorLifecycleError?
+    var storedApps: [InstalledApp] = []
+    var appActions: [String] = []
+    var failAppAction = false
     var report: (@Sendable (RuntimeEvent) -> Void)?
 
     func setFailStart() { failStart = true }
@@ -39,6 +42,9 @@ private actor FakeRuntime: SupervisorRuntime {
     func setFailOnCancellation() { blockStart = true; failOnCancellation = true }
     func setDelayStop() { delayStop = true }
     func setStopRefusal(_ error: SupervisorLifecycleError) { stopRefusal = error }
+    func setStoredApps(_ apps: [InstalledApp]) { storedApps = apps }
+    func setFailAppAction(_ value: Bool) { failAppAction = value }
+    func recordedAppActions() -> [String] { appActions }
     func counts() -> (Int, Int) { (starts, stops) }
     func isReadyToReport() -> Bool { report != nil }
     func failUnexpectedly() { report?(.failed("unexpected exit")) }
@@ -46,6 +52,24 @@ private actor FakeRuntime: SupervisorRuntime {
     func reportWaiting() { report?(.progress("Waiting for Core to respond")) }
     func reportDownload(_ progress: Double) { report?(.downloadProgress("Downloading Core", progress)) }
     func reportEndpoints(_ addresses: [String]) { report?(.endpoints(addresses)) }
+    func reportInstalledApps(_ apps: [InstalledApp]) {
+        storedApps = apps
+        report?(.installedApps(apps))
+    }
+
+    func installedApps() async -> [InstalledApp] { storedApps }
+    func startApp(_ slug: String) async throws {
+        if failAppAction { throw TestFailure() }
+        appActions.append("start:\(slug)")
+    }
+    func stopApp(_ slug: String) async throws {
+        if failAppAction { throw TestFailure() }
+        appActions.append("stop:\(slug)")
+    }
+    func restartApp(_ slug: String) async throws {
+        if failAppAction { throw TestFailure() }
+        appActions.append("restart:\(slug)")
+    }
 
     func start(report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String] {
         starts += 1
@@ -79,11 +103,12 @@ final class SupervisorTests: XCTestCase {
         XCTFail("Timed out waiting for state")
     }
 
-    func testCoreImageDownloadReportsProgressOnlyWithoutInstalledRecord() async throws {
+    func testCoreImageDownloadReportsProgressOnlyWhenMissingFromImageStore() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let runtime = try MachaRuntime(directory: directory)
-        let store = try ImageStore(path: directory.appendingPathComponent("images"))
+        let imagesDirectory = directory.appendingPathComponent("images")
+        let store = try ImageStore(path: imagesDirectory)
         let progress = RecordedProgress()
 
         do {
@@ -92,13 +117,26 @@ final class SupervisorTests: XCTestCase {
         } catch {}
         XCTAssertEqual(progress.messages(), ["Downloading Home Assistant Core"])
 
-        try Data("{".utf8).write(to: directory.appendingPathComponent("installed-image.plist"))
+        let legacyRecord = directory.appendingPathComponent("installed-image.plist")
+        try Data("legacy".utf8).write(to: legacyRecord)
+        let reference = "ghcr.io/home-assistant/home-assistant:test"
+        let digest = "sha256:" + String(repeating: "a", count: 64)
+        let state: [String: [String: Any]] = [
+            reference: [
+                "digest": digest,
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "size": 359
+            ]
+        ]
+        let stateData = try JSONSerialization.data(withJSONObject: state)
+        try stateData.write(to: imagesDirectory.appendingPathComponent("state.json"))
+
         let cachedProgress = RecordedProgress()
-        do {
-            _ = try await runtime.installedImage(store: store, reference: "", report: cachedProgress.record)
-            XCTFail("An invalid installation record must fail")
-        } catch {}
+        let image = try await runtime.installedImage(store: store, reference: reference, report: cachedProgress.record)
+        XCTAssertEqual(image.reference, reference)
+        XCTAssertEqual(image.digest, digest)
         XCTAssertEqual(cachedProgress.messages(), ["Preparing Home Assistant Core"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyRecord.path))
     }
 
     func testDownloadProgressCoalescesUpdatesAndLogsPhaseOnce() async throws {
@@ -198,6 +236,55 @@ final class SupervisorTests: XCTestCase {
         try await waitUntil { supervisor.state == .starting("Waiting for Core to respond") }
         await runtime.reportEndpoints(["http://127.0.0.1:18924"])
         try await waitUntil { supervisor.state == .running(["http://127.0.0.1:18924"]) }
+    }
+
+    func testInstalledAppsUpdatesViaEventsAndRefresh() async throws {
+        let runtime = FakeRuntime()
+        let initial = [InstalledApp(slug: "core_a", name: "App A", state: .stopped)]
+        await runtime.setStoredApps(initial)
+        let supervisor = Supervisor(runtime: runtime)
+        var updates: [[InstalledApp]] = []
+        supervisor.onAppsChange = { updates.append($0) }
+
+        supervisor.refreshInstalledApps()
+        try await waitUntil { supervisor.installedApps == initial }
+        XCTAssertEqual(updates, [initial])
+
+        supervisor.start()
+        try await waitUntil { if case .running = supervisor.state { true } else { false } }
+
+        let running = [InstalledApp(slug: "core_a", name: "App A", state: .running, hasIngress: true)]
+        await runtime.reportInstalledApps(running)
+        try await waitUntil { supervisor.installedApps == running }
+        XCTAssertEqual(updates.last, running)
+
+        let stopped = [InstalledApp(slug: "core_a", name: "App A", state: .stopped, hasIngress: true)]
+        await runtime.setStoredApps(stopped)
+        supervisor.stop()
+        try await waitUntil { supervisor.state == .stopped }
+        XCTAssertEqual(supervisor.installedApps, stopped)
+    }
+
+    func testAppLifecycleActionsForwardToRuntimeAndReportErrors() async throws {
+        let runtime = FakeRuntime()
+        let supervisor = Supervisor(runtime: runtime)
+        var errors: [String] = []
+        supervisor.onAppActionError = { errors.append($0) }
+
+        supervisor.startApp("core_a")
+        supervisor.stopApp("core_a")
+        supervisor.restartApp("core_a")
+        try await waitUntil { errors.isEmpty }
+        for _ in 0..<200 {
+            if await runtime.recordedAppActions().count == 3 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let actions = await runtime.recordedAppActions()
+        XCTAssertEqual(Set(actions), ["start:core_a", "stop:core_a", "restart:core_a"])
+
+        await runtime.setFailAppAction(true)
+        supervisor.stopApp("core_a")
+        try await waitUntil { errors == ["test failure"] }
     }
 
     func testDiscoveryFailureDoesNotMarkCoreAsFailed() async throws {

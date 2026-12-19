@@ -13,6 +13,7 @@ actor SupervisorRuntimeSession {
     let storage: SupervisorBackupStorage
     let status: SupervisorStatusEndpoint
     let service: SupervisorBackupService
+    let apps: SupervisorAppsEndpoint
     let appRuntime: SupervisorAppRuntime
     let store: ImageStore
     let socket: URL
@@ -28,7 +29,7 @@ actor SupervisorRuntimeSession {
     private var stopped = false
 
     private init(jobs: SupervisorJobs, storage: SupervisorBackupStorage, status: SupervisorStatusEndpoint,
-                 service: SupervisorBackupService, appRuntime: SupervisorAppRuntime,
+                 service: SupervisorBackupService, apps: SupervisorAppsEndpoint, appRuntime: SupervisorAppRuntime,
                  store: ImageStore, image: Image, snapshots: SnapshotManager,
                  kernel: Kernel, initfs: Mount, socketDirectory: URL,
                  transport: SupervisorHTTPTransport, coreProxy: SupervisorCoreAPIProxy,
@@ -37,6 +38,7 @@ actor SupervisorRuntimeSession {
         self.storage = storage
         self.status = status
         self.service = service
+        self.apps = apps
         self.appRuntime = appRuntime
         self.store = store
         self.image = image
@@ -67,7 +69,8 @@ actor SupervisorRuntimeSession {
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         finalizeRestore: @escaping @Sendable (SupervisorJob) async throws -> Void,
-        restoreNeedsAttention: @escaping SupervisorRestoreCoordinator.Attention
+        restoreNeedsAttention: @escaping SupervisorRestoreCoordinator.Attention,
+        onAppsChange: (@Sendable ([InstalledApp]) -> Void)? = nil
     ) async throws -> SupervisorRuntimeSession {
         guard let maximumArchiveBytes = Int64(exactly: limits.archiveBytes), maximumArchiveBytes > 0 else {
             throw SupervisorHTTPTransportError.invalidAddress
@@ -101,7 +104,12 @@ actor SupervisorRuntimeSession {
             }
         )
         do {
-            let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("apps/runtime"))
+            let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("apps/runtime")) { _ in
+                guard let onAppsChange else { return }
+                Task {
+                    onAppsChange(await apps.installedApps())
+                }
+            }
             let services = SupervisorServicesEndpoint(
                 directory: directory,
                 installedApps: { try await registry.all() }
@@ -220,7 +228,8 @@ actor SupervisorRuntimeSession {
             ) { request in
                 await service.router.response(to: request)
             }
-            return SupervisorRuntimeSession(jobs: jobs, storage: storage, status: status, service: service, appRuntime: appRuntime,
+            return SupervisorRuntimeSession(jobs: jobs, storage: storage, status: status, service: service,
+                                            apps: apps, appRuntime: appRuntime,
                                             store: store,
                                             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
                                             socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy,

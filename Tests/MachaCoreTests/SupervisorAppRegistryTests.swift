@@ -40,6 +40,67 @@ final class SupervisorAppRegistryTests: XCTestCase {
         XCTAssertNil(removed)
     }
 
+    func testOnChangeAndReadSnapshotTrackAppLifecycle() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        XCTAssertEqual(try SupervisorAppRegistry.readSnapshot(in: directory), [])
+
+        final class Collector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var snapshots: [[SupervisorAppRecord]] = []
+            func append(_ records: [SupervisorAppRecord]) { lock.withLock { snapshots.append(records) } }
+            func all() -> [[SupervisorAppRecord]] { lock.withLock { snapshots } }
+        }
+        let collector = Collector()
+        let record = SupervisorAppRecord(slug: "core_example", image: "example:1",
+                                         imageDigest: "sha256:" + String(repeating: "a", count: 64),
+                                         version: "1", options: Data("{}".utf8), state: .stopped)
+        let registry = try SupervisorAppRegistry(directory: directory) { collector.append($0) }
+        try await registry.register(record)
+        try await registry.setState(.starting, for: record.slug)
+        try await registry.setState(.running, for: record.slug)
+        try await registry.setState(.stopping, for: record.slug)
+        try await registry.setState(.stopped, for: record.slug)
+        XCTAssertEqual(try SupervisorAppRegistry.readSnapshot(in: directory).map(\.slug), [record.slug])
+        try await registry.unregister(record.slug)
+
+        let states = collector.all().map { $0.map(\.state) }
+        XCTAssertEqual(states, [[.stopped], [.starting], [.running], [.stopping], [.stopped], []])
+        XCTAssertEqual(try SupervisorAppRegistry.readSnapshot(in: directory), [])
+    }
+
+    func testInstalledAppUIURLResolution() {
+        let ingress = InstalledApp(slug: "a0d7b954_vscode", name: "VS Code", state: .running, hasIngress: true)
+        XCTAssertEqual(ingress.uiURL(coreAddress: "http://starscream.local:8123")?.absoluteString,
+                       "http://starscream.local:8123/a0d7b954_vscode")
+        XCTAssertNil(ingress.uiURL(coreAddress: nil))
+
+        let stoppedIngress = InstalledApp(slug: "a0d7b954_vscode", name: "VS Code", state: .stopped, hasIngress: true)
+        XCTAssertNil(stoppedIngress.uiURL(coreAddress: "http://starscream.local:8123"))
+
+        let resolvedTemplate = InstalledApp.resolveWebUITemplate(
+            "[PROTO:ssl]://[HOST]:[PORT:8080]/ui",
+            ports: [SupervisorAppPort(host: 9080, guest: 8080)],
+            options: Data(#"{"ssl":true}"#.utf8)
+        )
+        XCTAssertEqual(resolvedTemplate, "https://[HOST]:9080/ui")
+
+        let webApp = InstalledApp(slug: "core_z2m", name: "Zigbee2MQTT", state: .running, webUI: resolvedTemplate)
+        XCTAssertEqual(webApp.uiURL(coreAddress: "http://starscream.local:8123")?.absoluteString,
+                       "https://starscream.local:9080/ui")
+        XCTAssertEqual(webApp.uiURL(coreAddress: "http://[::1]:8123")?.absoluteString,
+                       "https://[::1]:9080/ui")
+        XCTAssertEqual(webApp.uiURL(coreAddress: nil)?.absoluteString,
+                       "https://127.0.0.1:9080/ui")
+
+        // Unmapped port returns nil
+        XCTAssertNil(InstalledApp.resolveWebUITemplate(
+            "http://[HOST]:[PORT:8080]/",
+            ports: [],
+            options: Data("{}".utf8)
+        ))
+    }
+
     func testPersistsAndRecoversInterruptedApps() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

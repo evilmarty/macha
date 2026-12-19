@@ -9,6 +9,7 @@ private struct ConsoleLogError: LocalizedError {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let openLog: (URL, String, @escaping @MainActor @Sendable (Error?) -> Void) -> Void
     private let reportConsoleError: (Error) -> Void
+    private let openURL: (URL) -> Bool
     private(set) lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var supervisor: Supervisor?
     private var logs: LogStore?
@@ -16,10 +17,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var displayedError: String?
     init(logs: LogStore? = nil,
          openLog: @escaping (URL, String, @escaping @MainActor @Sendable (Error?) -> Void) -> Void,
-         reportConsoleError: @escaping (Error) -> Void) {
+         reportConsoleError: @escaping (Error) -> Void,
+         openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
         self.logs = logs
         self.openLog = openLog
         self.reportConsoleError = reportConsoleError
+        self.openURL = openURL
         super.init()
     }
 
@@ -56,6 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if case .failed(let message) = state { NSLog("macha: %@", message) }
                 self?.updateMenu()
             }
+            supervisor.onAppsChange = { [weak self] _ in
+                self?.updateMenu()
+            }
             supervisor.onDiscoveryWarning = { message in
                 NSLog("macha: %@", message)
                 let alert = NSAlert()
@@ -72,7 +78,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 alert.alertStyle = .warning
                 alert.runModal()
             }
+            supervisor.onAppActionError = { message in
+                let alert = NSAlert()
+                alert.messageText = "App could not be controlled"
+                alert.informativeText = message
+                alert.alertStyle = .warning
+                alert.runModal()
+            }
             updateMenu()
+            supervisor.refreshInstalledApps()
             if preferences.startCoreAutomatically { supervisor.start() }
         } catch {
             launchError = error.localizedDescription
@@ -109,11 +123,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func updateMenu() {
-        updateMenu(state: supervisor?.state, launchError: launchError, logsAvailable: coreLogAvailable)
+        updateMenu(state: supervisor?.state, launchError: launchError,
+                   logsAvailable: coreLogAvailable, installedApps: supervisor?.installedApps ?? [])
     }
 
     private var coreLogAvailable: Bool {
-        guard let url = logs?.coreLogURL else { return false }
+        logFileAvailable(at: logs?.coreLogURL)
+    }
+
+    private func appLogAvailable(for slug: String) -> Bool {
+        logFileAvailable(at: logs?.appLogURL(for: slug))
+    }
+
+    private func logFileAvailable(at url: URL?) -> Bool {
+        guard let url else { return false }
         let files = FileManager.default
         var isDirectory: ObjCBool = false
         return files.fileExists(atPath: url.path, isDirectory: &isDirectory)
@@ -121,15 +144,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        guard menu === item.menu?.items[2].submenu else { return }
-        menu.items[2].isEnabled = coreLogAvailable
+        if menu === item.menu {
+            supervisor?.refreshInstalledApps()
+        } else if menu === item.menu?.items[2].submenu {
+            menu.items[2].isEnabled = coreLogAvailable
+        } else if let appItem = item.menu?.items.first(where: { $0.submenu === menu }),
+                  let slug = appItem.representedObject as? String,
+                  let logsItem = menu.items.last {
+            logsItem.isEnabled = appLogAvailable(for: slug)
+        }
     }
 
-    func updateMenu(state: CoreState?, launchError: String?, logsAvailable: Bool) {
+    func updateMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
+                    installedApps: [InstalledApp] = []) {
         if let menu = item.menu {
-            updateMenu(menu, state: state, launchError: launchError, logsAvailable: logsAvailable)
+            updateMenu(menu, state: state, launchError: launchError,
+                       logsAvailable: logsAvailable, installedApps: installedApps)
         } else {
-            item.menu = makeMenu(state: state, launchError: launchError, logsAvailable: logsAvailable)
+            item.menu = makeMenu(state: state, launchError: launchError,
+                                 logsAvailable: logsAvailable, installedApps: installedApps)
         }
         item.button?.toolTip = tooltip(for: state)
     }
@@ -172,7 +205,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func makeMenu(state: CoreState?, launchError: String?, logsAvailable: Bool) -> NSMenu {
+    func indicator(for state: InstalledApp.State) -> CoreStatusIndicator {
+        switch state {
+        case .running: return .running
+        case .starting, .stopping: return .starting
+        case .stopped, .interrupted: return .stopped
+        }
+    }
+
+    func makeMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
+                  installedApps: [InstalledApp] = []) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -188,21 +230,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         submenu.addItem(command("Logs", #selector(showLogs)))
         core.submenu = submenu
         menu.addItem(core)
+
         menu.addItem(.separator())
         menu.addItem(command("Quit", #selector(quit), key: "q"))
-        updateMenu(menu, state: state, launchError: launchError, logsAvailable: logsAvailable)
+        updateMenu(menu, state: state, launchError: launchError,
+                   logsAvailable: logsAvailable, installedApps: installedApps)
         return menu
     }
 
-    private func updateMenu(_ menu: NSMenu, state: CoreState?, launchError: String?, logsAvailable: Bool) {
+    private func updateMenu(_ menu: NSMenu, state: CoreState?, launchError: String?, logsAvailable: Bool,
+                            installedApps: [InstalledApp]) {
         let open = menu.items[0]
+        let coreAddress: String?
         if case .running(let addresses) = state, let address = addresses.first,
            let url = URL(string: address), url.scheme == "http", url.host != nil {
             open.representedObject = address
             open.isEnabled = true
+            coreAddress = address
         } else {
             open.representedObject = nil
             open.isEnabled = false
+            coreAddress = nil
         }
 
         let core = menu.items[2]
@@ -245,6 +293,107 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             submenu.removeItem(at: 4)
             submenu.removeItem(at: 3)
         }
+
+        let coreRunning: Bool = if case .running = state { true } else { false }
+        updateAppItems(in: menu, installedApps: installedApps,
+                       coreAddress: coreAddress, coreRunning: coreRunning)
+    }
+
+    private func updateAppItems(in menu: NSMenu, installedApps: [InstalledApp],
+                                coreAddress: String?, coreRunning: Bool) {
+        let sorted = installedApps.sorted { lhs, rhs in
+            let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+            return order == .orderedSame ? lhs.slug < rhs.slug : order == .orderedAscending
+        }
+        let appStart = 3
+        let appCount = max(0, menu.items.count - 5)
+        let existingItems = Array(menu.items[appStart..<(appStart + appCount)])
+        let existingSlugs = existingItems.compactMap { $0.representedObject as? String }
+
+        if existingSlugs == sorted.map(\.slug), existingItems.count == sorted.count {
+            for (index, app) in sorted.enumerated() {
+                updateAppItem(existingItems[index], app: app, coreAddress: coreAddress, coreRunning: coreRunning)
+            }
+            return
+        }
+
+        for _ in 0..<appCount {
+            menu.removeItem(at: appStart)
+        }
+        for (index, app) in sorted.enumerated() {
+            let item = NSMenuItem(title: app.name, action: nil, keyEquivalent: "")
+            item.representedObject = app.slug
+            let appSubmenu = NSMenu(title: app.name)
+            appSubmenu.autoenablesItems = false
+            appSubmenu.delegate = self
+            item.submenu = appSubmenu
+            updateAppItem(item, app: app, coreAddress: coreAddress, coreRunning: coreRunning)
+            menu.insertItem(item, at: appStart + index)
+        }
+    }
+
+    private func updateAppItem(_ item: NSMenuItem, app: InstalledApp,
+                               coreAddress: String?, coreRunning: Bool) {
+        item.title = app.name
+        item.image = indicator(for: app.state).image
+        item.toolTip = nil
+        item.isEnabled = true
+
+        guard let submenu = item.submenu else { return }
+        let exposesUI = app.hasIngress || app.webUI != nil
+        let expectedCount = exposesUI ? 5 : 3
+        if submenu.items.count != expectedCount {
+            submenu.removeAllItems()
+            if exposesUI {
+                submenu.addItem(command("Open in browser", #selector(openAppUI(_:))))
+                submenu.addItem(.separator())
+            }
+            submenu.addItem(command("Start", #selector(startApp(_:))))
+            submenu.addItem(command("Restart", #selector(restartApp(_:))))
+            submenu.addItem(command("Logs", #selector(showAppLogs(_:))))
+        }
+
+        var offset = 0
+        if exposesUI {
+            let open = submenu.items[0]
+            if let url = app.uiURL(coreAddress: coreAddress) {
+                open.representedObject = url.absoluteString
+                open.isEnabled = true
+            } else {
+                open.representedObject = nil
+                open.isEnabled = false
+            }
+            offset = 2
+        }
+
+        let startStop = submenu.items[offset]
+        startStop.representedObject = app.slug
+        switch app.state {
+        case .running:
+            startStop.title = "Stop"
+            startStop.action = #selector(stopApp(_:))
+            startStop.isEnabled = coreRunning
+        case .starting:
+            startStop.title = "Stop"
+            startStop.action = #selector(stopApp(_:))
+            startStop.isEnabled = false
+        case .stopped, .interrupted:
+            startStop.title = "Start"
+            startStop.action = #selector(startApp(_:))
+            startStop.isEnabled = coreRunning
+        case .stopping:
+            startStop.title = "Start"
+            startStop.action = #selector(startApp(_:))
+            startStop.isEnabled = false
+        }
+
+        let restart = submenu.items[offset + 1]
+        restart.representedObject = app.slug
+        restart.isEnabled = coreRunning && app.state == .running
+
+        let logsItem = submenu.items[offset + 2]
+        logsItem.representedObject = app.slug
+        logsItem.isEnabled = appLogAvailable(for: app.slug)
     }
 
     enum CoreStatusIndicator: Equatable {
@@ -308,6 +457,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func startCore() { supervisor?.start() }
     @objc private func stopCore() { supervisor?.stop() }
     @objc private func restartCore() { supervisor?.restart() }
+    @objc private func startApp(_ sender: NSMenuItem) {
+        guard let slug = sender.representedObject as? String else { return }
+        supervisor?.startApp(slug)
+    }
+    @objc private func stopApp(_ sender: NSMenuItem) {
+        guard let slug = sender.representedObject as? String else { return }
+        supervisor?.stopApp(slug)
+    }
+    @objc private func restartApp(_ sender: NSMenuItem) {
+        guard let slug = sender.representedObject as? String else { return }
+        supervisor?.restartApp(slug)
+    }
     @objc private func quit() { NSApplication.shared.terminate(self) }
 
     @objc private func showError() {
@@ -321,9 +482,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openAddress(_ sender: NSMenuItem) {
         guard let value = sender.representedObject as? String, let url = URL(string: value),
-              NSWorkspace.shared.open(url) else {
+              openURL(url) else {
             let alert = NSAlert()
             alert.messageText = "Could not open Home Assistant"
+            alert.informativeText = "Check your default browser and try again."
+            alert.alertStyle = .warning
+            alert.runModal()
+            return
+        }
+    }
+
+    @objc private func openAppUI(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String, let url = URL(string: value),
+              openURL(url) else {
+            let alert = NSAlert()
+            alert.messageText = "Could not open app UI"
             alert.informativeText = "Check your default browser and try again."
             alert.alertStyle = .warning
             alert.runModal()
@@ -334,6 +507,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showLogs() {
         guard coreLogAvailable, let url = logs?.coreLogURL else {
             reportConsoleError(ConsoleLogError(errorDescription: "The Core log file is no longer available."))
+            return
+        }
+        openLog(url, "com.apple.Console") { [weak self] error in
+            if let error { self?.reportConsoleError(error) }
+        }
+    }
+
+    @objc private func showAppLogs(_ sender: NSMenuItem) {
+        guard let slug = sender.representedObject as? String,
+              appLogAvailable(for: slug), let url = logs?.appLogURL(for: slug) else {
+            reportConsoleError(ConsoleLogError(errorDescription: "The app log file is no longer available."))
             return
         }
         openLog(url, "com.apple.Console") { [weak self] error in

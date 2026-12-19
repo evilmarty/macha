@@ -358,4 +358,126 @@ final class MenuTests: XCTestCase {
             XCTAssertFalse(menu.items[0].isEnabled)
         }
     }
+
+    func testAppsSubmenuListsInstalledAppsAndUpdatesInPlace() throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let logsDir = directory.appendingPathComponent("logs")
+        let store = try LogStore(directory: logsDir)
+        var openedLogs: [(URL, String)] = []
+        var openedURLs: [URL] = []
+        let delegate = AppDelegate(logs: store, openLog: { url, identifier, completion in
+            openedLogs.append((url, identifier))
+            completion(nil)
+        }, reportConsoleError: { _ in }, openURL: { url in
+            openedURLs.append(url)
+            return true
+        })
+        defer { NSStatusBar.system.removeStatusItem(delegate.item) }
+
+        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
+                            launchError: nil, logsAvailable: true, installedApps: [])
+        let menu = try XCTUnwrap(delegate.item.menu)
+        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Quit"])
+
+        let apps: [InstalledApp] = [
+            InstalledApp(slug: "core_mariadb", name: "MariaDB", state: .running),
+            InstalledApp(slug: "a0d7b954_vscode", name: "Studio Code Server", state: .running, hasIngress: true),
+            InstalledApp(slug: "core_zigbee2mqtt", name: "Zigbee2MQTT", state: .running,
+                         webUI: "http://[HOST]:8080/"),
+            InstalledApp(slug: "core_duckdns", name: "Duck DNS", state: .stopped, hasIngress: true)
+        ]
+        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
+                            launchError: nil, logsAvailable: true, installedApps: apps)
+        XCTAssertTrue(delegate.item.menu === menu)
+        XCTAssertEqual(menu.items.map(\.title), [
+            "Open in browser", "", "Core",
+            "Duck DNS", "MariaDB", "Studio Code Server", "Zigbee2MQTT",
+            "", "Quit"
+        ])
+        let appItems = Array(menu.items[3..<7])
+        XCTAssertTrue(appItems.allSatisfy(\.isEnabled))
+        XCTAssertTrue(appItems.allSatisfy { $0.toolTip == nil })
+
+        // Duck DNS is stopped and has ingress -> submenu has disabled Open in browser, enabled Start, disabled Restart, disabled Logs
+        let duckSubmenu = try XCTUnwrap(appItems[0].submenu)
+        XCTAssertEqual(duckSubmenu.items.map(\.title), ["Open in browser", "", "Start", "Restart", "Logs"])
+        XCTAssertFalse(duckSubmenu.items[0].isEnabled)
+        XCTAssertTrue(duckSubmenu.items[2].isEnabled)
+        XCTAssertEqual(duckSubmenu.items[2].action.map(NSStringFromSelector), "startApp:")
+        XCTAssertFalse(duckSubmenu.items[3].isEnabled)
+        XCTAssertFalse(duckSubmenu.items[4].isEnabled)
+
+        // MariaDB has no UI -> submenu has Stop, Restart, Logs
+        let mariaSubmenu = try XCTUnwrap(appItems[1].submenu)
+        XCTAssertEqual(mariaSubmenu.items.map(\.title), ["Stop", "Restart", "Logs"])
+        XCTAssertTrue(mariaSubmenu.items[0].isEnabled)
+        XCTAssertEqual(mariaSubmenu.items[0].action.map(NSStringFromSelector), "stopApp:")
+        XCTAssertTrue(mariaSubmenu.items[1].isEnabled)
+        XCTAssertEqual(mariaSubmenu.items[1].action.map(NSStringFromSelector), "restartApp:")
+        XCTAssertFalse(mariaSubmenu.items[2].isEnabled)
+
+        // App log availability updates on menuWillOpen and opens <slug>.log in Console
+        let mariaLog = logsDir.appendingPathComponent("core_mariadb.log")
+        try Data("MariaDB ready\n".utf8).write(to: mariaLog)
+        delegate.menuWillOpen(mariaSubmenu)
+        XCTAssertTrue(mariaSubmenu.items[2].isEnabled)
+        XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(mariaSubmenu.items[2].action),
+                                                      to: mariaSubmenu.items[2].target,
+                                                      from: mariaSubmenu.items[2]))
+        XCTAssertEqual(openedLogs.map(\.0), [mariaLog])
+        XCTAssertEqual(openedLogs.map(\.1), ["com.apple.Console"])
+
+        // Studio Code Server has ingress and is running -> Open in browser opens ingress URL
+        let vscodeSubmenu = try XCTUnwrap(appItems[2].submenu)
+        XCTAssertEqual(vscodeSubmenu.items.map(\.title), ["Open in browser", "", "Stop", "Restart", "Logs"])
+        let vscodeOpen = vscodeSubmenu.items[0]
+        XCTAssertTrue(vscodeOpen.isEnabled)
+        XCTAssertEqual(vscodeOpen.representedObject as? String,
+                       "http://starscream.local:8123/a0d7b954_vscode")
+        XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(vscodeOpen.action),
+                                                      to: vscodeOpen.target, from: vscodeOpen))
+
+        // Zigbee2MQTT has webUI and is running -> Open in browser opens resolved webUI URL
+        let z2mSubmenu = try XCTUnwrap(appItems[3].submenu)
+        let z2mOpen = z2mSubmenu.items[0]
+        XCTAssertTrue(z2mOpen.isEnabled)
+        XCTAssertEqual(z2mOpen.representedObject as? String, "http://starscream.local:8080/")
+        XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(z2mOpen.action),
+                                                      to: z2mOpen.target, from: z2mOpen))
+
+        XCTAssertEqual(openedURLs.map(\.absoluteString), [
+            "http://starscream.local:8123/a0d7b954_vscode",
+            "http://starscream.local:8080/"
+        ])
+
+        // State updates preserve app submenu identity in place
+        let updatedApps = apps.map { app in
+            app.slug == "core_mariadb"
+                ? InstalledApp(slug: app.slug, name: app.name, state: .stopped)
+                : app
+        }
+        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
+                            launchError: nil, logsAvailable: true, installedApps: updatedApps)
+        XCTAssertTrue(menu.items[4].submenu === mariaSubmenu)
+        XCTAssertEqual(mariaSubmenu.items[0].title, "Start")
+        XCTAssertEqual(mariaSubmenu.items[0].action.map(NSStringFromSelector), "startApp:")
+        XCTAssertFalse(mariaSubmenu.items[1].isEnabled)
+
+        // Removing all apps removes them from the top-level menu in place
+        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
+                            launchError: nil, logsAvailable: true, installedApps: [])
+        XCTAssertTrue(delegate.item.menu === menu)
+        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Quit"])
+    }
+
+    func testAppStatusIndicatorsCoverAllStates() {
+        let delegate = AppDelegate()
+        XCTAssertEqual(delegate.indicator(for: InstalledApp.State.running), .running)
+        XCTAssertEqual(delegate.indicator(for: InstalledApp.State.starting), .starting)
+        XCTAssertEqual(delegate.indicator(for: InstalledApp.State.stopping), .starting)
+        XCTAssertEqual(delegate.indicator(for: InstalledApp.State.stopped), .stopped)
+        XCTAssertEqual(delegate.indicator(for: InstalledApp.State.interrupted), .stopped)
+    }
 }

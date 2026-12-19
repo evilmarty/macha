@@ -12,6 +12,11 @@ public final class LogStore: Writer, @unchecked Sendable {
     private let kind: Kind
     private let coreLogProvider: (@Sendable () -> URL)?
     public var coreLogURL: URL? { coreLogProvider?() }
+
+    public func appLogURL(for slug: String) -> URL? {
+        guard SupervisorAppRecord.validSlug(slug) else { return nil }
+        return directory.appendingPathComponent("\(slug).log")
+    }
     private let maxBytes: UInt64
     private let generations: Int
     private let outputLines: LogLineBuffer

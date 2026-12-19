@@ -8,6 +8,7 @@ public enum RuntimeEvent: Sendable {
     case progress(String)
     case downloadProgress(String, Double)
     case endpoints([String])
+    case installedApps([InstalledApp])
     case failed(String)
     case discoveryWarning(String)
 }
@@ -15,6 +16,17 @@ public enum RuntimeEvent: Sendable {
 public protocol SupervisorRuntime: Sendable {
     func start(report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String]
     func stop() async throws
+    func installedApps() async -> [InstalledApp]
+    func startApp(_ slug: String) async throws
+    func stopApp(_ slug: String) async throws
+    func restartApp(_ slug: String) async throws
+}
+
+public extension SupervisorRuntime {
+    func installedApps() async -> [InstalledApp] { [] }
+    func startApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
+    func stopApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
+    func restartApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
 }
 
 public enum SupervisorLifecycleError: LocalizedError {
@@ -323,12 +335,16 @@ public actor MachaRuntime: SupervisorRuntime {
                     },
                     restoreNeedsAttention: { [weak self] _, _ in
                         await self?.restoreNeedsAttention()
+                    },
+                    onAppsChange: { [weak self] installed in
+                        Task { await self?.reportInstalledApps(installed) }
                     }
                 )
                 supervisorSession = session
                 createdSession = true
                 let outcome = try await session.service.reconcileAfterGuestsStopped(directory: directory)
                 try await session.appRuntime.registry.recoverAfterGuestsStopped()
+                report(.installedApps(await session.apps.installedApps()))
                 if case .resumeRestoredCore(let job) = outcome { restore = job }
                 if case .previousBoot(let previousBoot) = fenceState {
                     try fence.clear(expectedBoot: previousBoot)
@@ -815,6 +831,47 @@ public actor MachaRuntime: SupervisorRuntime {
 
     private func restoreNeedsAttention() {
         reportEvent?(.failed("Restore requires manual recovery. Restart the Mac before retrying."))
+    }
+
+    private func reportInstalledApps(_ installed: [InstalledApp]) {
+        reportEvent?(.installedApps(installed))
+    }
+
+    public func startApp(_ slug: String) async throws {
+        guard let session = supervisorSession else { throw SupervisorAppRuntimeError.unavailable }
+        try await session.appRuntime.start(slug)
+    }
+
+    public func stopApp(_ slug: String) async throws {
+        guard let session = supervisorSession else { throw SupervisorAppRuntimeError.unavailable }
+        try await session.appRuntime.stop(slug)
+    }
+
+    public func restartApp(_ slug: String) async throws {
+        guard let session = supervisorSession else { throw SupervisorAppRuntimeError.unavailable }
+        try await session.appRuntime.restart(slug)
+    }
+
+    public func installedApps() async -> [InstalledApp] {
+        if let session = supervisorSession {
+            return await session.apps.installedApps()
+        }
+        let runtimeDirectory = directory.appendingPathComponent("apps/runtime", isDirectory: true)
+        guard let records = try? SupervisorAppRegistry.readSnapshot(in: runtimeDirectory), !records.isEmpty else {
+            return []
+        }
+        let appsDirectory = directory.appendingPathComponent("apps", isDirectory: true)
+        if let endpoint = try? SupervisorAppsEndpoint(directory: appsDirectory) {
+            return await endpoint.installedApps(from: records)
+        }
+        return records.map { record in
+            InstalledApp(
+                slug: record.slug,
+                name: record.slug,
+                state: InstalledApp.State(record.state),
+                hasIngress: record.ingress != nil
+            )
+        }
     }
 
     private func start(

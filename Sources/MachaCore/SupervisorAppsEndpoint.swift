@@ -1448,6 +1448,40 @@ actor SupervisorAppsEndpoint {
         return Summary(addons: addons, repositories: repos)
     }
 
+    func installedApps(from records: [SupervisorAppRecord]) -> [InstalledApp] {
+        let appsBySlug: [String: App]
+        do {
+            appsBySlug = Dictionary(uniqueKeysWithValues: (try readLocalApps()).map { ($0.slug, $0) })
+        } catch {
+            appsBySlug = [:]
+        }
+        return records.map { record in
+            let app = appsBySlug[record.slug]
+            let name = (app?.config["name"] as? String) ?? record.slug
+            let webUI = InstalledApp.resolveWebUITemplate(
+                app?.config["webui"] as? String,
+                ports: record.ports,
+                options: record.options
+            )
+            return InstalledApp(
+                slug: record.slug,
+                name: name,
+                state: InstalledApp.State(record.state),
+                hasIngress: record.ingress != nil,
+                webUI: webUI
+            )
+        }
+    }
+
+    func installedApps() async -> [InstalledApp] {
+        guard let runtime else { return [] }
+        do {
+            return installedApps(from: try await runtime.registry.all())
+        } catch {
+            return []
+        }
+    }
+
     func definition(for slug: String) async throws -> SupervisorAppDefinition {
         guard let app = try await loadApps().first(where: { $0.slug == slug }) else {
             throw SupervisorAppRegistryError.notFound

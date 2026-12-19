@@ -41,6 +41,10 @@ actor SupervisorIngress {
     }
 
     func url(for record: SupervisorAppRecord) async throws -> String? {
+        try await endpoints(for: record)?.url
+    }
+
+    func endpoints(for record: SupervisorAppRecord) async throws -> (entry: String, url: String)? {
         guard let ingress = record.ingress else { return nil }
         guard let runtime, try await runtime.registry.get(record.slug) == record, self.runtime === runtime else {
             throw SupervisorAppRegistryError.notFound
@@ -52,7 +56,9 @@ actor SupervisorIngress {
             token = try SupervisorAppGateway.makeToken()
             tokens[record.slug] = token
         }
-        return "/api/hassio_ingress/\(token)/\(ingress.entry)"
+        let normalizedEntry = ingress.entry.drop(while: { $0 == "/" })
+        let base = "/api/hassio_ingress/\(token)"
+        return (entry: base, url: "\(base)/\(normalizedEntry)")
     }
 
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {

@@ -83,7 +83,9 @@ struct SupervisorAppDefinition: Sendable {
                   configuration["panel_icon"] == nil || configuration["panel_icon"] is String else {
                 throw SupervisorAppDefinitionError.invalid("panel")
             }
-            ingress = SupervisorAppIngress(port: port, entry: configuration["ingress_entry"] as? String ?? "",
+            let rawEntry = configuration["ingress_entry"] as? String ?? ""
+            let entry = String(rawEntry.drop(while: { $0 == "/" }))
+            ingress = SupervisorAppIngress(port: port, entry: entry,
                                            admin: try Self.boolean("panel_admin", in: configuration, default: true),
                                            title: configuration["panel_title"] as? String
                                                ?? configuration["name"] as? String ?? slug,
@@ -195,10 +197,14 @@ struct SupervisorAppDefinition: Sendable {
         self.version = version
         options = try JSONSerialization.data(withJSONObject: rawOptions, options: [.sortedKeys])
         if let schema = configuration["schema"] {
-            guard schema is [String: Any], JSONSerialization.isValidJSONObject(schema) else {
-                throw SupervisorAppDefinitionError.invalid("options schema")
+            if let number = schema as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID(), !number.boolValue {
+                optionsSchema = nil
+            } else {
+                guard schema is [String: Any], JSONSerialization.isValidJSONObject(schema) else {
+                    throw SupervisorAppDefinitionError.invalid("options schema")
+                }
+                optionsSchema = try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys])
             }
-            optionsSchema = try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys])
         } else {
             optionsSchema = nil
         }

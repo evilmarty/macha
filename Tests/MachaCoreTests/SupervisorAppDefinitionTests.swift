@@ -67,11 +67,23 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         }
         var streaming = base
         streaming["ingress_stream"] = true
+        streaming["ingress_entry"] = "/ui"
         let streamed = try SupervisorAppDefinition(slug: "core_editor", configuration: streaming)
             .record(imageDigest: "sha256:" + String(repeating: "a", count: 64))
         XCTAssertEqual(streamed.ingress?.stream, true)
+        XCTAssertEqual(streamed.ingress?.entry, "ui")
         XCTAssertEqual(try PropertyListDecoder().decode(SupervisorAppRecord.self,
                                                         from: PropertyListEncoder().encode(streamed)), streamed)
+    }
+
+    func testSchemaFalseIsTreatedAsNoSchema() throws {
+        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app", "schema": false
+        ])
+        XCTAssertNil(definition.optionsSchema)
+        XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_example", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app", "schema": true
+        ]))
     }
 
     func testObjectMappingsAndAliases() throws {

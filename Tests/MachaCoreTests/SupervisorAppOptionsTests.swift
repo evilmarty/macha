@@ -22,9 +22,14 @@ final class SupervisorAppOptionsTests: XCTestCase {
         invalid = valid
         invalid["accounts"] = [["user": "example"]]
         XCTAssertThrowsError(try SupervisorAppOptions.validate(invalid, schema: schema))
-        invalid = valid
-        invalid["unexpected"] = "value"
-        XCTAssertThrowsError(try SupervisorAppOptions.validate(invalid, schema: schema))
+        var withUnknown = valid
+        withUnknown["unexpected"] = "value"
+        withUnknown["accounts"] = [["user": "example", "password": "value", "extra": 123]]
+        let sanitized = try SupervisorAppOptions.validate(withUnknown, schema: schema)
+        XCTAssertNil(sanitized["unexpected"])
+        let accounts = try XCTUnwrap(sanitized["accounts"] as? [[String: Any]])
+        XCTAssertNil(accounts.first?["extra"])
+        XCTAssertEqual(accounts.first?["user"] as? String, "example")
         invalid = valid
         invalid["accounts"] = [["user": "!secret account", "password": "value"]]
         XCTAssertThrowsError(try SupervisorAppOptions.validate(invalid, schema: schema))

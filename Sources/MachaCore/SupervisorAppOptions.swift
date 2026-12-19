@@ -69,12 +69,16 @@ enum SupervisorAppOptions {
         return result
     }
 
-    static func validate(_ options: [String: Any], schema: [String: Any]) throws {
+    @discardableResult
+    static func validate(_ options: [String: Any], schema: [String: Any]) throws -> [String: Any] {
         try validateMap(options, schema: schema)
     }
 
-    private static func validateMap(_ value: [String: Any], schema: [String: Any]) throws {
-        guard Set(value.keys).isSubset(of: Set(schema.keys)) else { throw SupervisorAppOptionsError.invalid }
+    private static func validateMap(_ value: [String: Any], schema: [String: Any]) throws -> [String: Any] {
+        var sanitized: [String: Any] = [:]
+        for key in value.keys.sorted() where schema[key] == nil {
+            NSLog("macha: ignoring unknown app option '%@'", key)
+        }
         for key in schema.keys.sorted() {
             guard let specification = schema[key] else { continue }
             let safeKey = !key.isEmpty && key.utf8.count <= 128 && key.utf8.allSatisfy {
@@ -85,13 +89,14 @@ enum SupervisorAppOptions {
                 throw safeKey ? SupervisorAppOptionsError.invalidOption(key) : .invalid
             }
             do {
-                try validateValue(item, specification: specification)
+                sanitized[key] = try validateValue(item, specification: specification)
             } catch SupervisorAppOptionsError.invalid {
                 throw safeKey ? SupervisorAppOptionsError.invalidOption(key) : .invalid
             } catch SupervisorAppOptionsError.invalidOption(let child) {
                 throw safeKey ? SupervisorAppOptionsError.invalidOption("\(key).\(child)") : .invalid
             }
         }
+        return sanitized
     }
 
     private static func optional(_ specification: Any) -> Bool {
@@ -100,17 +105,15 @@ enum SupervisorAppOptions {
         return false
     }
 
-    private static func validateValue(_ value: Any, specification: Any) throws {
+    private static func validateValue(_ value: Any, specification: Any) throws -> Any {
         if let nested = specification as? [String: Any] {
             guard let object = value as? [String: Any] else { throw SupervisorAppOptionsError.invalid }
-            try validateMap(object, schema: nested)
-            return
+            return try validateMap(object, schema: nested)
         }
         if let list = specification as? [Any] {
             guard list.count == 1 else { throw SupervisorAppOptionsError.unsupported }
             guard let values = value as? [Any] else { throw SupervisorAppOptionsError.invalid }
-            for item in values { try validateValue(item, specification: list[0]) }
-            return
+            return try values.map { try validateValue($0, specification: list[0]) }
         }
         guard let raw = specification as? String else { throw SupervisorAppOptionsError.unsupported }
         let type = raw.hasSuffix("?") ? String(raw.dropLast()) : raw
@@ -121,7 +124,7 @@ enum SupervisorAppOptions {
             guard let text = value as? String else { throw SupervisorAppOptionsError.invalid }
             let choices = type.dropFirst(5).dropLast().split(separator: "|").map(String.init)
             guard choices.contains(text) else { throw SupervisorAppOptionsError.invalid }
-            return
+            return text
         }
         if type.hasPrefix("match("), type.hasSuffix(")") {
             guard let text = value as? String else { throw SupervisorAppOptionsError.invalid }
@@ -130,7 +133,7 @@ enum SupervisorAppOptions {
                   expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil else {
                 throw SupervisorAppOptionsError.invalid
             }
-            return
+            return text
         }
         let parts = type.split(separator: "(", maxSplits: 1, omittingEmptySubsequences: false)
         let name = String(parts[0])
@@ -176,5 +179,6 @@ enum SupervisorAppOptions {
         default:
             throw SupervisorAppOptionsError.unsupported
         }
+        return value
     }
 }

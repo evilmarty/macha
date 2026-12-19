@@ -6,6 +6,7 @@ import Yams
 enum SupervisorAppsError: LocalizedError {
     case invalidRepository
     case repositoryNotFound
+    case repositoryInUse
     case repositoryUnavailable
     case invalidRepositoryData
 
@@ -13,6 +14,7 @@ enum SupervisorAppsError: LocalizedError {
         switch self {
         case .invalidRepository: "The app repository URL is invalid."
         case .repositoryNotFound: "The app repository was not found."
+        case .repositoryInUse: "The app repository is in use by installed apps."
         case .repositoryUnavailable: "The app repository could not be refreshed."
         case .invalidRepositoryData: "The app repository contains invalid metadata."
         }
@@ -265,17 +267,20 @@ actor SupervisorAppsEndpoint {
                ["info", "icon", "logo", "documentation", "changelog"].contains(parts[2]) {
                 guard request.method == "GET" else { return .error(405, "Method not allowed") }
                 guard validRead(request) else { return .error(400, "Invalid app request") }
-                guard let app = try await loadApps().first(where: { $0.slug == parts[1] }) else {
+                let slug = parts[1]
+                let record = try await runtime?.registry.get(slug)
+                let app = try await loadApps().first(where: { $0.slug == slug })
+                guard record != nil || app != nil else {
                     return .error(404, "App not found")
                 }
                 if parts[2] == "info" {
-                    let record = try await runtime?.registry.get(parts[1])
-                    var details = try record.map { try Self.installedDetails($0, app: app) } ?? app.uninstalledDetails
-                    if let record, let ingressInfo = record.ingress, let ingress,
-                       let url = try await ingress.url(for: record) {
-                        details["ingress_entry"] = String(url.dropLast(ingressInfo.entry.count + 1))
-                        details["ingress_url"] = url
-                        details["ingress_port"] = ingressInfo.port
+                    let details: [String: Any]
+                    if let record {
+                        details = try await installedDetails(record, app: app)
+                    } else if let app {
+                        details = app.uninstalledDetails
+                    } else {
+                        return .error(404, "App not found")
                     }
                     return try json(["result": "ok", "data": details])
                 }
@@ -349,8 +354,8 @@ actor SupervisorAppsEndpoint {
                           let value = try? JSONDecoder().decode(AddRepository.self, from: request.body) else {
                         return .error(400, "Invalid repository request")
                     }
-                    let repository = try await addRepository(value.repository)
-                    return try json(["result": "ok", "data": repository.json])
+                    _ = try await addRepository(value.repository)
+                    return try json(["result": "ok", "data": [:] as [String: Any]])
                 default:
                     return .error(405, "Method not allowed")
                 }
@@ -365,7 +370,7 @@ actor SupervisorAppsEndpoint {
                     return try json(["result": "ok", "data": repository.json])
                 case "DELETE":
                     guard validDelete(request) else { return .error(400, "Invalid repository request") }
-                    try removeRepository(parts[2])
+                    try await removeRepository(parts[2])
                     return try json(["result": "ok", "data": [:] as [String: Any]])
                 default:
                     return .error(405, "Method not allowed")
@@ -376,6 +381,9 @@ actor SupervisorAppsEndpoint {
             return .error(409, error.localizedDescription)
         } catch let error as SupervisorAppsError {
             if case .invalidRepository = error {
+                return .error(400, error.localizedDescription)
+            }
+            if case .repositoryInUse = error {
                 return .error(400, error.localizedDescription)
             }
             if case .repositoryNotFound = error {
@@ -425,35 +433,77 @@ actor SupervisorAppsEndpoint {
         return value
     }
 
-    private static func installedDetails(_ record: SupervisorAppRecord, app: App) throws -> [String: Any] {
-        var value = app.uninstalledDetails
-        for (key, item) in storeModel(app, record: record) { value[key] = item }
-        value["state"] = state(record)
+    private func installedDetails(_ record: SupervisorAppRecord, app: App?) async throws -> [String: Any] {
+        var value: [String: Any]
+        if let app {
+            value = app.uninstalledDetails
+            for (key, item) in Self.storeModel(app, record: record) { value[key] = item }
+            value["detached"] = false
+        } else {
+            let hostname = record.slug.replacingOccurrences(of: "_", with: "-")
+            value = Self.installedModel(record, app: nil)
+            value["advanced"] = false
+            value["arch"] = [String]()
+            value["build"] = false
+            value["documentation"] = false
+            value["homeassistant"] = NSNull()
+            value["url"] = NSNull()
+            value["apparmor"] = "default"
+            value["auth_api"] = false
+            value["docker_api"] = false
+            value["full_access"] = false
+            value["hassio_api"] = record.supervisorAPI
+            value["homeassistant_api"] = record.homeAssistantAPI
+            value["host_network"] = false
+            value["host_pid"] = false
+            value["ingress"] = record.ingress != nil
+            value["hassio_role"] = record.supervisorRole?.rawValue ?? "default"
+            value["long_description"] = NSNull()
+            value["rating"] = 1
+            value["signed"] = false
+            value["hostname"] = hostname
+            value["dns"] = [hostname]
+            value["schema"] = NSNull()
+            value["changelog"] = false
+            value["system_managed"] = false
+            value["system_managed_config_entry"] = NSNull()
+        }
+        value["state"] = Self.state(record)
         value["boot"] = "manual"
         value["boot_config"] = "manual_only"
         value["auto_update"] = false
         value["watchdog"] = false
         value["protected"] = true
-        value["machine"] = app.config["machine"] as? [String] ?? []
-        value["network_description"] = app.config["ports_description"] as? [String: String] ?? [:]
+        value["machine"] = app?.config["machine"] as? [String] ?? []
+        value["network_description"] = app?.config["ports_description"] as? [String: String] ?? [:]
         for key in ["host_ipc", "host_uts", "host_dbus", "stdin", "gpio", "usb", "uart",
                     "kernel_modules", "devicetree", "udev", "video", "audio"] {
-            value[key] = app.config[key] as? Bool ?? false
+            value[key] = app?.config[key] as? Bool ?? false
         }
         for key in ["privileged", "services", "discovery", "devices"] {
-            value[key] = app.config[key] as? [String] ?? []
+            value[key] = app?.config[key] as? [String] ?? []
         }
         value["translations"] = [:] as [String: Any]
         value["ingress_entry"] = NSNull()
         value["ingress_url"] = NSNull()
         value["ingress_port"] = NSNull()
         value["ingress_panel"] = record.ingress?.panel ?? false
+        if let ingressInfo = record.ingress, let ingress,
+           let endpoints = try? await ingress.endpoints(for: record) {
+            value["ingress_entry"] = endpoints.entry
+            value["ingress_url"] = endpoints.url
+            value["ingress_port"] = ingressInfo.port
+        }
         value["audio_input"] = NSNull()
         value["audio_output"] = NSNull()
-        value["ip_address"] = "0.0.0.0"
+        if let runtime, let address = try? await runtime.address(record.slug) {
+            value["ip_address"] = address
+        } else {
+            value["ip_address"] = "0.0.0.0"
+        }
         value["log_format"] = "plain"
-        value["startup"] = app.config["startup"] as? String ?? "application"
-        value["webui"] = app.config["webui"] as? String ?? NSNull() as Any
+        value["startup"] = app?.config["startup"] as? String ?? "application"
+        value["webui"] = app?.config["webui"] as? String ?? NSNull() as Any
         value["operation"] = NSNull()
         guard let options = try JSONSerialization.jsonObject(with: record.options) as? [String: Any] else {
             throw SupervisorAppRegistryError.invalidRecord
@@ -577,14 +627,25 @@ actor SupervisorAppsEndpoint {
                 let panel = body["ingress_panel"] == nil ? nil : Self.requestBoolean("ingress_panel", in: body)
                 let data: Data?
                 if let raw = body["options"] {
-                    guard let options = raw as? [String: Any], JSONSerialization.isValidJSONObject(options) else {
-                        return .error(400, "Unsupported app configuration")
+                    if raw is NSNull {
+                        let app = try await loadApps().first(where: { $0.slug == slug })
+                        let defaults = app?.config["options"] as? [String: Any] ?? [:]
+                        guard JSONSerialization.isValidJSONObject(defaults) else {
+                            return .error(400, "Unsupported app configuration")
+                        }
+                        data = try JSONSerialization.data(withJSONObject: defaults, options: [.sortedKeys])
+                    } else {
+                        guard let options = raw as? [String: Any], JSONSerialization.isValidJSONObject(options) else {
+                            return .error(400, "Unsupported app configuration")
+                        }
+                        let validated: [String: Any]
+                        if let schema = try await optionsSchema(for: existing) {
+                            validated = try SupervisorAppOptions.validate(options, schema: schema)
+                        } else {
+                            validated = options
+                        }
+                        data = try JSONSerialization.data(withJSONObject: validated, options: [.sortedKeys])
                     }
-                    guard let schema = try await optionsSchema(for: existing) else {
-                        return .error(400, "App options schema is unavailable")
-                    }
-                    try SupervisorAppOptions.validate(options, schema: schema)
-                    data = try JSONSerialization.data(withJSONObject: options, options: [.sortedKeys])
                 } else {
                     data = nil
                 }
@@ -681,7 +742,7 @@ actor SupervisorAppsEndpoint {
             return .error(400, "Invalid app request")
         }
         guard let schema = try await optionsSchema(for: record) else {
-            return .error(400, "App options schema is unavailable")
+            return try json(["result": "ok", "data": ["valid": true, "message": "", "pwned": false]])
         }
         let options: [String: Any]
         if submitted.isEmpty {
@@ -694,11 +755,11 @@ actor SupervisorAppsEndpoint {
         }
         do {
             try SupervisorAppOptions.validate(options, schema: schema)
-            return try json(["result": "ok", "data": ["valid": true, "message": "", "pwned": NSNull()]])
+            return try json(["result": "ok", "data": ["valid": true, "message": "", "pwned": false]])
         } catch let error as SupervisorAppOptionsError {
             guard case .unsupported = error else {
                 return try json(["result": "ok", "data": [
-                    "valid": false, "message": error.localizedDescription, "pwned": NSNull()
+                    "valid": false, "message": error.localizedDescription, "pwned": false
                 ]])
             }
             return .error(400, "The app options schema uses an unsupported type.")
@@ -747,13 +808,19 @@ actor SupervisorAppsEndpoint {
         try save(current)
     }
 
-    private func removeRepository(_ slug: String) throws {
+    private func removeRepository(_ slug: String) async throws {
         guard slug != "core", Self.validRepositorySlug(slug) else {
             throw SupervisorAppsError.invalidRepository
         }
         var current = try repositories()
         guard current.contains(where: { $0.slug == slug }) else {
             throw SupervisorAppsError.repositoryNotFound
+        }
+        if let runtime {
+            let installed = try await runtime.registry.all()
+            if installed.contains(where: { $0.slug.hasPrefix("\(slug)_") }) {
+                throw SupervisorAppsError.repositoryInUse
+            }
         }
         current.removeAll { $0.slug == slug }
         let path = repositoryURL(slug)
@@ -768,16 +835,30 @@ actor SupervisorAppsEndpoint {
         var result: [App] = []
         for repository in try repositories() {
             let root = repositoryURL(repository.slug)
-            for configFile in try Self.appConfigurationFiles(in: root) {
-                guard let config = try Self.readMapping(configFile),
-                      let appName = config["slug"] as? String,
-                      Self.validSlug(appName) else {
-                    throw SupervisorAppsError.invalidRepositoryData
-                }
+            let configFiles: [URL]
+            do {
+                configFiles = try Self.appConfigurationFiles(in: root)
+            } catch {
+                NSLog("macha: skipping app repository %@ due to error: %@", repository.slug, error.localizedDescription)
+                continue
+            }
+            for configFile in configFiles {
+                do {
+                    guard let config = try Self.readMapping(configFile),
+                          let appName = config["slug"] as? String,
+                          Self.validSlug(appName) else {
+                        NSLog("macha: skipping invalid app configuration at %@", configFile.path)
+                        continue
+                    }
 
-                let slug = "\(repository.slug)_\(appName)"
-                result.append(App(slug: slug, repository: repository.slug, config: config,
-                                  root: configFile.deletingLastPathComponent()))
+                    let slug = "\(repository.slug)_\(appName)"
+                    result.append(App(slug: slug, repository: repository.slug, config: config,
+                                      root: configFile.deletingLastPathComponent()))
+                } catch {
+                    NSLog("macha: skipping unreadable app configuration at %@: %@",
+                          configFile.path, error.localizedDescription)
+                    continue
+                }
             }
         }
         return result.sorted { $0.slug < $1.slug }
@@ -792,15 +873,8 @@ actor SupervisorAppsEndpoint {
 
     func selfInfo(for record: SupervisorAppRecord) async -> SupervisorHTTPResponse {
         do {
-            guard let app = try await loadApps().first(where: { $0.slug == record.slug }),
-                  let options = try JSONSerialization.jsonObject(with: record.options) as? [String: Any] else {
-                return .error(404, "App not found")
-            }
-            var details = app.uninstalledDetails
-            details["installed"] = true
-            details["state"] = "started"
-            details["version"] = record.version
-            details["options"] = options
+            let app = try await loadApps().first(where: { $0.slug == record.slug })
+            let details = try await installedDetails(record, app: app)
             return try json(["result": "ok", "data": details])
         } catch {
             NSLog("macha: unable to load app information: %@", error.localizedDescription)
@@ -841,9 +915,14 @@ actor SupervisorAppsEndpoint {
             let repository = current[index]
             let path = repositoryURL(repository.slug)
             if !FileManager.default.fileExists(atPath: path.appendingPathComponent(".git").path) {
-                try await clone(Self.parseRepositorySource(repository.source), to: path)
-                current[index] = try Self.readRepository(directory: path, slug: repository.slug, source: repository.source)
-                changed = true
+                do {
+                    try await clone(Self.parseRepositorySource(repository.source), to: path)
+                    current[index] = try Self.readRepository(directory: path, slug: repository.slug, source: repository.source)
+                    changed = true
+                } catch {
+                    NSLog("macha: unable to initialize app repository %@: %@",
+                          repository.slug, error.localizedDescription)
+                }
             }
         }
         if changed { try save(current) }
@@ -903,7 +982,7 @@ actor SupervisorAppsEndpoint {
     }
 
     private static func repositorySlug(_ source: String) -> String {
-        let hash = Insecure.SHA1.hash(data: Data(source.utf8))
+        let hash = Insecure.SHA1.hash(data: Data(source.lowercased().utf8))
         return hash.prefix(4).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -972,17 +1051,25 @@ actor SupervisorAppsEndpoint {
         return SupervisorHTTPResponse(status: 200, contentType: "text/plain", body: Data(value.utf8))
     }
 
-    private func appResource(_ resource: String, app: App) -> SupervisorHTTPResponse {
+    private func appResource(_ resource: String, app: App?) -> SupervisorHTTPResponse {
         switch resource {
         case "icon", "logo":
-            guard let image = app.file(resource + ".png"),
+            guard let image = app?.file(resource + ".png"),
                   let data = try? Self.readFile(image, limit: 10 * 1024 * 1024) else {
                 return .error(404, "App image not found")
             }
             return SupervisorHTTPResponse(status: 200, contentType: "image/png", body: data)
         case "documentation":
+            guard let app else {
+                return SupervisorHTTPResponse(status: 200, contentType: "text/plain",
+                                              body: Data("No documentation available.".utf8))
+            }
             return textFile(app.root.appendingPathComponent("DOCS.md"), missing: "No documentation available.")
         case "changelog":
+            guard let app else {
+                return SupervisorHTTPResponse(status: 200, contentType: "text/plain",
+                                              body: Data("No changelog available.".utf8))
+            }
             return textFile(app.root.appendingPathComponent("CHANGELOG.md"), missing: "No changelog available.")
         default:
             return .error(404, "App resource not found")

@@ -29,10 +29,26 @@ final class SupervisorBackupCreateEndpointTests: XCTestCase {
         XCTAssertEqual(jobID, job.hexID)
         XCTAssertFalse(jobID.contains("-"))
         XCTAssertEqual(jobID.count, 32)
-        XCTAssertTrue(result["slug"] is NSNull)
+        XCTAssertNil(result["slug"])
         let options = await received.request
         XCTAssertEqual(options?.password, "fixture-password")
         XCTAssertEqual(options?.locations, [.local])
+    }
+
+    func testSynchronousBackupReturnsJobIDAndSlug() async throws {
+        let completed = SupervisorJob(id: UUID(), kind: .backup, created: Date(), version: 1,
+                                      state: .succeeded, reference: "abcd1234", error: nil)
+        let endpoint = SupervisorBackupCreateEndpoint { options in
+            XCTAssertFalse(options.background)
+            return completed
+        }
+        let response = await endpoint.response(to: request(Data(#"{"homeassistant":true}"#.utf8)))
+        XCTAssertEqual(response.status, 200)
+        guard case .data(let data) = response.body else { return XCTFail("Expected JSON response") }
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let result = try XCTUnwrap(object["data"] as? [String: Any])
+        XCTAssertEqual(result["job_id"] as? String, completed.hexID)
+        XCTAssertEqual(result["slug"] as? String, "abcd1234")
     }
 
     func testReturnedJobIDIsQueryableViaJobEndpoint() async throws {

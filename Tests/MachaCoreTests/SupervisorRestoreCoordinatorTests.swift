@@ -49,6 +49,27 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
         XCTAssertEqual(steps, ["validate", "stop", "restore", "restart", "finalize", "notify"])
     }
 
+    func testSynchronousRestoreWaitsForCompletion() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let jobs = try SupervisorJobs(directory: directory)
+        let recorder = Recorder()
+        let coordinator = SupervisorRestoreCoordinator(jobs: jobs, attention: { _, _ in
+            XCTFail("Successful restore requires no attention")
+        }) { _ in await recorder.add("notify") }
+        let completed = try await coordinator.startRestore(
+            background: false,
+            validate: { _ in await recorder.add("validate"); return "archive" },
+            stopCore: { _ in await recorder.add("stop") },
+            restore: { _, _ in await recorder.add("restore") },
+            restartCore: { _ in await recorder.add("restart") },
+            finalize: { _ in await recorder.add("finalize") }
+        )
+        XCTAssertEqual(completed.state, .succeeded)
+        let steps = await recorder.steps
+        XCTAssertEqual(steps, ["validate", "stop", "restore", "restart", "finalize", "notify"])
+    }
+
     func testInvalidArchiveDoesNotStopCore() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

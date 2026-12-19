@@ -110,12 +110,7 @@ enum BackupArchiveCreator {
             let output = Output(fd: fd, limit: maximumBytes)
             let metadata: [String: Any] = [
                 "compressed": true, "date": input.date,
-                "extra": input.extra.mapValues { value -> Any in
-                    switch value {
-                    case .string(let value): value
-                    case .boolean(let value): value
-                    }
-                },
+                "extra": input.extra.mapValues(\.jsonObject),
                 "folders": input.includeSSL ? ["ssl"] : [],
                 "homeassistant": ["exclude_database": !input.includeDatabase,
                                   "version": MachaRuntime.supervisedCoreVersion],

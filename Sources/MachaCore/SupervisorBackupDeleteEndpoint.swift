@@ -23,14 +23,7 @@ struct SupervisorBackupDeleteEndpoint: Sendable {
         do {
             let options = request.body.isEmpty ? Options(location: nil)
                 : try JSONDecoder().decode(Options.self, from: request.body)
-            if let values = options.location {
-                guard !values.isEmpty, Set(values).count == values.count else {
-                    return .error(400, "Invalid backup locations")
-                }
-                locations = Set(values)
-            } else {
-                locations = nil
-            }
+            locations = options.location.map(Set.init)
         } catch {
             return .error(400, "Invalid delete options")
         }
@@ -69,7 +62,7 @@ struct SupervisorBackupDeleteEndpoint: Sendable {
                 throw SupervisorBackupRequestError.unsupported
             }
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            location = try container.decodeIfPresent([SupervisorBackupLocation].self, forKey: .location)
+            location = try SupervisorBackupLocation.decodeListIfPresent(from: container, forKey: .location)
         }
     }
 }

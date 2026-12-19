@@ -26,6 +26,7 @@ actor SupervisorRestoreCoordinator {
         finalize: @escaping @Sendable (SupervisorJob) async throws -> Void
     ) async throws -> SupervisorJob {
         try await startRestore(
+            background: options.background,
             validate: { job in
                 try await SupervisorRestorePipeline.stageAndValidate(
                     job: job, slug: slug, options: options, storage: storage, image: image,
@@ -51,6 +52,7 @@ actor SupervisorRestoreCoordinator {
     // The caller must serialize Core lifecycle changes throughout the job.
     // Restart must wait until restored Core is ready, not merely launched.
     func startRestore<Archive: Sendable>(
+        background: Bool = true,
         validate: @escaping @Sendable (SupervisorJob) async throws -> Archive,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restore: @escaping @Sendable (SupervisorJob, Archive) async throws -> Void,
@@ -58,11 +60,16 @@ actor SupervisorRestoreCoordinator {
         finalize: @escaping @Sendable (SupervisorJob) async throws -> Void
     ) async throws -> SupervisorJob {
         let job = try await jobs.start(.restore)
-        Task {
-            await execute(job, validate: validate, stopCore: stopCore, restore: restore,
-                          restartCore: restartCore, finalize: finalize)
+        if background {
+            Task {
+                await execute(job, validate: validate, stopCore: stopCore, restore: restore,
+                              restartCore: restartCore, finalize: finalize)
+            }
+            return job
         }
-        return job
+        await execute(job, validate: validate, stopCore: stopCore, restore: restore,
+                      restartCore: restartCore, finalize: finalize)
+        return try await jobs.get(job.id) ?? job
     }
 
     func retryNotifications() async throws {

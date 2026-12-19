@@ -31,9 +31,11 @@ struct SupervisorBackupListingEndpoint: Sendable {
                 guard let backup = representations[slug] else { return .error(404, "Backup not found") }
                 return try Self.json(["result": "ok", "data": backup.details])
             }
-            return try Self.json(["result": "ok", "data": [
-                "backups": representations.keys.sorted().compactMap { representations[$0]?.summary }
-            ]])
+            let summaries = representations.keys.sorted().compactMap { key -> [String: Any]? in
+                guard let backup = representations[key], backup.primaryLocation != .cloud else { return nil }
+                return backup.summary
+            }
+            return try Self.json(["result": "ok", "data": ["backups": summaries]])
         } catch {
             NSLog("macha: unable to read Supervisor backup metadata")
             return .error(500, "Unable to read backup metadata")
@@ -41,35 +43,38 @@ struct SupervisorBackupListingEndpoint: Sendable {
     }
 
     private struct Representation {
-        var details: [String: Any]
-        var summary: [String: Any]
-        let document: Data
+        let primaryLocation: SupervisorBackupLocation
+        let details: [String: Any]
+        let summary: [String: Any]
     }
 
-    private static func representations(_ entries: [SupervisorBackupStorage.MetadataEntry]) throws -> [String: Representation] {
-        var result: [String: Representation] = [:]
-        for entry in entries {
-            let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: entry.document)
-            guard let document = try JSONSerialization.jsonObject(with: entry.document) as? [String: Any] else {
-                throw SupervisorBackupStorageError.invalidManifest
-            }
-            let attributes: [String: Any] = ["protected": metadata.protected, "size_bytes": entry.size]
-            if var existing = result[metadata.slug] {
-                guard try SupervisorBackupMetadata.compatible(existing.document, entry.document) else {
-                    throw SupervisorBackupStorageError.invalidManifest
-                }
-                var locations = existing.details["location_attributes"] as? [String: Any] ?? [:]
-                locations[entry.location.rawValue] = attributes
-                existing.details["location_attributes"] = locations
-                existing.summary["location_attributes"] = locations
-                result[metadata.slug] = existing
-                continue
-            }
-            let locations = [entry.location.rawValue: attributes]
+    private struct Builder {
+        var primaryLocation: SupervisorBackupLocation
+        var primarySize: Int64
+        var primaryProtected: Bool
+        var locations: Set<SupervisorBackupLocation>
+        var locationAttributes: [String: Any]
+        let metadata: SupervisorBackupMetadata
+        let document: Data
+        let rawDocument: [String: Any]
+
+        func build() -> Representation {
+            let orderedLocations: [Any] = [SupervisorBackupLocation.local, .cloud]
+                .filter { locations.contains($0) }
+                .map { Self.apiLocation($0) }
+            let sizeMB = (Double(primarySize) / 1_048_576 * 100).rounded() / 100
             let common: [String: Any] = [
-                "slug": metadata.slug, "name": metadata.name, "date": metadata.date,
-                "type": metadata.type, "compressed": metadata.compressed,
-                "location_attributes": locations
+                "slug": metadata.slug,
+                "name": metadata.name,
+                "date": metadata.date,
+                "type": metadata.type,
+                "compressed": metadata.compressed,
+                "protected": primaryProtected,
+                "size": sizeMB,
+                "size_bytes": primarySize,
+                "location": Self.apiLocation(primaryLocation),
+                "locations": orderedLocations,
+                "location_attributes": locationAttributes
             ]
             var details = common
             details["supervisor_version"] = "macha"
@@ -78,12 +83,54 @@ struct SupervisorBackupListingEndpoint: Sendable {
             details["repositories"] = [String]()
             details["folders"] = metadata.folders
             details["homeassistant_exclude_database"] = metadata.homeassistant.excludeDatabase as Any? ?? NSNull()
-            details["extra"] = document["extra"] ?? NSNull()
+            details["extra"] = rawDocument["extra"] ?? NSNull()
             var summary = common
             summary["content"] = ["homeassistant": true, "addons": [String](), "folders": metadata.folders]
-            result[metadata.slug] = Representation(details: details, summary: summary, document: entry.document)
+            return Representation(primaryLocation: primaryLocation, details: details, summary: summary)
         }
-        return result
+
+        private static func apiLocation(_ location: SupervisorBackupLocation) -> Any {
+            switch location {
+            case .local: NSNull()
+            case .cloud: location.rawValue
+            }
+        }
+    }
+
+    private static func representations(_ entries: [SupervisorBackupStorage.MetadataEntry]) throws -> [String: Representation] {
+        var builders: [String: Builder] = [:]
+        for entry in entries {
+            let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: entry.document)
+            guard let rawDocument = try JSONSerialization.jsonObject(with: entry.document) as? [String: Any] else {
+                throw SupervisorBackupStorageError.invalidManifest
+            }
+            let attributes: [String: Any] = ["protected": metadata.protected, "size_bytes": entry.size]
+            if var existing = builders[metadata.slug] {
+                guard try SupervisorBackupMetadata.compatible(existing.document, entry.document) else {
+                    throw SupervisorBackupStorageError.invalidManifest
+                }
+                existing.locations.insert(entry.location)
+                existing.locationAttributes[entry.location.rawValue] = attributes
+                if entry.location == .local {
+                    existing.primaryLocation = .local
+                    existing.primarySize = entry.size
+                    existing.primaryProtected = metadata.protected
+                }
+                builders[metadata.slug] = existing
+                continue
+            }
+            builders[metadata.slug] = Builder(
+                primaryLocation: entry.location,
+                primarySize: entry.size,
+                primaryProtected: metadata.protected,
+                locations: [entry.location],
+                locationAttributes: [entry.location.rawValue: attributes],
+                metadata: metadata,
+                document: entry.document,
+                rawDocument: rawDocument
+            )
+        }
+        return builders.mapValues { $0.build() }
     }
 
     private static func json(_ object: [String: Any]) throws -> SupervisorHTTPResponse {

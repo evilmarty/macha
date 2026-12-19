@@ -24,8 +24,10 @@ final class SupervisorBackupImporterTests: XCTestCase {
                 document: document, seal: SupervisorRestorePipeline.seal(workspace, maximumBytes: 1000)
             )
         }
-        let slug = try await importer.importBackup(upload, location: .cloud, filename: "fixture.tar")
+        let slug = try await importer.importBackup(upload, locations: [.local, .cloud], filename: "fixture.tar")
         XCTAssertEqual(slug, "4321abcd")
+        let localStored = try await storage.metadata(slug: slug, location: .local)
+        XCTAssertEqual(localStored.size, 7)
         let stored = try await storage.metadata(slug: slug, location: .cloud)
         XCTAssertEqual(stored.size, 7)
         do {

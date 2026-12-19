@@ -27,6 +27,26 @@ final class SupervisorBackupRestoreEndpointTests: XCTestCase {
         XCTAssertEqual(jobID.count, 32)
     }
 
+    func testSynchronousRestoreReturnsCompletedJobID() async throws {
+        let completed = SupervisorJob(id: UUID(), kind: .restore, created: Date(), version: 1,
+                                      state: .succeeded, reference: nil, error: nil)
+        let endpoint = SupervisorBackupRestoreEndpoint { slug, options in
+            XCTAssertEqual(slug, "abcd1234")
+            XCTAssertFalse(options.background)
+            XCTAssertEqual(options.location, .local)
+            return completed
+        }
+        let response = await endpoint.response(to: request(
+            "/backups/abcd1234/restore/partial",
+            #"{"background":false,"homeassistant":true,"location":null}"#
+        ))
+        XCTAssertEqual(response.status, 200)
+        guard case .data(let data) = response.body else { return XCTFail("Expected JSON response") }
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let result = try XCTUnwrap(object["data"] as? [String: Any])
+        XCTAssertEqual(result["job_id"] as? String, completed.hexID)
+    }
+
     func testReturnedJobIDIsQueryableViaJobEndpoint() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,

@@ -40,7 +40,12 @@ struct SupervisorBackupDownloadEndpoint: Sendable {
                 }
                 return data
             })
-            return SupervisorHTTPResponse(status: 200, contentType: "application/octet-stream", stream: stream)
+            return SupervisorHTTPResponse(
+                status: 200,
+                contentType: "application/x-tar",
+                stream: stream,
+                headers: ["Content-Disposition": "attachment; filename=\"\(slug).tar\""]
+            )
         } catch SupervisorBackupStorageError.invalidName {
             return .error(404, "Backup not found")
         } catch let error as POSIXError where error.code == .ENOENT {

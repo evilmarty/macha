@@ -22,6 +22,17 @@ struct SupervisorBackupImporter: Sendable {
         }
     }
 
+    func importBackup(_ upload: SupervisorUploadFile, locations: [SupervisorBackupLocation],
+                      filename: String?) async throws -> String {
+        let targets = locations.isEmpty ? [.local] : locations
+        var importedSlug: String?
+        for location in targets {
+            importedSlug = try await importBackup(upload, location: location, filename: filename)
+        }
+        guard let importedSlug else { throw SupervisorBackupStorageError.invalidArchive }
+        return importedSlug
+    }
+
     func importBackup(_ upload: SupervisorUploadFile, location: SupervisorBackupLocation,
                       filename: String?) async throws -> String {
         let job = try await jobs.start(.importBackup)

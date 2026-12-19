@@ -13,11 +13,52 @@ final class SupervisorBackupDeleteEndpointTests: XCTestCase {
         XCTAssertEqual(response.status, 200)
     }
 
+    func testAcceptsSingleStringNullAndEmptyLocalLocations() async {
+        actor Recorder {
+            var recorded: [Set<SupervisorBackupLocation>?] = []
+            func append(_ locations: Set<SupervisorBackupLocation>?) { recorded.append(locations) }
+        }
+        let recorder = Recorder()
+        let endpoint = SupervisorBackupDeleteEndpoint { slug, locations in
+            XCTAssertEqual(slug, "abcd1234")
+            await recorder.append(locations)
+        }
+        for body in [
+            "",
+            #"{}"#,
+            #"{"location":null}"#,
+            #"{"location":""}"#,
+            #"{"location":".local"}"#,
+            #"{"location":".cloud_backup"}"#,
+            #"{"location":[null,".cloud_backup"]}"#,
+            #"{"location":[""]}"#
+        ] {
+            let response = await endpoint.response(to: request(body))
+            XCTAssertEqual(response.status, 200, "Expected 200 for \(body)")
+        }
+        let recorded = await recorder.recorded
+        XCTAssertEqual(recorded, [
+            nil,
+            nil,
+            [.local],
+            [.local],
+            [.local],
+            [.cloud],
+            [.local, .cloud],
+            [.local]
+        ])
+    }
+
     func testRejectsUnsupportedLocationWithoutDeleting() async {
         let endpoint = SupervisorBackupDeleteEndpoint { _, _ in
             XCTFail("Invalid request reached deletion")
         }
-        for body in [#"{"location":["unavailable"]}"#, #"{"location":[]}"#, #"{"unknown":true}"#] {
+        for body in [
+            #"{"location":["unavailable"]}"#,
+            #"{"location":"unavailable"}"#,
+            #"{"location":[]}"#,
+            #"{"unknown":true}"#
+        ] {
             let response = await endpoint.response(to: request(body))
             XCTAssertEqual(response.status, 400)
         }

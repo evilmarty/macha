@@ -35,9 +35,56 @@ final class SupervisorBackupRequestTests: XCTestCase {
         let request = try JSONDecoder().decode(SupervisorBackupRequest.self, from: Data(json.utf8))
         XCTAssertEqual(request.locations, [.cloud])
         XCTAssertTrue(request.includeDatabase)
+        XCTAssertTrue(request.includeSSL)
+        XCTAssertTrue(request.background)
         let input = try request.archiveInput(slug: "abcd1234", date: Date(timeIntervalSince1970: 0))
         let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: input) as? [String: Any])
         XCTAssertTrue(encoded["password"] is NSNull)
+    }
+
+    func testSupportsDefaultsLegacyFoldersSingleLocationAndArbitraryExtra() throws {
+        let minimal = try JSONDecoder().decode(
+            SupervisorBackupRequest.self,
+            from: Data(#"{"homeassistant":true}"#.utf8)
+        )
+        XCTAssertEqual(minimal.name, "Backup")
+        XCTAssertFalse(minimal.background)
+        XCTAssertFalse(minimal.includeSSL)
+        XCTAssertTrue(minimal.includeDatabase)
+        XCTAssertEqual(minimal.locations, [.local])
+        let minimalInput = try minimal.archiveInput(slug: "abcd1234", date: Date(timeIntervalSince1970: 0))
+        let minimalEncoded = try XCTUnwrap(JSONSerialization.jsonObject(with: minimalInput) as? [String: Any])
+        XCTAssertEqual(minimalEncoded["include_ssl"] as? Bool, false)
+
+        let legacy = try JSONDecoder().decode(
+            SupervisorBackupRequest.self,
+            from: Data("""
+            {"folders":["homeassistant"],"location":null,
+             "extra":{"nested":{"count":3,"ratio":1.5,"tags":["a",null,true]}}}
+            """.utf8)
+        )
+        XCTAssertEqual(legacy.locations, [.local])
+        XCTAssertFalse(legacy.includeSSL)
+        let legacyInput = try legacy.archiveInput(slug: "abcd1234", date: Date(timeIntervalSince1970: 0))
+        let legacyEncoded = try XCTUnwrap(JSONSerialization.jsonObject(with: legacyInput) as? [String: Any])
+        let extra = try XCTUnwrap(legacyEncoded["extra"] as? [String: Any])
+        let nested = try XCTUnwrap(extra["nested"] as? [String: Any])
+        XCTAssertEqual(nested["count"] as? Int, 3)
+
+        for (locJSON, expected) in [
+            (#""""#, SupervisorBackupLocation.local),
+            (#"".local""#, .local),
+            (#"".cloud_backup""#, .cloud),
+            ("null", .local),
+            ("[null]", .local),
+            (#"[""]"#, .local)
+        ] {
+            let decoded = try JSONDecoder().decode(
+                SupervisorBackupRequest.self,
+                from: Data(#"{"homeassistant":true,"location":\#(locJSON)}"#.utf8)
+            )
+            XCTAssertEqual(decoded.locations, [expected], "Failed for location \(locJSON)")
+        }
     }
 
     func testRejectsUnsupportedScopesAndUnrecognizedFields() throws {
@@ -53,5 +100,11 @@ final class SupervisorBackupRequestTests: XCTestCase {
             """
             XCTAssertThrowsError(try JSONDecoder().decode(SupervisorBackupRequest.self, from: Data(json.utf8)))
         }
+        XCTAssertThrowsError(try JSONDecoder().decode(
+            SupervisorBackupRequest.self, from: Data(#"{"homeassistant":true,"compressed":false}"#.utf8)
+        ))
+        XCTAssertThrowsError(try JSONDecoder().decode(
+            SupervisorBackupRequest.self, from: Data(#"{}"#.utf8)
+        ))
     }
 }

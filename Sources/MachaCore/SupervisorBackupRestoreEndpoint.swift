@@ -30,14 +30,32 @@ struct SupervisorBackupRestoreEndpoint: Sendable {
         }
         do {
             let job = try await start(slug, options)
-            guard job.kind == .restore, job.state == .running else {
+            guard job.kind == .restore else {
                 NSLog("macha: invalid Supervisor restore job returned")
                 return .error(500, "Unable to start restore")
             }
-            let body = try JSONSerialization.data(withJSONObject: [
-                "result": "ok", "data": ["job_id": job.hexID]
-            ])
-            return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
+            if options.background {
+                guard job.state == .running else {
+                    NSLog("macha: invalid Supervisor restore job returned")
+                    return .error(500, "Unable to start restore")
+                }
+                let body = try JSONSerialization.data(withJSONObject: [
+                    "result": "ok", "data": ["job_id": job.hexID]
+                ])
+                return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
+            }
+            switch job.state {
+            case .succeeded:
+                let body = try JSONSerialization.data(withJSONObject: [
+                    "result": "ok", "data": ["job_id": job.hexID]
+                ])
+                return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
+            case .failed:
+                return .error(500, job.error ?? "Restore failed")
+            case .running:
+                NSLog("macha: synchronous Supervisor restore job did not complete")
+                return .error(500, "Unable to complete restore")
+            }
         } catch SupervisorJobError.busy {
             return .error(409, "Another backup or restore is running")
         } catch SupervisorJobError.recoveryRequired {

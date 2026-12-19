@@ -49,6 +49,16 @@ final class SupervisorBackupCoordinatorTests: XCTestCase {
         XCTAssertEqual(attempts, 2)
     }
 
+    func testSynchronousBackupWaitsForCompletionAndReturnsSlug() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let jobs = try SupervisorJobs(directory: directory)
+        let coordinator = SupervisorBackupCoordinator(jobs: jobs) { _ in }
+        let completed = try await coordinator.startBackup({ _ in "abcd1234" }, background: false)
+        XCTAssertEqual(completed.state, .succeeded)
+        XCTAssertEqual(completed.reference, "abcd1234")
+    }
+
     func testUncertainBackupRemainsPendingForRecovery() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

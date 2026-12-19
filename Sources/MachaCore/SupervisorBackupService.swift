@@ -63,8 +63,8 @@ struct SupervisorBackupService: Sendable {
                     stopCore: stopCore, restartCore: restartCore, finalize: finalizeRestore
                 )
             },
-            uploadBackup: SupervisorBackupUploadEndpoint { upload, location, filename in
-                try await importer.importBackup(upload, location: location, filename: filename)
+            uploadBackup: SupervisorBackupUploadEndpoint { upload, locations, filename in
+                try await importer.importBackup(upload, locations: locations, filename: filename)
             },
             deleteBackup: SupervisorBackupDeleteEndpoint { slug, locations in
                 try await remover.remove(slug: slug, locations: locations)

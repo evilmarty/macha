@@ -1,7 +1,7 @@
 import Foundation
 
 struct SupervisorBackupUploadEndpoint: Sendable {
-    let importBackup: @Sendable (SupervisorUploadFile, SupervisorBackupLocation, String?) async throws -> String
+    let importBackup: @Sendable (SupervisorUploadFile, [SupervisorBackupLocation], String?) async throws -> String
 
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
@@ -11,30 +11,33 @@ struct SupervisorBackupUploadEndpoint: Sendable {
             return .error(400, "Invalid upload request")
         }
         let items = url.queryItems ?? []
-        let locations = items.filter { $0.name == "location" }
+        let locationItems = items.filter { $0.name == "location" }
         let filenames = items.filter { $0.name == "filename" }
-        guard items.count == locations.count + filenames.count,
-              locations.count <= 1, filenames.count <= 1 else {
+        guard items.count == locationItems.count + filenames.count,
+              filenames.count <= 1 else {
             return .error(400, "Unsupported upload options")
         }
-        let location: SupervisorBackupLocation
-        if let item = locations.first {
-            guard let value = item.value, let decoded = SupervisorBackupLocation(rawValue: value) else {
-                return .error(400, "Unsupported upload location")
-            }
-            location = decoded
+        var locations: [SupervisorBackupLocation] = []
+        if locationItems.isEmpty {
+            locations = [.local]
         } else {
-            location = .local
+            for item in locationItems {
+                guard let decoded = SupervisorBackupLocation(apiValue: item.value) else {
+                    return .error(400, "Unsupported upload location")
+                }
+                if !locations.contains(decoded) {
+                    locations.append(decoded)
+                }
+            }
         }
         let filename = filenames.first?.value
         if !filenames.isEmpty {
-            guard let filename, !filename.isEmpty, filename != ".", filename != "..",
-                  filename.utf8.count <= 255, !filename.contains("/"), !filename.contains("\0") else {
+            guard let filename, Self.isValidFilename(filename) else {
                 return .error(400, "Invalid backup filename")
             }
         }
         do {
-            let slug = try await importBackup(upload, location, filename)
+            let slug = try await importBackup(upload, locations, filename)
             guard slug.utf8.count == 8,
                   slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
                 NSLog("macha: invalid imported Supervisor backup identifier")
@@ -53,6 +56,15 @@ struct SupervisorBackupUploadEndpoint: Sendable {
         } catch {
             NSLog("macha: unable to import Supervisor backup")
             return .error(500, "Unable to import backup")
+        }
+    }
+
+    static func isValidFilename(_ filename: String) -> Bool {
+        guard filename.utf8.count <= 255, filename.hasSuffix(".tar") else { return false }
+        let stem = filename.dropLast(4)
+        guard !stem.isEmpty else { return false }
+        return filename.unicodeScalars.allSatisfy { scalar in
+            scalar != "/" && scalar != "\\" && scalar.value >= 0x20 && scalar.value != 0x7F
         }
     }
 }

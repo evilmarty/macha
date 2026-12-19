@@ -464,6 +464,11 @@ final class SupervisorHTTPTransportTests: XCTestCase {
                     XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("supervisor event"))
                 }
                 if path == "/backups/abcd1234/download?location=.local" || path.hasPrefix("/backups/abcd5678/download") {
+                    let httpResponse = try XCTUnwrap(response as? HTTPURLResponse)
+                    let expectedSlug = path.contains("abcd1234") ? "abcd1234" : "abcd5678"
+                    XCTAssertEqual(httpResponse.value(forHTTPHeaderField: "Content-Type"), "application/x-tar")
+                    XCTAssertEqual(httpResponse.value(forHTTPHeaderField: "Content-Disposition"),
+                                   "attachment; filename=\"\(expectedSlug).tar\"")
                     XCTAssertEqual(data, contents)
                 }
             }

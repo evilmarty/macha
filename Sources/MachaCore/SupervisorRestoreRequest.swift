@@ -3,6 +3,7 @@ import Foundation
 struct SupervisorRestoreRequest: Decodable, Sendable {
     let password: String?
     let restoreSSL: Bool
+    let background: Bool
     let location: SupervisorBackupLocation
 
     private enum CodingKeys: String, CodingKey {
@@ -15,20 +16,29 @@ struct SupervisorRestoreRequest: Decodable, Sendable {
             throw SupervisorBackupRequestError.unsupported
         }
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        guard try values.decodeIfPresent(Bool.self, forKey: .homeassistant) == true,
-              try values.decodeIfPresent(Bool.self, forKey: .background) == true else {
+        var homeassistant = try values.decodeIfPresent(Bool.self, forKey: .homeassistant) ?? false
+        let rawFolders = try values.decodeIfPresent([String].self, forKey: .folders) ?? []
+        var folders: [String] = []
+        for folder in rawFolders {
+            if folder == "homeassistant" {
+                homeassistant = true
+            } else if !folders.contains(folder) {
+                folders.append(folder)
+            }
+        }
+        guard homeassistant else {
             throw SupervisorBackupRequestError.unsupported
         }
         if let addons = try values.decodeIfPresent([String].self, forKey: .addons), !addons.isEmpty {
             throw SupervisorBackupRequestError.unsupported
         }
-        let folders = try values.decodeIfPresent([String].self, forKey: .folders) ?? []
         guard folders.isEmpty || folders == ["ssl"] else {
             throw SupervisorBackupRequestError.unsupported
         }
         password = try values.decodeIfPresent(String.self, forKey: .password)
-        restoreSSL = !folders.isEmpty
-        location = try values.decodeIfPresent(SupervisorBackupLocation.self, forKey: .location) ?? .local
+        restoreSSL = folders.contains("ssl")
+        background = try values.decodeIfPresent(Bool.self, forKey: .background) ?? false
+        location = try SupervisorBackupLocation.decodeSingleIfPresent(from: values, forKey: .location) ?? .local
     }
 
     private struct Key: CodingKey {

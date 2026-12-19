@@ -18,15 +18,38 @@ struct SupervisorBackupCreateEndpoint: Sendable {
         }
         do {
             let job = try await start(options)
-            guard job.kind == .backup, job.state == .running else {
+            guard job.kind == .backup else {
                 NSLog("macha: invalid Supervisor backup job returned")
                 return .error(500, "Unable to start backup")
             }
-            let body = try JSONSerialization.data(withJSONObject: [
-                "result": "ok",
-                "data": ["job_id": job.hexID, "slug": NSNull()]
-            ])
-            return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
+            if options.background {
+                guard job.state == .running else {
+                    NSLog("macha: invalid Supervisor backup job returned")
+                    return .error(500, "Unable to start backup")
+                }
+                let body = try JSONSerialization.data(withJSONObject: [
+                    "result": "ok",
+                    "data": ["job_id": job.hexID]
+                ])
+                return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
+            }
+            switch job.state {
+            case .succeeded:
+                guard let slug = job.reference else {
+                    NSLog("macha: completed Supervisor backup job missing slug")
+                    return .error(500, "Unable to complete backup")
+                }
+                let body = try JSONSerialization.data(withJSONObject: [
+                    "result": "ok",
+                    "data": ["job_id": job.hexID, "slug": slug]
+                ])
+                return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
+            case .failed:
+                return .error(500, job.error ?? "Backup creation failed")
+            case .running:
+                NSLog("macha: synchronous Supervisor backup job did not complete")
+                return .error(500, "Unable to complete backup")
+            }
         } catch SupervisorJobError.busy {
             return .error(409, "Another backup or restore is running")
         } catch SupervisorJobError.recoveryRequired {

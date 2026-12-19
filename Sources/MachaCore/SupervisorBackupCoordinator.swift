@@ -19,11 +19,16 @@ actor SupervisorBackupCoordinator {
     // slug. Any error leaves the durable job pending for reconciliation.
     func startBackup(
         _ operation: @escaping Backup,
+        background: Bool = true,
         cleanFailure: @escaping CleanFailure = { _, error in throw error }
     ) async throws -> SupervisorJob {
         let job = try await jobs.start(.backup)
-        Task { await execute(job, operation: operation, cleanFailure: cleanFailure) }
-        return job
+        if background {
+            Task { await execute(job, operation: operation, cleanFailure: cleanFailure) }
+            return job
+        }
+        await execute(job, operation: operation, cleanFailure: cleanFailure)
+        return try await jobs.get(job.id) ?? job
     }
 
     // The caller must serialize Core lifecycle changes with the backup and
@@ -41,7 +46,8 @@ actor SupervisorBackupCoordinator {
             password: options.password, maxEntries: maxEntries, maxBytes: maxBytes
         )
         return try await startBackup(
-            slug: slug, storage: storage, location: options.locations[0], core: core, coreSocket: coreSocket,
+            slug: slug, storage: storage, location: options.locations[0], background: options.background,
+            core: core, coreSocket: coreSocket,
             image: image, config: config, ssl: ssl, archiveRequest: archiveRequest,
             validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
         )
@@ -49,6 +55,7 @@ actor SupervisorBackupCoordinator {
 
     func startBackup(
         slug: String, storage: SupervisorBackupStorage, location: SupervisorBackupLocation = .local,
+        background: Bool = true,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         coreSocket: URL,
         image: Image, config: URL, ssl: URL? = nil, archiveRequest: Data,
@@ -63,7 +70,7 @@ actor SupervisorBackupCoordinator {
                 validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
             )
             return slug
-        }, cleanFailure: { job, error in
+        }, background: background, cleanFailure: { job, error in
             try await Self.cleanFailedBackup(job: job, error: error, storage: storage)
         })
     }

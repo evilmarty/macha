@@ -243,8 +243,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = (example || fileEditor) ? try MachaPreferences(defaults: defaults) : nil
         let runtime = try MachaRuntime(directory: directory, supervisedActivation: true, hostPortOverride: 18123,
-                                       preferences: preferences,
-                                       repositoryPreferences: (example || fileEditor) ? .suite(suite) : nil)
+                                       preferences: preferences)
         safeToRemove = false
         do {
             _ = try await runtime.start(report: { _ in })
@@ -252,7 +251,6 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 atPath: directory.appendingPathComponent("config/configuration.yaml").path))
             if example || fileEditor {
                 try await Self.verifyApp(directory: directory, runtime: runtime, fileEditor: fileEditor)
-                XCTAssertEqual(defaults.stringArray(forKey: "AppRepositories"), [])
                 try await Self.stopWhenAvailable(runtime)
                 safeToRemove = true
                 return
@@ -281,8 +279,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
     }
 
     private static func copyDisposableAssets(from assetDirectory: URL, to directory: URL) throws {
-        for name in ["images", "snapshots", "vminit-0.60.1.ext4", "vmlinux-6.18.56-208-debug",
-                     "installed-image.plist"] {
+        for name in ["images", "snapshots", "vminit-0.60.1.ext4", "vmlinux-6.18.56-208-debug"] {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/cp")
             process.arguments = ["-cR", assetDirectory.appendingPathComponent(name).path,

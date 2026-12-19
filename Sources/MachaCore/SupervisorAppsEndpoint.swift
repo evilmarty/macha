@@ -21,11 +21,6 @@ enum SupervisorAppsError: LocalizedError {
     }
 }
 
-enum RepositoryPreferences: Sendable {
-    case standard
-    case suite(String)
-}
-
 actor SupervisorAppsEndpoint {
     struct Summary: Sendable {
         struct Addon: Sendable {
@@ -204,7 +199,6 @@ actor SupervisorAppsEndpoint {
     private let repositoryDirectory: URL
     private let runGit: @Sendable ([String]) async throws -> Void
     private let bootID: String
-    private let repositoryDefaults: UserDefaults?
     private var report: @Sendable (String) -> Void = { _ in }
     private var runtime: SupervisorAppRuntime?
     private var appJobs: SupervisorAppJobs?
@@ -215,19 +209,12 @@ actor SupervisorAppsEndpoint {
     private var pwnedLookup: SupervisorPwnedCheck.RangeLookup = SupervisorPwnedCheck.fetchHIBPRange
     private var notifyPanel: (@Sendable (String, Bool) async throws -> Void)?
 
-    init(directory: URL, repositoryPreferences: RepositoryPreferences? = nil,
+    init(directory: URL,
          bootID: String = SupervisorHostEndpoint.currentBootID(),
          runGit: @escaping @Sendable ([String]) async throws -> Void = SupervisorAppsEndpoint.runGit) throws {
         self.directory = directory
         self.bootID = bootID
         self.runGit = runGit
-        switch repositoryPreferences {
-        case .standard: repositoryDefaults = .standard
-        case .suite(let name):
-            guard let defaults = UserDefaults(suiteName: name) else { throw SupervisorAppsError.invalidRepositoryData }
-            repositoryDefaults = defaults
-        case nil: repositoryDefaults = nil
-        }
         stateFile = directory.appendingPathComponent("repositories.plist")
         repositoryDirectory = directory.appendingPathComponent("repositories", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -294,7 +281,7 @@ actor SupervisorAppsEndpoint {
                 try FileManager.default.removeItem(at: path)
             }
         }
-        try save(desired, updatePreferences: false)
+        try save(desired)
     }
 
     func retryJobNotifications() async throws {
@@ -1410,14 +1397,10 @@ actor SupervisorAppsEndpoint {
         }
     }
 
-    private func save(_ repositories: [Repository], updatePreferences: Bool = true) throws {
+    private func save(_ repositories: [Repository]) throws {
         let data = try PropertyListEncoder().encode(RepositoryState(version: 1, repositories: repositories))
         try data.write(to: stateFile, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateFile.path)
-        if updatePreferences {
-            repositoryDefaults?.set(repositories.filter { $0.slug != "core" }.map(\.source),
-                                    forKey: "AppRepositories")
-        }
     }
 
     private func repositoryURL(_ slug: String) -> URL {

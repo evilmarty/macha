@@ -5,11 +5,8 @@ public struct MachaPreferences: Sendable {
     public let startCoreAutomatically: Bool
     public let logMaxBytes: UInt64
     public let logGenerations: Int
-    public let appRepositories: [String]
-    public let coreImage: String
 
     public static let domain = "app.macha.supervisor"
-    static let defaultCoreImage = "ghcr.io/home-assistant/home-assistant@\(ArchiveHelper.supportedImageDigest)"
 
     public init(defaults: UserDefaults = .standard) throws {
         func invalid(_ key: String) -> RuntimeError {
@@ -37,26 +34,10 @@ public struct MachaPreferences: Sendable {
         guard logMaxBytes * UInt64(logGenerations) <= 67_108_864 else {
             throw RuntimeError.startup("LogMaxBytes multiplied by LogGenerations must not exceed 67108864 bytes.")
         }
-        if let value = defaults.object(forKey: "AppRepositories") {
-            guard let repositories = value as? [String], Set(repositories).count == repositories.count else {
-                throw invalid("AppRepositories")
-            }
-            appRepositories = repositories
-        } else {
-            appRepositories = []
-        }
-        if let value = defaults.object(forKey: "CoreImage") {
-            guard let image = value as? String, !image.isEmpty else { throw invalid("CoreImage") }
-            coreImage = image
-        } else {
-            coreImage = Self.defaultCoreImage
-        }
         let initialValues: [String: Any] = [
             "StartCoreAutomatically": startCoreAutomatically,
             "LogMaxBytes": logMaxBytes,
-            "LogGenerations": logGenerations,
-            "AppRepositories": appRepositories,
-            "CoreImage": coreImage
+            "LogGenerations": logGenerations
         ]
         for (key, value) in initialValues where defaults.object(forKey: key) == nil {
             defaults.set(value, forKey: key)

@@ -83,14 +83,10 @@ defaults read app.macha.supervisor
 defaults write app.macha.supervisor StartCoreAutomatically -bool false
 defaults write app.macha.supervisor LogMaxBytes -int 1048576
 defaults write app.macha.supervisor LogGenerations -int 3
-defaults write app.macha.supervisor AppRepositories -array 'https://github.com/home-assistant/apps-example'
-defaults write app.macha.supervisor CoreImage -string 'ghcr.io/home-assistant/home-assistant@sha256:4003b64579a9a0a585f141ae49a4213d92fa808af47813c8ea7f40bffeba824f'
 ```
 
 - `StartCoreAutomatically` defaults to `true`.
 - `LogMaxBytes` accepts `1`–`67108864` bytes and `LogGenerations` accepts `1`–`100` files (their product must not exceed `67108864` bytes). These limits apply to captured Core, Supervisor, and app logs, not Home Assistant's own log.
-- `AppRepositories` lists additional repositories beyond the official store and stays in sync with changes made in Home Assistant.
-- `CoreImage` applies to supervised installations and must resolve to the supported image digest.
 - Use `defaults delete app.macha.supervisor <key>` to restore a default.
 
 macHA's private state uses property lists. Older JSON state is not migrated; stop the old app and its guests and use a new data directory when switching formats. Home Assistant and app-owned JSON remains unchanged.

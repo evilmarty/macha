@@ -11,19 +11,15 @@ final class MachaPreferencesTests: XCTestCase {
         XCTAssertTrue(initial.startCoreAutomatically)
         XCTAssertEqual(initial.logMaxBytes, 1_048_576)
         XCTAssertEqual(initial.logGenerations, 3)
-        XCTAssertEqual(initial.appRepositories, [])
-        XCTAssertNotNil(defaults.object(forKey: "CoreImage"))
+        XCTAssertNil(defaults.object(forKey: "AppRepositories"))
+        XCTAssertNil(defaults.object(forKey: "CoreImage"))
         defaults.set(false, forKey: "StartCoreAutomatically")
         defaults.set(4096, forKey: "LogMaxBytes")
         defaults.set(5, forKey: "LogGenerations")
-        defaults.set(["https://example.com/apps"], forKey: "AppRepositories")
-        defaults.set("example/image", forKey: "CoreImage")
         let configured = try MachaPreferences(defaults: defaults)
         XCTAssertFalse(configured.startCoreAutomatically)
         XCTAssertEqual(configured.logMaxBytes, 4096)
         XCTAssertEqual(configured.logGenerations, 5)
-        XCTAssertEqual(configured.appRepositories, ["https://example.com/apps"])
-        XCTAssertEqual(configured.coreImage, "example/image")
     }
 
     func testInvalidPreferencesFailExplicitly() throws {
@@ -35,9 +31,6 @@ final class MachaPreferencesTests: XCTestCase {
             XCTAssertThrowsError(try MachaPreferences(defaults: defaults))
             defaults.removeObject(forKey: key)
         }
-        defaults.set(["duplicate", "duplicate"], forKey: "AppRepositories")
-        XCTAssertThrowsError(try MachaPreferences(defaults: defaults))
-        defaults.removeObject(forKey: "AppRepositories")
         defaults.set(67_108_864, forKey: "LogMaxBytes")
         XCTAssertThrowsError(try MachaPreferences(defaults: defaults))
     }

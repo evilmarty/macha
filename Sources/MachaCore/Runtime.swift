@@ -55,11 +55,6 @@ enum RuntimeError: LocalizedError {
     }
 }
 
-private struct InstalledImage: Codable {
-    let reference: String
-    let digest: String
-}
-
 private actor DownloadProgressTracker {
     private let message: String
     private let report: @Sendable (RuntimeEvent) -> Void
@@ -123,7 +118,6 @@ public actor MachaRuntime: SupervisorRuntime {
     private let supervisedActivation: Bool
     private let hostPortOverride: UInt16?
     private let preferences: MachaPreferences?
-    private let repositoryPreferences: RepositoryPreferences?
     public nonisolated let logs: LogStore
     private nonisolated let coreLog: SupervisorLog
     public nonisolated let supervisorLog: SupervisorLog
@@ -151,17 +145,16 @@ public actor MachaRuntime: SupervisorRuntime {
 
     public init(directory: URL, preferences: MachaPreferences) throws {
         try self.init(directory: directory, supervisedActivation: Self.supervisorEnabled, hostPortOverride: nil,
-                      preferences: preferences, repositoryPreferences: .standard)
+                      preferences: preferences)
     }
 
     init(directory: URL, supervisedActivation: Bool, hostPortOverride: UInt16?,
-         preferences: MachaPreferences? = nil, repositoryPreferences: RepositoryPreferences? = nil) throws {
+         preferences: MachaPreferences? = nil) throws {
         guard hostPortOverride != 0 else { throw RuntimeError.startup("The test listener port must be nonzero.") }
         self.directory = directory
         self.supervisedActivation = supervisedActivation
         self.hostPortOverride = hostPortOverride
         self.preferences = preferences
-        self.repositoryPreferences = repositoryPreferences
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent("macha.lock").path, O_CREAT | O_RDWR, 0o600)
@@ -258,17 +251,15 @@ public actor MachaRuntime: SupervisorRuntime {
                 let store = try ImageStore(path: directory.appendingPathComponent("images"))
                 report(.progress("Preparing the guest runtime"))
                 let initfs = try await GuestArtifacts.initFilesystem(store: store, directory: directory)
-                let image = try await installedImage(store: store, reference: preferences?.coreImage ?? Self.supervisedImageReference,
+                let image = try await installedImage(store: store, reference: Self.supervisedImageReference,
                                                      requireSupported: true, report: report)
                 let snapshots = try SnapshotManager(path: directory.appendingPathComponent("snapshots"),
                                                     capacityInBytes: 16 * 1024 * 1024 * 1024)
                 _ = try await snapshots.unpack(image)
                 try Task.checkCancellation()
                 let apps = try SupervisorAppsEndpoint(
-                    directory: directory.appendingPathComponent("apps", isDirectory: true),
-                    repositoryPreferences: repositoryPreferences
+                    directory: directory.appendingPathComponent("apps", isDirectory: true)
                 )
-                if let preferences { try await apps.reconcileRepositories(preferences.appRepositories) }
                 let status = try SupervisorStatusEndpoint(
                     timezone: TimeZone.current.identifier,
                     directory: directory,
@@ -1080,33 +1071,15 @@ public actor MachaRuntime: SupervisorRuntime {
         requireSupported: Bool = false,
         report: @escaping @Sendable (RuntimeEvent) -> Void
     ) async throws -> Image {
-        let record = directory.appendingPathComponent("installed-image.plist")
-        if FileManager.default.fileExists(atPath: record.path) {
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("installed-image.plist"))
+        if let image = try await store.getOrNil(reference: reference) {
             report(.progress("Preparing Home Assistant Core"))
-            let installed = try PropertyListDecoder().decode(InstalledImage.self, from: Data(contentsOf: record))
-            let installedImage = try await store.get(reference: installed.reference)
-            guard installedImage.digest == installed.digest else {
-                throw RuntimeError.imageChanged
-            }
-            let image: Image
-            if installed.reference == reference {
-                image = installedImage
-            } else {
-                guard requireSupported else { throw RuntimeError.imageChanged }
-                image = try await pullImage(store: store, reference: reference, report: report)
-            }
             if requireSupported { try Self.validateSupervisedImageDigest(await image.descriptor(for: .current).digest) }
-            if installed.reference != reference {
-                try PropertyListEncoder().encode(InstalledImage(reference: reference, digest: image.digest))
-                    .write(to: record, options: .atomic)
-            }
             return image
         }
         let image = try await pullImage(store: store, reference: reference, report: report)
         report(.progress("Preparing Home Assistant Core"))
         if requireSupported { try Self.validateSupervisedImageDigest(await image.descriptor(for: .current).digest) }
-        let installed = InstalledImage(reference: reference, digest: image.digest)
-        try PropertyListEncoder().encode(installed).write(to: record, options: .atomic)
         return image
     }
 

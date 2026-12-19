@@ -404,19 +404,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(invalid.status, 400)
     }
 
-    func testRepositoryPreferencesReconcileAndTrackHomeAssistantChanges() async throws {
+    func testReconcileRepositoriesPersistsChanges() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let suite = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         let fixture = directory.appendingPathComponent("fixture")
         try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
                                                 withIntermediateDirectories: true)
         try Data("name: Example\nurl: https://example.com/apps\nmaintainer: Example\n".utf8)
             .write(to: fixture.appendingPathComponent("repository.yaml"))
-        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("apps"),
-                                                  repositoryPreferences: .suite(suite)) { arguments in
+        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("apps")) { arguments in
             if arguments.first == "clone", let destination = arguments.last {
                 try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
             }
@@ -431,7 +427,6 @@ final class SupervisorAppsEndpointTests: XCTestCase {
             "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/second"}"#
         ))
         XCTAssertEqual(added.status, 200)
-        XCTAssertEqual(defaults.stringArray(forKey: "AppRepositories"), [first, second])
         try await endpoint.reconcileRepositories([second])
         let after = await endpoint.response(to: request("/store/repositories"))
         let remaining = try XCTUnwrap(try data(after)["data"] as? [[String: Any]])

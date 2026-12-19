@@ -179,7 +179,7 @@ actor SupervisorAppGateway {
             return .supervisor("/addons/\(slug)/info")
         case "/addons/self/options/config":
             return .supervisor("/addons/\(slug)/options/config")
-        case "/info", "/core/info", "/homeassistant/info", "/supervisor/info":
+        case "/info", "/core/info", "/homeassistant/info", "/supervisor/info", "/time/info":
             return supervisorAPI ? .supervisor(components.path) : nil
         default:
             return nil

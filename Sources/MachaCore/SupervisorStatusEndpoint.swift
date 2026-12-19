@@ -52,31 +52,61 @@ actor SupervisorStatusEndpoint {
 
     typealias ReadFacts = @Sendable () async throws -> Facts
     private let readFacts: ReadFacts
+    private let now: @Sendable () -> Date
+    private let usesNTP: @Sendable () -> Bool
+    private let isTimeSynchronized: @Sendable () -> Bool
     private let directory: URL?
     private var timezone: String
     private var country: String?
     private var corePort: Int?
     private var coreSSL: Bool?
 
-    init(timezone: String, readFacts: @escaping ReadFacts) {
+    init(timezone: String,
+         now: @escaping @Sendable () -> Date = { Date() },
+         usesNTP: @escaping @Sendable () -> Bool = { true },
+         isTimeSynchronized: @escaping @Sendable () -> Bool = { true },
+         readFacts: @escaping ReadFacts) {
         self.timezone = timezone
         self.directory = nil
+        self.now = now
+        self.usesNTP = usesNTP
+        self.isTimeSynchronized = isTimeSynchronized
         self.readFacts = readFacts
     }
 
-    init(timezone: String, directory: URL, readFacts: @escaping ReadFacts) throws {
+    init(timezone: String, directory: URL,
+         now: @escaping @Sendable () -> Date = { Date() },
+         usesNTP: @escaping @Sendable () -> Bool = { true },
+         isTimeSynchronized: @escaping @Sendable () -> Bool = { true },
+         readFacts: @escaping ReadFacts) throws {
         let saved = try SupervisorSetup.readOptions(directory: directory)
         self.timezone = saved.timezone ?? timezone
         self.country = saved.country
         self.corePort = saved.corePort
         self.coreSSL = saved.coreSSL
         self.directory = directory
+        self.now = now
+        self.usesNTP = usesNTP
+        self.isTimeSynchronized = isTimeSynchronized
         self.readFacts = readFacts
     }
 
     var currentTimezone: String { timezone }
     var currentCorePort: Int? { corePort }
     var currentCoreSSL: Bool? { coreSSL }
+
+    func setTimezone(_ identifier: String) throws {
+        guard TimeZone(identifier: identifier) != nil else {
+            throw SupervisorTimeError.invalidTimezone
+        }
+        let optionsToSave = SupervisorSetup.Options(
+            timezone: identifier, country: country, corePort: corePort, coreSSL: coreSSL
+        )
+        if let directory {
+            try SupervisorSetup.saveOptions(optionsToSave, directory: directory)
+        }
+        timezone = identifier
+    }
 
     func currentCoreVersion() async -> String {
         (try? await readFacts().coreVersion) ?? MachaRuntime.supervisedCoreVersion
@@ -153,7 +183,10 @@ actor SupervisorStatusEndpoint {
                     "disk_free": facts.diskFree, "disk_total": facts.diskTotal, "disk_used": facts.diskUsed,
                     "disk_life_time": null, "features": [String](), "hostname": facts.hostname,
                     "llmnr_hostname": null, "kernel": null, "operating_system": facts.operatingSystem,
-                    "timezone": timezone, "dt_utc": null, "dt_synchronized": null, "use_ntp": null,
+                    "timezone": timezone,
+                    "dt_utc": SupervisorTimeEndpoint.formatISO8601(now(), timeZone: .gmt),
+                    "dt_synchronized": isTimeSynchronized(),
+                    "use_ntp": usesNTP(),
                     "startup_time": null, "boot_timestamp": null, "broadcast_llmnr": null,
                     "broadcast_mdns": null
                 ]

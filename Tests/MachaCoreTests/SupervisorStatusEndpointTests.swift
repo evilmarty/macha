@@ -136,6 +136,16 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         XCTAssertEqual(ssl, true)
     }
 
+    func testHostInfoPopulatesTimeFields() async throws {
+        let fixedDate = Date(timeIntervalSince1970: 1_766_127_892.5)
+        let endpoint = SupervisorStatusEndpoint(timezone: "UTC", now: { fixedDate }) { Self.facts }
+        let host = try await data(endpoint, "/host/info")
+        XCTAssertEqual(host["timezone"] as? String, "UTC")
+        XCTAssertEqual(host["dt_utc"] as? String, "2025-12-19T07:04:52.500Z")
+        XCTAssertEqual(host["dt_synchronized"] as? Bool, true)
+        XCTAssertEqual(host["use_ntp"] as? Bool, true)
+    }
+
     nonisolated private static let facts = SupervisorStatusEndpoint.Facts(
         supervisorVersion: "0.0.0+macha", coreVersion: "2026.12.2",
         image: "example/core", guestAddress: "192.0.2.2", gateway: "192.0.2.1",

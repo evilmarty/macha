@@ -3,8 +3,13 @@ import XCTest
 @testable import MachaCore
 
 private actor EndpointAppGuest: SupervisorAppGuest {
+    private let statsValue: SupervisorAppStats
     private var continuation: CheckedContinuation<Int32, any Error>?
     private var finished = false
+
+    init(stats: SupervisorAppStats = .zero) {
+        self.statsValue = stats
+    }
 
     func create() async throws {}
     func start() async throws {}
@@ -21,6 +26,13 @@ private actor EndpointAppGuest: SupervisorAppGuest {
     }
 
     func address() async throws -> String { "192.0.2.1" }
+    func stats() async throws -> SupervisorAppStats { statsValue }
+}
+
+private actor GitCallRecorder {
+    private var calls: [[String]] = []
+    func record(_ args: [String]) { calls.append(args) }
+    func all() -> [[String]] { calls }
 }
 
 private actor PanelNotifications {
@@ -940,6 +952,238 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(uninstallResponse.status, 200)
         let removed = await endpoint.response(to: request("/store/repositories/\(repoSlug)", method: "DELETE"))
         XCTAssertEqual(removed.status, 200)
+
+        try await runtime.suspend()
+    }
+
+    func testSecuritySysOptionsStatsRebuildAndBootLogs() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let catalogDirectory = directory.appendingPathComponent("catalog")
+        let appDirectory = catalogDirectory.appendingPathComponent("repositories/core/example", isDirectory: true)
+        try FileManager.default.createDirectory(at: appDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: catalogDirectory.appendingPathComponent("repositories/core/.git", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        try Data("""
+        name: Example
+        slug: example
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/app
+        """.utf8).write(to: appDirectory.appendingPathComponent("config.yaml"))
+
+        let testBootID = "abcdef0123456789abcdef0123456789"
+        let endpoint = try SupervisorAppsEndpoint(directory: catalogDirectory, bootID: testBootID) { _ in }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let liveStats = SupervisorAppStats(
+            cpuPercent: 7.5, memoryUsage: 2048, memoryLimit: 8192, memoryPercent: 25.0,
+            networkRx: 512, networkTx: 256, blkRead: 1024, blkWrite: 4096
+        )
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData,
+            launch: { _, _ in EndpointAppGuest(stats: liveStats) },
+            resolve: { _ in "sha256:" + String(repeating: "a", count: 64) },
+            report: { _ in }
+        )
+        try await runtime.activate()
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
+
+        // Stats for uninstalled app -> 404
+        let missingStats = await endpoint.response(to: request("/addons/core_example/stats"))
+        XCTAssertEqual(missingStats.status, 404)
+
+        // Install app
+        let installed = await endpoint.response(to: request("/addons/core_example/install", method: "POST"))
+        XCTAssertEqual(installed.status, 200)
+
+        // Stats when stopped -> zeros
+        let stoppedStats = await endpoint.response(to: request("/addons/core_example/stats"))
+        XCTAssertEqual(stoppedStats.status, 200)
+        let stoppedData = try XCTUnwrap(try data(stoppedStats)["data"] as? [String: Any])
+        XCTAssertEqual(stoppedData["memory_usage"] as? Int, 0)
+        XCTAssertEqual(stoppedData["cpu_percent"] as? Double, 0.0)
+
+        // Security endpoint
+        let invalidSecurity = await endpoint.response(to: request(
+            "/addons/core_example/security", method: "POST", body: #"{"protected":"yes"}"#
+        ))
+        XCTAssertEqual(invalidSecurity.status, 400)
+        let setSecurity = await endpoint.response(to: request(
+            "/addons/core_example/security", method: "POST", body: #"{"protected":false}"#
+        ))
+        XCTAssertEqual(setSecurity.status, 200)
+
+        // Sys options endpoint
+        let invalidSys = await endpoint.response(to: request(
+            "/addons/core_example/sys_options", method: "POST",
+            body: #"{"system_managed":false,"system_managed_config_entry":"entry-1"}"#
+        ))
+        XCTAssertEqual(invalidSys.status, 400)
+        let setSys = await endpoint.response(to: request(
+            "/addons/core_example/sys_options", method: "POST",
+            body: #"{"system_managed":true,"system_managed_config_entry":"entry-1"}"#
+        ))
+        XCTAssertEqual(setSys.status, 200)
+
+        // Verify reflected in /addons/{slug}/info
+        let infoResponse = await endpoint.response(to: request("/addons/core_example/info"))
+        XCTAssertEqual(infoResponse.status, 200)
+        let infoData = try XCTUnwrap(try data(infoResponse)["data"] as? [String: Any])
+        XCTAssertEqual(infoData["protected"] as? Bool, false)
+        XCTAssertEqual(infoData["system_managed"] as? Bool, true)
+        XCTAssertEqual(infoData["system_managed_config_entry"] as? String, "entry-1")
+
+        // Start app -> stats reflect live guest metrics
+        let started = await endpoint.response(to: request("/addons/core_example/start", method: "POST"))
+        XCTAssertEqual(started.status, 200)
+        let runningStats = await endpoint.response(to: request("/addons/core_example/stats"))
+        XCTAssertEqual(runningStats.status, 200)
+        let runningData = try XCTUnwrap(try data(runningStats)["data"] as? [String: Any])
+        XCTAssertEqual(runningData["cpu_percent"] as? Double, 7.5)
+        XCTAssertEqual(runningData["memory_usage"] as? Int, 2048)
+        XCTAssertEqual(runningData["memory_limit"] as? Int, 8192)
+        XCTAssertEqual(runningData["network_rx"] as? Int, 512)
+        XCTAssertEqual(runningData["blk_write"] as? Int, 4096)
+
+        // Rebuild app (foreground & background)
+        let rebuildSync = await endpoint.response(to: request(
+            "/addons/core_example/rebuild", method: "POST", body: #"{"force":true}"#
+        ))
+        XCTAssertEqual(rebuildSync.status, 200)
+        let rebuildBg = await endpoint.response(to: request(
+            "/addons/core_example/rebuild", method: "POST", body: #"{"background":true}"#
+        ))
+        XCTAssertEqual(rebuildBg.status, 200)
+        let rebuildData = try XCTUnwrap(try data(rebuildBg)["data"] as? [String: Any])
+        let jobID = try XCTUnwrap(rebuildData["job_id"] as? String)
+        let jobEndpoint = SupervisorJobEndpoint(jobs: jobs)
+        let jobResponse = await jobEndpoint.response(to: request("/jobs/\(jobID)"))
+        XCTAssertEqual(jobResponse.status, 200)
+        let jobPayload = try XCTUnwrap(try data(jobResponse)["data"] as? [String: Any])
+        XCTAssertEqual(jobPayload["name"] as? String, "app_manager_rebuild")
+
+        // Boot logs endpoints
+        let logStore = try await logs.store(for: "core_example")
+        try logStore.write(Data("hello from app\n".utf8))
+        let boot0 = await endpoint.response(to: request("/addons/core_example/logs/boots/0"))
+        XCTAssertEqual(boot0.status, 200)
+        if case .data(let body) = boot0.body {
+            XCTAssertTrue(String(decoding: body, as: UTF8.self).contains("hello from app"))
+        } else {
+            XCTFail("Expected log data")
+        }
+        let bootIDLatest = await endpoint.response(to: request("/addons/core_example/logs/boots/\(testBootID)/latest"))
+        XCTAssertEqual(bootIDLatest.status, 200)
+        let invalidBoot = await endpoint.response(to: request("/addons/core_example/logs/boots/invalidboot"))
+        XCTAssertEqual(invalidBoot.status, 400)
+
+        try await runtime.suspend()
+    }
+
+    func testReloadRepairAndVersionedStoreInstallUpdate() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = directory.appendingPathComponent("fixture", isDirectory: true)
+        let appDir = fixture.appendingPathComponent("example", isDirectory: true)
+        try FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
+                                                withIntermediateDirectories: true)
+        try Data("name: Custom Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
+        let configURL = appDir.appendingPathComponent("config.yaml")
+        try Data("""
+        name: Example
+        slug: example
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/app
+        """.utf8).write(to: configURL)
+
+        let gitCalls = GitCallRecorder()
+        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
+            await gitCalls.record(arguments)
+            if arguments.first == "clone", let destination = arguments.last {
+                try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
+            }
+        }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData, launch: { _, _ in EndpointAppGuest() },
+            resolve: { _ in "sha256:" + String(repeating: "a", count: 64) }, report: { _ in }
+        )
+        try await runtime.activate()
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
+
+        // Add custom repo
+        let addRepo = await endpoint.response(to: request(
+            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/repo"}"#
+        ))
+        XCTAssertEqual(addRepo.status, 200)
+        let reposResponse = await endpoint.response(to: request("/store/repositories"))
+        let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
+        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/repo" }?["slug"] as? String)
+
+        // POST /addons/reload triggers git pull/clone
+        let reload = await endpoint.response(to: request("/addons/reload", method: "POST"))
+        XCTAssertEqual(reload.status, 200)
+        let callsAfterReload = await gitCalls.all()
+        XCTAssertTrue(callsAfterReload.contains { $0.contains("pull") })
+
+        // POST /store/repositories/{repo}/repair re-clones
+        let repairMissing = await endpoint.response(to: request("/store/repositories/deadbeef/repair", method: "POST"))
+        XCTAssertEqual(repairMissing.status, 404)
+        let repairInvalid = await endpoint.response(to: request("/store/repositories/not-valid/repair", method: "POST"))
+        XCTAssertEqual(repairInvalid.status, 400)
+        let cloneCountBefore = await gitCalls.all().filter { $0.first == "clone" }.count
+        let repair = await endpoint.response(to: request("/store/repositories/\(repoSlug)/repair", method: "POST"))
+        XCTAssertEqual(repair.status, 200)
+        let cloneCountAfter = await gitCalls.all().filter { $0.first == "clone" }.count
+        XCTAssertEqual(cloneCountAfter, cloneCountBefore + 1)
+
+        // Versioned install: wrong version -> 404, right version -> 200
+        let wrongInstall = await endpoint.response(to: request(
+            "/store/addons/\(repoSlug)_example/install/9.9.9", method: "POST"
+        ))
+        XCTAssertEqual(wrongInstall.status, 404)
+        let rightInstall = await endpoint.response(to: request(
+            "/store/addons/\(repoSlug)_example/install/1.0.0", method: "POST"
+        ))
+        XCTAssertEqual(rightInstall.status, 200)
+
+        // Bump version in cloned repo and test versioned update
+        let installedConfig = directory.appendingPathComponent("catalog/repositories/\(repoSlug)/example/config.yaml")
+        try Data("""
+        name: Example
+        slug: example
+        version: "2.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/app
+        """.utf8).write(to: installedConfig)
+        let wrongUpdate = await endpoint.response(to: request(
+            "/store/addons/\(repoSlug)_example/update/1.5.0", method: "POST"
+        ))
+        XCTAssertEqual(wrongUpdate.status, 404)
+        let rightUpdate = await endpoint.response(to: request(
+            "/store/addons/\(repoSlug)_example/update/2.0.0", method: "POST"
+        ))
+        XCTAssertEqual(rightUpdate.status, 200)
+        let updatedRecord = try await registry.get("\(repoSlug)_example")
+        XCTAssertEqual(updatedRecord?.version, "2.0.0")
 
         try await runtime.suspend()
     }

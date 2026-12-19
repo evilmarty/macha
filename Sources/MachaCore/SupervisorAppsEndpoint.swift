@@ -167,6 +167,7 @@ actor SupervisorAppsEndpoint {
     private let stateFile: URL
     private let repositoryDirectory: URL
     private let runGit: @Sendable ([String]) async throws -> Void
+    private let bootID: String
     private let repositoryDefaults: UserDefaults?
     private var report: @Sendable (String) -> Void = { _ in }
     private var runtime: SupervisorAppRuntime?
@@ -176,8 +177,10 @@ actor SupervisorAppsEndpoint {
     private var notifyPanel: (@Sendable (String, Bool) async throws -> Void)?
 
     init(directory: URL, repositoryPreferences: RepositoryPreferences? = nil,
+         bootID: String = SupervisorHostEndpoint.currentBootID(),
          runGit: @escaping @Sendable ([String]) async throws -> Void = SupervisorAppsEndpoint.runGit) throws {
         self.directory = directory
+        self.bootID = bootID
         self.runGit = runGit
         switch repositoryPreferences {
         case .standard: repositoryDefaults = .standard
@@ -256,22 +259,53 @@ actor SupervisorAppsEndpoint {
             return .error(400, "Invalid app request")
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        let isAppLog = (parts.count == 3 || parts.count == 4) &&
+        let isDirectAppLog = (parts.count == 3 || parts.count == 4) &&
             parts[0] == "addons" && parts[2] == "logs" &&
             (parts.count == 3 || ["latest", "follow"].contains(parts[3]))
+        let isBootAppLog = (parts.count == 5 || parts.count == 6) &&
+            parts[0] == "addons" && parts[2] == "logs" && parts[3] == "boots" &&
+            (parts.count == 5 || ["latest", "follow"].contains(parts[5]))
+        let isAppLog = isDirectAppLog || isBootAppLog
         guard url.query == nil || isAppLog else { return .error(400, "Invalid app request") }
         do {
+            if parts == ["addons", "reload"] {
+                guard request.method == "POST" else { return .error(405, "Method not allowed") }
+                guard validEmptyPost(request) else { return .error(400, "Invalid app request") }
+                try await refreshRepositories()
+                return try json(["result": "ok", "data": [:] as [String: Any]])
+            }
             if parts.count == 4, parts[0] == "addons", parts[2] == "options", parts[3] == "validate" {
                 guard request.method == "POST" else { return .error(405, "Method not allowed") }
                 return try await validateOptions(request, slug: parts[1])
             }
+            if parts.count == 3, parts[0] == "addons", parts[2] == "security" {
+                guard request.method == "POST" else { return .error(405, "Method not allowed") }
+                return try await updateSecurity(request, slug: parts[1])
+            }
+            if parts.count == 3, parts[0] == "addons", parts[2] == "sys_options" {
+                guard request.method == "POST" else { return .error(405, "Method not allowed") }
+                return try await updateSystemOptions(request, slug: parts[1])
+            }
+            if parts.count == 3, parts[0] == "addons", parts[2] == "stats" {
+                guard request.method == "GET" else { return .error(405, "Method not allowed") }
+                guard validRead(request), SupervisorAppRecord.validSlug(parts[1]) else {
+                    return .error(400, "Invalid app request")
+                }
+                guard let runtime else { return .error(503, "App runtime is unavailable") }
+                let stats = try await runtime.stats(parts[1])
+                return try json(["result": "ok", "data": stats.json])
+            }
             if request.method == "POST", parts.count == 3, parts[0] == "addons",
-               ["install", "update", "uninstall", "start", "stop", "restart", "options"].contains(parts[2]) {
+               ["install", "update", "rebuild", "uninstall", "start", "stop", "restart", "options"].contains(parts[2]) {
                 return await operation(parts[2], slug: parts[1], request: request)
             }
             if request.method == "POST", parts.count == 4, parts[0] == "store", parts[1] == "addons",
                ["install", "update"].contains(parts[3]) {
                 return await operation(parts[3], slug: parts[2], request: request)
+            }
+            if request.method == "POST", parts.count == 5, parts[0] == "store", parts[1] == "addons",
+               ["install", "update"].contains(parts[3]) {
+                return await operation(parts[3], slug: parts[2], requestedVersion: parts[4], request: request)
             }
             if parts == ["addons"] {
                 guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -297,6 +331,15 @@ actor SupervisorAppsEndpoint {
                     return .error(404, "App not found")
                 }
                 let store = try await appLogs.store(for: parts[1])
+                if isBootAppLog {
+                    let boot = parts[4]
+                    guard boot == "0" || boot == bootID else {
+                        return .error(400, "Boot ID not found")
+                    }
+                    return SupervisorLogEndpoint(log: store).response(
+                        to: request, logPath: "/addons/\(parts[1])/logs/boots/\(boot)", defaultLines: nil
+                    )
+                }
                 return SupervisorLogEndpoint(log: store).response(
                     to: request, logPath: "/addons/\(parts[1])/logs", defaultLines: nil
                 )
@@ -398,6 +441,12 @@ actor SupervisorAppsEndpoint {
                     return .error(405, "Method not allowed")
                 }
             }
+            if parts.count == 4, parts[1] == "repositories", parts[3] == "repair" {
+                guard request.method == "POST" else { return .error(405, "Method not allowed") }
+                guard validEmptyPost(request) else { return .error(400, "Invalid repository request") }
+                try await repairRepository(parts[2])
+                return try json(["result": "ok", "data": [:] as [String: Any]])
+            }
             if parts.count == 3, parts[1] == "repositories" {
                 switch request.method {
                 case "GET":
@@ -415,6 +464,14 @@ actor SupervisorAppsEndpoint {
                 }
             }
             return .error(503, "App operation is not available")
+        } catch SupervisorAppRegistryError.notFound {
+            return .error(404, "App not found")
+        } catch SupervisorAppRegistryError.invalidTransition {
+            return .error(409, "App cannot change state")
+        } catch SupervisorAppRuntimeError.unavailable {
+            return .error(503, "App runtime is unavailable")
+        } catch SupervisorAppRuntimeError.busy {
+            return .error(409, "App is already changing state")
         } catch let error as SupervisorAppLogsError {
             return .error(409, error.localizedDescription)
         } catch let error as SupervisorAppsError {
@@ -511,7 +568,9 @@ actor SupervisorAppsEndpoint {
         value["boot_config"] = "manual_only"
         value["auto_update"] = false
         value["watchdog"] = false
-        value["protected"] = true
+        value["protected"] = record.protected
+        value["system_managed"] = record.systemManaged
+        value["system_managed_config_entry"] = record.systemManagedConfigEntry ?? NSNull()
         value["machine"] = app?.config["machine"] as? [String] ?? []
         value["network_description"] = app?.config["ports_description"] as? [String: String] ?? [:]
         for key in ["host_ipc", "host_uts", "host_dbus", "stdin", "gpio", "usb", "uart",
@@ -565,7 +624,7 @@ actor SupervisorAppsEndpoint {
         return value
     }
 
-    private func operation(_ action: String, slug: String,
+    private func operation(_ action: String, slug: String, requestedVersion: String? = nil,
                            request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard let runtime, let appJobs else { return .error(503, "App operation is not available") }
         guard SupervisorAppRecord.validSlug(slug), request.range == nil, request.upload == nil else {
@@ -595,6 +654,9 @@ actor SupervisorAppsEndpoint {
                     return .error(409, action == "install" ? "App is already installed" : "App is not installed")
                 }
                 let definition = try await definition(for: slug)
+                if let requestedVersion, requestedVersion != definition.version {
+                    return .error(404, "App version \(requestedVersion) not found")
+                }
                 if action == "update", existing?.version == definition.version {
                     return .error(409, "No app update is available")
                 }
@@ -622,6 +684,31 @@ actor SupervisorAppsEndpoint {
                                 try await notifyPanel(slug, false)
                                 if updated?.panel == true { try await notifyPanel(slug, true) }
                             }
+                        }
+                    }
+                }
+            case "rebuild":
+                guard let existing else { return .error(404, "App not found") }
+                guard Set(body.keys).isSubset(of: ["background", "force"]),
+                      let requestedBackground = Self.requestBoolean("background", in: body),
+                      Self.requestBoolean("force", in: body) != nil else {
+                    return .error(400, "Unsupported app operation options")
+                }
+                let definition = try await definition(for: slug)
+                let notifyPanel = self.notifyPanel
+                if existing.ingress?.panel == true, notifyPanel == nil {
+                    return .error(503, "Panel synchronization is unavailable")
+                }
+                kind = .appRebuild
+                background = requestedBackground
+                work = {
+                    try await runtime.rebuild(definition)
+                    if let previous = existing.ingress, previous.panel {
+                        let updated = try await runtime.registry.get(slug)?.ingress
+                        if updated != previous {
+                            guard let notifyPanel else { throw SupervisorAppRuntimeError.unavailable }
+                            try await notifyPanel(slug, false)
+                            if updated?.panel == true { try await notifyPanel(slug, true) }
                         }
                     }
                 }
@@ -766,6 +853,59 @@ actor SupervisorAppsEndpoint {
         return app.config["schema"] as? [String: Any]
     }
 
+    private func updateSecurity(_ request: SupervisorHTTPRequest, slug: String) async throws -> SupervisorHTTPResponse {
+        guard SupervisorAppRecord.validSlug(slug), validPost(request),
+              let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+              Set(body.keys) == ["protected"],
+              let protected = Self.requestBoolean("protected", in: body) else {
+            return .error(400, "Invalid app security request")
+        }
+        guard let runtime else { return .error(503, "App runtime is unavailable") }
+        try await runtime.setProtected(protected, for: slug)
+        return try json(["result": "ok", "data": [:] as [String: Any]])
+    }
+
+    private func updateSystemOptions(_ request: SupervisorHTTPRequest,
+                                     slug: String) async throws -> SupervisorHTTPResponse {
+        guard SupervisorAppRecord.validSlug(slug), validPost(request),
+              let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+              !body.isEmpty,
+              Set(body.keys).isSubset(of: ["system_managed", "system_managed_config_entry"]) else {
+            return .error(400, "Invalid app system options request")
+        }
+        guard let runtime else { return .error(503, "App runtime is unavailable") }
+        guard let existing = try await runtime.registry.get(slug) else {
+            return .error(404, "App not found")
+        }
+        let systemManaged: Bool
+        if body["system_managed"] != nil {
+            guard let parsed = Self.requestBoolean("system_managed", in: body) else {
+                return .error(400, "Invalid app system options request")
+            }
+            systemManaged = parsed
+        } else {
+            systemManaged = existing.systemManaged
+        }
+        let configEntry: String?
+        if let rawEntry = body["system_managed_config_entry"] {
+            if rawEntry is NSNull {
+                configEntry = nil
+            } else if let text = rawEntry as? String, !text.isEmpty, text.utf8.count <= 256,
+                      !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+                configEntry = text
+            } else {
+                return .error(400, "Invalid app system options request")
+            }
+        } else {
+            configEntry = systemManaged ? existing.systemManagedConfigEntry : nil
+        }
+        guard systemManaged || configEntry == nil else {
+            return .error(400, "system_managed_config_entry requires system_managed to be enabled")
+        }
+        try await runtime.setSystemOptions(systemManaged: systemManaged, configEntry: configEntry, for: slug)
+        return try json(["result": "ok", "data": [:] as [String: Any]])
+    }
+
     private func validateOptions(_ request: SupervisorHTTPRequest, slug: String) async throws -> SupervisorHTTPResponse {
         guard SupervisorAppRecord.validSlug(slug), validPost(request) else {
             return .error(400, "Invalid app request")
@@ -844,6 +984,21 @@ actor SupervisorAppsEndpoint {
             }
             current[index] = try Self.readRepository(directory: path, slug: repository.slug, source: repository.source)
         }
+        try save(current)
+    }
+
+    private func repairRepository(_ slug: String) async throws {
+        guard slug == "core" || Self.validRepositorySlug(slug) else {
+            throw SupervisorAppsError.invalidRepository
+        }
+        var current = try repositories()
+        guard let index = current.firstIndex(where: { $0.slug == slug }) else {
+            throw SupervisorAppsError.repositoryNotFound
+        }
+        let repository = current[index]
+        let path = repositoryURL(repository.slug)
+        try await clone(Self.parseRepositorySource(repository.source), to: path)
+        current[index] = try Self.readRepository(directory: path, slug: repository.slug, source: repository.source)
         try save(current)
     }
 

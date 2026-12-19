@@ -126,6 +126,7 @@ struct SupervisorJobEndpoint: Sendable {
             case .restore: name = "backup_manager_partial_restore"
             case .appInstall: name = "app_manager_install"
             case .appUpdate: name = "app_manager_update"
+            case .appRebuild: name = "app_manager_rebuild"
             case .appRemove: name = "app_manager_uninstall"
             case .appStart: name = "app_start"
             case .appStop: name = "app_stop"

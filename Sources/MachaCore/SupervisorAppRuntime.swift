@@ -1,11 +1,51 @@
 import Foundation
 
+struct SupervisorAppStats: Equatable, Sendable {
+    let cpuPercent: Double
+    let memoryUsage: UInt64
+    let memoryLimit: UInt64
+    let memoryPercent: Double
+    let networkRx: UInt64
+    let networkTx: UInt64
+    let blkRead: UInt64
+    let blkWrite: UInt64
+
+    static let zero = SupervisorAppStats(
+        cpuPercent: 0.0,
+        memoryUsage: 0,
+        memoryLimit: 0,
+        memoryPercent: 0.0,
+        networkRx: 0,
+        networkTx: 0,
+        blkRead: 0,
+        blkWrite: 0
+    )
+
+    var json: [String: Any] {
+        [
+            "cpu_percent": cpuPercent,
+            "memory_usage": memoryUsage,
+            "memory_limit": memoryLimit,
+            "memory_percent": memoryPercent,
+            "network_rx": networkRx,
+            "network_tx": networkTx,
+            "blk_read": blkRead,
+            "blk_write": blkWrite
+        ]
+    }
+}
+
 protocol SupervisorAppGuest: Sendable {
     func create() async throws
     func start() async throws
     func wait() async throws -> Int32
     func stop(graceful: Bool) async throws
     func address() async throws -> String
+    func stats() async throws -> SupervisorAppStats
+}
+
+extension SupervisorAppGuest {
+    func stats() async throws -> SupervisorAppStats { .zero }
 }
 
 enum SupervisorAppRuntimeError: LocalizedError {
@@ -149,9 +189,33 @@ actor SupervisorAppRuntime {
         completed = true
     }
 
+    func setProtected(_ protected: Bool, for slug: String) async throws {
+        guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
+        guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        try await registry.setProtected(protected, for: slug)
+    }
+
+    func setSystemOptions(systemManaged: Bool, configEntry: String?, for slug: String) async throws {
+        guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
+        guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
+        operations.insert(slug)
+        defer { finishOperation(slug) }
+        try await registry.setSystemOptions(systemManaged: systemManaged, configEntry: configEntry, for: slug)
+    }
+
     func update(_ definition: SupervisorAppDefinition) async throws {
+        try await replaceDefinition(definition, labelVerb: "update")
+    }
+
+    func rebuild(_ definition: SupervisorAppDefinition) async throws {
+        try await replaceDefinition(definition, labelVerb: "rebuild")
+    }
+
+    private func replaceDefinition(_ definition: SupervisorAppDefinition, labelVerb: String) async throws {
         let slug = definition.slug
-        let label = "App \(slug) update"
+        let label = "App \(slug) \(labelVerb)"
         report("\(label) requested.")
         var completed = false
         defer { report("\(label) \(completed ? "completed" : "failed").") }
@@ -176,7 +240,11 @@ actor SupervisorAppRuntime {
             discovery: definition.discovery.isEmpty ? nil : definition.discovery,
             environment: definition.environment,
             ports: definition.ports, ingress: newIngress, useInit: definition.useInit,
-            mappings: definition.mappings, state: current.state
+            mappings: definition.mappings,
+            protected: original.protected,
+            systemManaged: original.systemManaged,
+            systemManagedConfigEntry: original.systemManagedConfigEntry,
+            state: current.state
         )
         try await registry.replace(replacement)
         if wasRunning { try await startReserved(slug) }
@@ -223,6 +291,14 @@ actor SupervisorAppRuntime {
             throw SupervisorAppRuntimeError.notRunning
         }
         return try await instance.guest.address()
+    }
+
+    func stats(_ slug: String) async throws -> SupervisorAppStats {
+        guard try await registry.get(slug) != nil else { throw SupervisorAppRegistryError.notFound }
+        guard let instance = active[slug], !operations.contains(slug) else {
+            return .zero
+        }
+        return try await instance.guest.stats()
     }
 
     // Reject new starts and wait for in-flight transitions before stopping guests.

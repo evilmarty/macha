@@ -4,11 +4,11 @@ import Foundation
 struct SupervisorJob: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
         case backup, restore, importBackup, deleteBackup
-        case appInstall, appUpdate, appRemove, appStart, appStop, appRestart, appOptions
+        case appInstall, appUpdate, appRebuild, appRemove, appStart, appStop, appRestart, appOptions
 
         var isApp: Bool {
             switch self {
-            case .appInstall, .appUpdate, .appRemove, .appStart, .appStop, .appRestart, .appOptions: true
+            case .appInstall, .appUpdate, .appRebuild, .appRemove, .appStart, .appStop, .appRestart, .appOptions: true
             default: false
             }
         }

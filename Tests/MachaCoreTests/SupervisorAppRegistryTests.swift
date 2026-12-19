@@ -94,6 +94,35 @@ final class SupervisorAppRegistryTests: XCTestCase {
         } catch SupervisorAppRegistryError.duplicate {}
     }
 
+    func testProtectedAndSystemOptionsPersistAndValidate() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let record = SupervisorAppRecord(slug: "core_example", image: "ghcr.io/example/app:1",
+                                         imageDigest: "sha256:" + String(repeating: "a", count: 64),
+                                         version: "1", options: Data("{}".utf8), state: .stopped)
+        do {
+            let registry = try SupervisorAppRegistry(directory: directory)
+            try await registry.register(record)
+            try await registry.setProtected(false, for: record.slug)
+            try await registry.setSystemOptions(systemManaged: true, configEntry: "entry-123", for: record.slug)
+        }
+        do {
+            let registry = try SupervisorAppRegistry(directory: directory)
+            let saved = try await registry.get(record.slug)
+            XCTAssertEqual(saved?.protected, false)
+            XCTAssertEqual(saved?.systemManaged, true)
+            XCTAssertEqual(saved?.systemManagedConfigEntry, "entry-123")
+            try await registry.setSystemOptions(systemManaged: false, configEntry: "ignored", for: record.slug)
+            let cleared = try await registry.get(record.slug)
+            XCTAssertEqual(cleared?.systemManaged, false)
+            XCTAssertNil(cleared?.systemManagedConfigEntry)
+            do {
+                try await registry.setSystemOptions(systemManaged: true, configEntry: "", for: record.slug)
+                XCTFail("Empty config entry should be rejected")
+            } catch SupervisorAppRegistryError.invalidRecord {}
+        }
+    }
+
     func testRejectsLinkedStateFile() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

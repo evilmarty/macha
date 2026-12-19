@@ -109,6 +109,38 @@ private final class AppReports: @unchecked Sendable {
     }
 }
 
+private final class LockedBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String]
+    init(_ values: [String]) { self.values = values }
+    func next() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return values.removeFirst()
+    }
+}
+
+private actor AppStatsTestGuest: SupervisorAppGuest {
+    let statsValue: SupervisorAppStats
+    private var continuation: CheckedContinuation<Int32, any Error>?
+    private var finished = false
+
+    init(statsValue: SupervisorAppStats) { self.statsValue = statsValue }
+    func create() async throws {}
+    func start() async throws {}
+    func wait() async throws -> Int32 {
+        if finished { return 0 }
+        return try await withCheckedThrowingContinuation { continuation = $0 }
+    }
+    func stop(graceful: Bool) async throws {
+        finished = true
+        continuation?.resume(returning: 0)
+        continuation = nil
+    }
+    func address() async throws -> String { "192.0.2.1" }
+    func stats() async throws -> SupervisorAppStats { statsValue }
+}
+
 final class SupervisorAppRuntimeTests: XCTestCase {
     func testLaunchFailureMarksAppInterruptedAndBlocksUntilReconciled() async throws {
         let directory = try makeDirectory()
@@ -365,6 +397,49 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         } catch is CocoaError {}
         let record = try await registry.get("core_example")
         XCTAssertEqual(record?.state, .interrupted)
+        try await runtime.suspend()
+    }
+
+    func testRebuildPreservesProtectedAndSystemOptionsAndStatsReflectState() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
+        let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"
+        ])
+        let firstDigest = "sha256:" + String(repeating: "a", count: 64)
+        let secondDigest = "sha256:" + String(repeating: "b", count: 64)
+        let digests = LockedBox([firstDigest, secondDigest])
+        let sampleStats = SupervisorAppStats(
+            cpuPercent: 12.5, memoryUsage: 1024, memoryLimit: 4096, memoryPercent: 25.0,
+            networkRx: 100, networkTx: 200, blkRead: 300, blkWrite: 400
+        )
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data,
+            launch: { _, _ in AppStatsTestGuest(statsValue: sampleStats) },
+            resolve: { _ in digests.next() },
+            report: { _ in }
+        )
+        try await runtime.activate()
+        try await runtime.prepare(definition)
+        try await runtime.setProtected(false, for: definition.slug)
+        try await runtime.setSystemOptions(systemManaged: true, configEntry: "cfg-1", for: definition.slug)
+
+        let stoppedStats = try await runtime.stats(definition.slug)
+        XCTAssertEqual(stoppedStats, .zero)
+
+        try await runtime.start(definition.slug)
+        let runningStats = try await runtime.stats(definition.slug)
+        XCTAssertEqual(runningStats, sampleStats)
+
+        try await runtime.rebuild(definition)
+        let rebuilt = try await registry.get(definition.slug)
+        XCTAssertEqual(rebuilt?.state, .running)
+        XCTAssertEqual(rebuilt?.imageDigest, secondDigest)
+        XCTAssertEqual(rebuilt?.protected, false)
+        XCTAssertEqual(rebuilt?.systemManaged, true)
+        XCTAssertEqual(rebuilt?.systemManagedConfigEntry, "cfg-1")
         try await runtime.suspend()
     }
 

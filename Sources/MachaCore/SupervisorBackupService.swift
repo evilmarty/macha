@@ -116,7 +116,7 @@ struct SupervisorBackupService: Sendable {
             )
         case .restore:
             throw SupervisorJobError.invalidTransition
-        case .appInstall, .appUpdate, .appRemove, .appStart, .appStop, .appRestart, .appOptions:
+        case .appInstall, .appUpdate, .appRebuild, .appRemove, .appStart, .appStop, .appRestart, .appOptions:
             _ = try await jobs.failAfterRecovery(
                 interrupted.id, message: "The app operation was interrupted; check its state and retry."
             )

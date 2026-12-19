@@ -101,6 +101,9 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     var ingress: SupervisorAppIngress?
     let useInit: Bool
     let mappings: [SupervisorAppMapping]?
+    var protected: Bool
+    var systemManaged: Bool
+    var systemManagedConfigEntry: String?
     var state: State
 
     var usesAuthAPI: Bool { authAPI ?? false }
@@ -114,7 +117,9 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
          discovery: [String]? = nil,
          environment: [String: String] = [:], ports: [SupervisorAppPort] = [],
          ingress: SupervisorAppIngress? = nil,
-         useInit: Bool = true, mappings: [SupervisorAppMapping]? = nil, state: State) {
+         useInit: Bool = true, mappings: [SupervisorAppMapping]? = nil,
+         protected: Bool = true, systemManaged: Bool = false,
+         systemManagedConfigEntry: String? = nil, state: State) {
         self.slug = slug
         self.image = image
         self.imageDigest = imageDigest
@@ -132,6 +137,9 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
         self.ingress = ingress
         self.useInit = useInit
         self.mappings = mappings
+        self.protected = protected
+        self.systemManaged = systemManaged
+        self.systemManagedConfigEntry = systemManagedConfigEntry
         self.state = state
     }
 
@@ -285,6 +293,33 @@ actor SupervisorAppRegistry {
         try save(next)
     }
 
+    func setProtected(_ protected: Bool, for slug: String) throws {
+        try ensureAvailable()
+        guard var record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
+        guard record.state == .stopped || record.state == .interrupted || record.state == .running else {
+            throw SupervisorAppRegistryError.invalidTransition
+        }
+        record.protected = protected
+        guard Self.valid(record) else { throw SupervisorAppRegistryError.invalidRecord }
+        var next = apps
+        next[slug] = record
+        try save(next)
+    }
+
+    func setSystemOptions(systemManaged: Bool, configEntry: String?, for slug: String) throws {
+        try ensureAvailable()
+        guard var record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
+        guard record.state == .stopped || record.state == .interrupted || record.state == .running else {
+            throw SupervisorAppRegistryError.invalidTransition
+        }
+        record.systemManaged = systemManaged
+        record.systemManagedConfigEntry = systemManaged ? configEntry : nil
+        guard Self.valid(record) else { throw SupervisorAppRegistryError.invalidRecord }
+        var next = apps
+        next[slug] = record
+        try save(next)
+    }
+
     // Only call after the guest fence establishes that no previous guest can run.
     func recoverAfterGuestsStopped() throws {
         try ensureAvailable()
@@ -411,7 +446,11 @@ actor SupervisorAppRegistry {
               Set((app.mappings ?? []).map(\.folder)).count == (app.mappings?.count ?? 0),
               (app.mappings ?? []).allSatisfy({
                   SupervisorAppMapping.validDestination($0.destination, data: $0.folder == .data)
-              }) else { return false }
+              }),
+              app.systemManagedConfigEntry.map({ entry in
+                  app.systemManaged && !entry.isEmpty && entry.utf8.count <= 256 &&
+                      !entry.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+              }) ?? true else { return false }
         var paths = (app.mappings ?? []).map(\.destination)
         if !(app.mappings ?? []).contains(where: { $0.folder == .data }) { paths.append("/data") }
         for (index, path) in paths.enumerated() {

@@ -87,6 +87,7 @@ private actor SupervisorAppVM: SupervisorAppGuest {
     private var startHost: String?
     private var startPort: Int?
     private var startToken: String?
+    private var lastCPUSample: (usageUsec: UInt64, timestamp: ContinuousClock.Instant)?
 
     func prepare(_ record: SupervisorAppRecord, data: URL, factory: SupervisorAppVMFactory) async throws {
         report = factory.report
@@ -357,6 +358,52 @@ private actor SupervisorAppVM: SupervisorAppGuest {
     func address() throws -> String {
         guard started, let guestAddress else { throw SupervisorAppRuntimeError.notRunning }
         return guestAddress
+    }
+
+    func stats() async throws -> SupervisorAppStats {
+        guard let container, started else { return .zero }
+        let raw = try await container.statistics(categories: .all)
+        let now = ContinuousClock.now
+        let cpuPercent: Double
+        if let cpu = raw.cpu {
+            if let previous = lastCPUSample, cpu.usageUsec >= previous.usageUsec {
+                let elapsed = previous.timestamp.duration(to: now)
+                let elapsedUsec = Double(elapsed.components.seconds) * 1_000_000.0
+                    + Double(elapsed.components.attoseconds) / 1_000_000_000_000.0
+                if elapsedUsec > 0 {
+                    let delta = Double(cpu.usageUsec - previous.usageUsec)
+                    cpuPercent = ((delta / elapsedUsec) * 100.0 * 100.0).rounded() / 100.0
+                } else {
+                    cpuPercent = 0.0
+                }
+            } else {
+                cpuPercent = 0.0
+            }
+            lastCPUSample = (cpu.usageUsec, now)
+        } else {
+            cpuPercent = 0.0
+        }
+        let memoryUsage = raw.memory?.usageBytes ?? 0
+        let memoryLimit = raw.memory?.limitBytes ?? 0
+        let memoryPercent: Double = memoryLimit > 0
+            ? ((Double(memoryUsage) / Double(memoryLimit)) * 100.0 * 100.0).rounded() / 100.0
+            : 0.0
+        let nonLoopback = (raw.networks ?? []).filter { $0.interface != "lo" }
+        let networkRx = nonLoopback.reduce(UInt64(0)) { $0 &+ $1.receivedBytes }
+        let networkTx = nonLoopback.reduce(UInt64(0)) { $0 &+ $1.transmittedBytes }
+        let devices = raw.blockIO?.devices ?? []
+        let blkRead = devices.reduce(UInt64(0)) { $0 &+ $1.readBytes }
+        let blkWrite = devices.reduce(UInt64(0)) { $0 &+ $1.writeBytes }
+        return SupervisorAppStats(
+            cpuPercent: cpuPercent,
+            memoryUsage: memoryUsage,
+            memoryLimit: memoryLimit,
+            memoryPercent: memoryPercent,
+            networkRx: networkRx,
+            networkTx: networkTx,
+            blkRead: blkRead,
+            blkWrite: blkWrite
+        )
     }
 
     func stop(graceful: Bool) async throws {

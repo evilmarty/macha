@@ -8,17 +8,30 @@ actor SupervisorNetworkEndpoint {
         let nameservers: [String]
         let gateway: String?
         let ready: Bool
+        let routeMetric: Int?
 
-        func json(includeAddrGenMode: Bool = false) -> [String: Any] {
+        init(method: String, address: [String], nameservers: [String], gateway: String?, ready: Bool,
+             routeMetric: Int? = nil) {
+            self.method = method
+            self.address = address
+            self.nameservers = nameservers
+            self.gateway = gateway
+            self.ready = ready
+            self.routeMetric = routeMetric
+        }
+
+        func json(includeIPv6Fields: Bool = false) -> [String: Any] {
             var dict: [String: Any] = [
                 "method": method,
                 "address": address,
                 "nameservers": nameservers,
                 "gateway": gateway ?? NSNull(),
+                "route_metric": routeMetric ?? NSNull(),
                 "ready": ready
             ]
-            if includeAddrGenMode {
+            if includeIPv6Fields {
                 dict["addr_gen_mode"] = "default"
+                dict["ip6_privacy"] = "default"
             }
             return dict
         }
@@ -41,11 +54,13 @@ actor SupervisorNetworkEndpoint {
                 "enabled": enabled,
                 "connected": connected,
                 "primary": primary,
-                "mac": mac ?? NSNull(),
+                "mac": mac ?? "00:00:00:00:00:00",
                 "ipv4": ipv4.json(),
-                "ipv6": ipv6.json(includeAddrGenMode: true),
+                "ipv6": ipv6.json(includeIPv6Fields: true),
                 "wifi": NSNull(),
-                "vlan": NSNull()
+                "vlan": NSNull(),
+                "mdns": "default",
+                "llmnr": "default"
             ]
         }
     }

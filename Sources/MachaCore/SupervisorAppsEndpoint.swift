@@ -1217,6 +1217,11 @@ actor SupervisorAppsEndpoint {
         return repository
     }
 
+    func refreshUpdates() async throws {
+        try await refreshRepositories()
+        await runAutoUpdates()
+    }
+
     private func refreshRepositories() async throws {
         var current = try repositories()
         for index in current.indices {

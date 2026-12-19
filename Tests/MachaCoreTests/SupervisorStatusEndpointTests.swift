@@ -155,6 +155,195 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         XCTAssertEqual(host["use_ntp"] as? Bool, true)
     }
 
+    func testFullSupervisorOptionsValidationAndPersistence() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
+
+        actor Recorder {
+            var repos: [[String]] = []
+            func record(_ value: [String]) { repos.append(value) }
+        }
+        let recorder = Recorder()
+
+        let endpoint = try SupervisorStatusEndpoint(
+            timezone: "UTC",
+            directory: directory,
+            reconcileRepositories: { sources in await recorder.record(sources) }
+        ) { Self.facts }
+
+        // Reject invalid channel, logging, wait_boot, and non-bool feature flag
+        let invalidChannel = await endpoint.response(to: request("/supervisor/options", method: "POST",
+                                                                 body: #"{"channel":"nightly"}"#))
+        XCTAssertEqual(invalidChannel.status, 400)
+        let invalidLogging = await endpoint.response(to: request("/supervisor/options", method: "POST",
+                                                                 body: #"{"logging":"trace"}"#))
+        XCTAssertEqual(invalidLogging.status, 400)
+        let invalidWaitBoot = await endpoint.response(to: request("/supervisor/options", method: "POST",
+                                                                  body: #"{"wait_boot":0}"#))
+        XCTAssertEqual(invalidWaitBoot.status, 400)
+        let invalidFeatureFlag = await endpoint.response(to: request("/supervisor/options", method: "POST",
+                                                                     body: #"{"feature_flags":{"x":"yes"}}"#))
+        XCTAssertEqual(invalidFeatureFlag.status, 400)
+
+        // Update all supported Supervisor options
+        let payload = """
+        {
+            "channel": "beta",
+            "logging": "debug",
+            "debug": true,
+            "debug_block": true,
+            "auto_update": true,
+            "detect_blocking_io": true,
+            "feature_flags": {"experimental": true},
+            "wait_boot": 12,
+            "addons_repositories": ["https://github.com/example/repo"]
+        }
+        """
+        let updateRes = await endpoint.response(to: request("/supervisor/options", method: "POST", body: payload))
+        XCTAssertEqual(updateRes.status, 200)
+        let recordedRepos = await recorder.repos
+        XCTAssertEqual(recordedRepos, [["https://github.com/example/repo"]])
+
+        // Reopen and verify persistence in /supervisor/info and /info
+        let reloaded = try SupervisorStatusEndpoint(timezone: "UTC", directory: directory) { Self.facts }
+        let svInfo = try await data(reloaded, "/supervisor/info")
+        XCTAssertEqual(svInfo["channel"] as? String, "beta")
+        XCTAssertEqual(svInfo["logging"] as? String, "debug")
+        XCTAssertEqual(svInfo["debug"] as? Bool, true)
+        XCTAssertEqual(svInfo["debug_block"] as? Bool, true)
+        XCTAssertEqual(svInfo["auto_update"] as? Bool, true)
+        XCTAssertEqual(svInfo["detect_blocking_io"] as? Bool, true)
+        XCTAssertEqual(svInfo["wait_boot"] as? Int, 12)
+        let flags = try XCTUnwrap(svInfo["feature_flags"] as? [String: Bool])
+        XCTAssertEqual(flags["supervisor_v2_api"], true)
+        XCTAssertEqual(flags["experimental"], true)
+
+        let rootInfo = try await data(reloaded, "/info")
+        XCTAssertEqual(rootInfo["channel"] as? String, "beta")
+        XCTAssertEqual(rootInfo["logging"] as? String, "debug")
+    }
+
+    func testSupervisorStatsLifecycleAndUpdateEndpoints() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let logsDir = dir.appendingPathComponent("logs", isDirectory: true)
+        let jobsDir = dir.appendingPathComponent("jobs", isDirectory: true)
+        let backupsDir = dir.appendingPathComponent("backups", isDirectory: true)
+        for sub in [logsDir, jobsDir, backupsDir] {
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        actor Counters {
+            var refreshes = 0
+            var repairs = 0
+            func incRefresh() { refreshes += 1 }
+            func incRepair() { repairs += 1 }
+        }
+        let counters = Counters()
+
+        let factsWithUpdates = SupervisorStatusEndpoint.Facts(
+            supervisorVersion: "0.0.0+macha", coreVersion: "2026.12.2",
+            image: "example/core", guestAddress: "192.0.2.2", gateway: "192.0.2.1",
+            subnet: "192.0.2.0/24", hostname: "test-host", operatingSystem: "macOS 26.2",
+            architecture: "aarch64", port: 9999, ssl: false, diskFree: 1, diskTotal: 3,
+            diskUsed: 2, healthy: true, internetAvailable: true,
+            addons: [
+                .init(name: "File Editor", slug: "core_configurator", version: "5.8.0",
+                      versionLatest: "5.9.0", updateAvailable: true, state: "started",
+                      repository: "core", icon: true),
+                .init(name: "SSH", slug: "core_ssh", version: "9.0.0",
+                      versionLatest: "9.0.0", updateAvailable: false, state: "started",
+                      repository: "core", icon: false)
+            ]
+        )
+
+        let fixedStats = SupervisorAppStats(
+            cpuPercent: 1.5, cpuUsage: 123_456, cpuSystemUsage: 0, onlineCPUs: 8,
+            memoryUsage: 1024, memoryLimit: 4096, memoryPercent: 25.0,
+            networkRx: 10, networkTx: 20, blkRead: 30, blkWrite: 40
+        )
+
+        let status = SupervisorStatusEndpoint(
+            timezone: "UTC",
+            readSupervisorStats: { fixedStats },
+            refreshUpdates: { await counters.incRefresh() },
+            repairSupervisor: { await counters.incRepair() }
+        ) { factsWithUpdates }
+
+        let router = SupervisorRouter(
+            logs: SupervisorLogEndpoint(log: try SupervisorLog(directory: logsDir)),
+            jobs: SupervisorJobEndpoint(jobs: try SupervisorJobs(directory: jobsDir)),
+            downloads: SupervisorBackupDownloadEndpoint(storage: try SupervisorBackupStorage(directory: backupsDir)),
+            status: status
+        )
+
+        // GET /supervisor/stats (V1 & V2)
+        let v1StatsRes = await router.response(to: request("/supervisor/stats"))
+        XCTAssertEqual(v1StatsRes.status, 200)
+        let v1Stats = try decodeData(v1StatsRes)
+        XCTAssertEqual(v1Stats["cpu_percent"] as? Double, 1.5)
+        XCTAssertEqual(v1Stats["memory_usage"] as? Int, 1024)
+        XCTAssertNil(v1Stats["cpu_usage"])
+
+        let v2StatsRes = await router.response(to: request("/v2/supervisor/stats"))
+        XCTAssertEqual(v2StatsRes.status, 200)
+        let v2Stats = try decodeData(v2StatsRes)
+        XCTAssertEqual(v2Stats["cpu_usage"] as? Int, 123_456)
+        XCTAssertEqual(v2Stats["online_cpus"] as? Int, 8)
+        XCTAssertNil(v2Stats["cpu_percent"])
+
+        // Live process stats helper returns real host limits
+        let liveStats = SupervisorStatusEndpoint.currentProcessStats()
+        XCTAssertGreaterThan(liveStats.memoryLimit, 0)
+        XCTAssertGreaterThan(liveStats.onlineCPUs, 0)
+
+        // POST /supervisor/reload, /supervisor/repair, /supervisor/restart
+        let reloadRes = await router.response(to: request("/supervisor/reload", method: "POST"))
+        XCTAssertEqual(reloadRes.status, 200)
+        let repairRes = await router.response(to: request("/supervisor/repair", method: "POST"))
+        XCTAssertEqual(repairRes.status, 200)
+        let restartRes = await router.response(to: request("/supervisor/restart", method: "POST"))
+        XCTAssertEqual(restartRes.status, 400)
+        let restartGetRes = await router.response(to: request("/supervisor/restart", method: "GET"))
+        XCTAssertEqual(restartGetRes.status, 405)
+
+        // POST /refresh_updates, /reload_updates (V1 only)
+        let refreshRes = await router.response(to: request("/refresh_updates", method: "POST"))
+        XCTAssertEqual(refreshRes.status, 200)
+        let reloadUpdatesRes = await router.response(to: request("/reload_updates", method: "POST"))
+        XCTAssertEqual(reloadUpdatesRes.status, 200)
+        let refreshCount = await counters.refreshes
+        let repairCount = await counters.repairs
+        XCTAssertEqual(refreshCount, 3)
+        XCTAssertEqual(repairCount, 1)
+
+        // GET /available_updates (V1 only)
+        let v1Updates = try decodeData(await router.response(to: request("/available_updates")))
+        let v1List = try XCTUnwrap(v1Updates["available_updates"] as? [[String: Any]])
+        XCTAssertEqual(v1List.count, 1)
+        XCTAssertEqual(v1List[0]["update_type"] as? String, "addon")
+        XCTAssertEqual(v1List[0]["name"] as? String, "File Editor")
+        XCTAssertEqual(v1List[0]["version_latest"] as? String, "5.9.0")
+        XCTAssertEqual(v1List[0]["icon"] as? String, "/addons/core_configurator/icon")
+
+        let v2Updates = await router.response(to: request("/v2/available_updates"))
+        XCTAssertEqual(v2Updates.status, 404)
+    }
+
+    private func decodeData(_ response: SupervisorHTTPResponse) throws -> [String: Any] {
+        XCTAssertEqual(response.status, 200)
+        guard case .data(let body) = response.body,
+              let outer = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let data = outer["data"] as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return data
+    }
+
     nonisolated private static let facts = SupervisorStatusEndpoint.Facts(
         supervisorVersion: "0.0.0+macha", coreVersion: "2026.12.2",
         image: "example/core", guestAddress: "192.0.2.2", gateway: "192.0.2.1",

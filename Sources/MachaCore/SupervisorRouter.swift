@@ -113,7 +113,10 @@ struct SupervisorRouter: Sendable {
                 versionedPath == "/addons" || versionedPath.hasPrefix("/addons/") ||
                 versionedPath == "/store/addons" || versionedPath.hasPrefix("/store/addons/") ||
                 versionedPath.hasPrefix("/network/interface/") ||
-                versionedPath.hasPrefix("/app/") {
+                versionedPath.hasPrefix("/app/") ||
+                versionedPath == "/refresh_updates" ||
+                versionedPath == "/available_updates" ||
+                versionedPath == "/reload_updates" {
                 return .error(404, "Not Found")
             }
         } else {
@@ -201,7 +204,10 @@ struct SupervisorRouter: Sendable {
         case "/core/restart":
             guard let coreRestart else { return .error(503, "Supervisor operation is not available") }
             return await coreRestart.response(to: normalizedRequest)
-        case "/supervisor/ping", "/supervisor/update", "/supervisor/options", "/core/options",
+        case "/supervisor/ping", "/supervisor/update", "/supervisor/options", "/supervisor/stats",
+             "/supervisor/reload", "/supervisor/restart", "/supervisor/repair",
+             "/available_updates", "/refresh_updates", "/reload_updates",
+             "/core/options",
              "/info", "/core/info", "/supervisor/info", "/os/info", "/host/info", "/network/info",
              "/mounts", "/ingress/panels":
             guard let status else { return .error(503, "Supervisor operation is not available") }

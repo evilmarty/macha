@@ -29,6 +29,14 @@ enum SupervisorSetup {
         var country: String?
         var corePort: Int?
         var coreSSL: Bool?
+        var channel: String?
+        var logging: String?
+        var debug: Bool?
+        var debugBlock: Bool?
+        var autoUpdate: Bool?
+        var detectBlockingIO: Bool?
+        var featureFlags: [String: Bool]?
+        var waitBoot: Int?
     }
 
     private struct Record: Codable {

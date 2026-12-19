@@ -267,7 +267,14 @@ public actor MachaRuntime: SupervisorRuntime {
                 )
                 if let preferences { try await apps.reconcileRepositories(preferences.appRepositories) }
                 let status = try SupervisorStatusEndpoint(
-                    timezone: TimeZone.current.identifier, directory: directory
+                    timezone: TimeZone.current.identifier,
+                    directory: directory,
+                    reconcileRepositories: { sources in
+                        try await apps.reconcileRepositories(sources)
+                    },
+                    refreshUpdates: {
+                        try await apps.refreshUpdates()
+                    }
                 ) { [weak self] in
                     guard let self else { throw RuntimeError.exitedDuringStartup }
                     return try await self.supervisorFacts(image: image, apps: apps)

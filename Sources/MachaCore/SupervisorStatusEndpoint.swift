@@ -176,7 +176,7 @@ actor SupervisorStatusEndpoint {
                 ]
             case "/os/info":
                 data = [
-                    "version": null, "version_latest": null, "version_pending": null,
+                    "version": facts.operatingSystem, "version_latest": null, "version_pending": null,
                     "update_available": false, "board": null, "boot": null, "data_disk": null,
                     "boot_slots": [String: String]()
                 ]
@@ -301,6 +301,15 @@ actor SupervisorStatusEndpoint {
             NSLog("macha: unable to persist Core options")
             return .error(500, "Unable to update Core options")
         }
+    }
+
+    static func hostOperatingSystemString(
+        _ version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> String {
+        if version.patchVersion > 0 {
+            return "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+        }
+        return "macOS \(version.majorVersion).\(version.minorVersion)"
     }
 
     private static func success(_ data: [String: Any]) throws -> SupervisorHTTPResponse {

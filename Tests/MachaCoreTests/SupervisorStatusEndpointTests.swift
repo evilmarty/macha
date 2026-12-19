@@ -18,7 +18,16 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         let compatibilityNetwork = try XCTUnwrap(network["docker"] as? [String: String])
         XCTAssertEqual(compatibilityNetwork["address"], "192.0.2.0/24")
         let os = try await data(endpoint, "/os/info")
-        XCTAssertTrue(os["version"] is NSNull)
+        XCTAssertEqual(os["version"] as? String, "macOS 26.2")
+        XCTAssertEqual(os["update_available"] as? Bool, false)
+        XCTAssertEqual(
+            SupervisorStatusEndpoint.hostOperatingSystemString(.init(majorVersion: 26, minorVersion: 2, patchVersion: 0)),
+            "macOS 26.2"
+        )
+        XCTAssertEqual(
+            SupervisorStatusEndpoint.hostOperatingSystemString(.init(majorVersion: 15, minorVersion: 3, patchVersion: 1)),
+            "macOS 15.3.1"
+        )
     }
 
     func testOptionsAreValidatedBeforeUpdatingStatus() async throws {
@@ -149,7 +158,7 @@ final class SupervisorStatusEndpointTests: XCTestCase {
     nonisolated private static let facts = SupervisorStatusEndpoint.Facts(
         supervisorVersion: "0.0.0+macha", coreVersion: "2026.12.2",
         image: "example/core", guestAddress: "192.0.2.2", gateway: "192.0.2.1",
-        subnet: "192.0.2.0/24", hostname: "test-host", operatingSystem: "macOS",
+        subnet: "192.0.2.0/24", hostname: "test-host", operatingSystem: "macOS 26.2",
         architecture: "aarch64", port: 9999, ssl: false, diskFree: 1, diskTotal: 3,
         diskUsed: 2, healthy: true, internetAvailable: false
     )

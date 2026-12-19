@@ -72,7 +72,7 @@ final class SupervisorPlatformPluginsEndpointTests: XCTestCase {
 
         // /os/info still served by SupervisorStatusEndpoint
         let osInfo = try decodeData(await router.response(to: .init(method: "GET", target: "/os/info", range: nil, body: Data())))
-        XCTAssertTrue(osInfo["version"] is NSNull)
+        XCTAssertEqual(osInfo["version"] as? String, "macOS")
 
         // /os/update handled by SupervisorPlatformPluginsEndpoint
         let osUpdate = await router.response(to: .init(method: "POST", target: "/os/update", range: nil, body: Data()))

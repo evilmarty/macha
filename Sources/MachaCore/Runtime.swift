@@ -557,7 +557,8 @@ public actor MachaRuntime: SupervisorRuntime {
         let gib = Double(1024 * 1024 * 1024)
         return .init(supervisorVersion: "0.1.0", coreVersion: Self.supervisedCoreVersion, image: image.digest,
                      guestAddress: network.guest, gateway: network.gateway, subnet: network.subnet,
-                     hostname: Host.current().localizedName ?? "macha", operatingSystem: "macOS",
+                     hostname: Host.current().localizedName ?? "macha",
+                     operatingSystem: SupervisorStatusEndpoint.hostOperatingSystemString(),
                      architecture: "aarch64", port: 8123, ssl: false, diskFree: free / gib,
                      diskTotal: total / gib, diskUsed: (total - free) / gib,
                      healthy: cleanupFailure == nil, internetAvailable: false,

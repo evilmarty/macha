@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 enum SupervisorAppRole: String, Codable, Sendable {
-    case `default`, homeassistant
+    case `default`, homeassistant, backup, manager, admin
 }
 
 enum SupervisorAppBoot: String, Codable, Sendable {

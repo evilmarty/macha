@@ -69,12 +69,14 @@ struct SupervisorAppVMFactory: Sendable {
 }
 
 private actor SupervisorAppVM: SupervisorAppGuest {
+    private static let guestSupervisorSocket = "/run/supervisor.sock"
     private var container: LinuxContainer?
     private var network: VmnetNetwork?
     private var networkID: String?
     private var gateway: SupervisorAppGateway?
     private var reservation: SupervisorAppGateway?
     private var root: URL?
+    private var socketDirectory: URL?
     private var guestAddress: String?
     private var forwarders: [PortForwarder] = []
     private var forwardingFailure: String?
@@ -159,8 +161,14 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         process.environmentVariables += record.environment.sorted { $0.key < $1.key }
             .filter { !isFileEditor || $0.key != "HC_ALLOWED_NETWORKS" }
             .map { "\($0.key)=\($0.value)" }
+        let sockDir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("macha-app-\(UUID().uuidString.prefix(12))", isDirectory: true)
+        try FileManager.default.createDirectory(at: sockDir, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        self.socketDirectory = sockDir
         process.environmentVariables += [
             "SUPERVISOR=\(host):\(port)", "SUPERVISOR_API=http://\(host):\(port)",
+            "SUPERVISOR_SOCKET=\(Self.guestSupervisorSocket)",
             "SUPERVISOR_TOKEN=\(token)", "HASSIO_TOKEN=\(token)"
         ]
         if isFileEditor {
@@ -179,6 +187,14 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         config.useInit = record.useInit
         config.hostname = record.slug.replacingOccurrences(of: "_", with: "-")
         config.interfaces = [interface]
+        config.sockets.append(
+            UnixSocketConfiguration(
+                source: sockDir.appendingPathComponent("supervisor.sock"),
+                destination: URL(fileURLWithPath: Self.guestSupervisorSocket),
+                permissions: .init(rawValue: 0o600),
+                direction: .into
+            )
+        )
         let volume = try SupervisorAppData.volume(in: data)
         let mappings = record.mappings ?? []
         let dataDestination = mappings.first(where: { $0.folder == .data })?.destination ?? "/data"
@@ -315,6 +331,7 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 homeAssistantAPI: record.homeAssistantAPI, authAPI: record.usesAuthAPI,
                 services: record.declaredServices,
                 discovery: record.declaredDiscovery,
+                socketDirectory: socketDirectory,
                 coreSocket: factory.coreSocket,
                 coreVersion: factory.coreVersion ?? { MachaRuntime.supervisedCoreVersion },
                 coreHandler: factory.coreHandler,
@@ -464,6 +481,14 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 }
                 self.root = nil
             } catch { failures.append("Temporary filesystem: \(error.localizedDescription)") }
+        }
+        if container == nil, let socketDirectory {
+            do {
+                if FileManager.default.fileExists(atPath: socketDirectory.path) {
+                    try FileManager.default.removeItem(at: socketDirectory)
+                }
+                self.socketDirectory = nil
+            } catch { failures.append("API socket directory: \(error.localizedDescription)") }
         }
         if !failures.isEmpty { throw SupervisorAppRuntimeError.cleanup(failures.joined(separator: "; ")) }
     }

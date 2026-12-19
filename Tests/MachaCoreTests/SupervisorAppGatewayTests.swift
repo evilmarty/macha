@@ -114,7 +114,7 @@ final class SupervisorAppGatewayTests: XCTestCase {
         }
     }
 
-    func testHomeAssistantRoleOnlyAllowsExplicitCoreOperations() async throws {
+    func testHomeAssistantRoleAllowsFullCoreManagementAccess() async throws {
         let token = try SupervisorAppGateway.makeToken()
         for (api, role, expected) in [(true, SupervisorAppRole.homeassistant, 200),
                                       (true, .default, 403), (false, .homeassistant, 403)] {
@@ -127,23 +127,137 @@ final class SupervisorAppGatewayTests: XCTestCase {
             do {
                 let selectedPort = await gateway.port
                 let port = try XCTUnwrap(selectedPort)
-                for path in ["/core/check", "/core/restart", "/homeassistant/check", "/homeassistant/restart"] {
+                for path in ["/core/check", "/core/restart", "/core/options",
+                             "/homeassistant/check", "/homeassistant/restart", "/homeassistant/options"] {
                     let result = try await request(port: port, path: path, method: "POST", token: token)
                     XCTAssertEqual(result.status, expected, path)
                 }
-                for path in ["/core/options", "/backups/new/partial", "/addons/core_other/stop",
-                             "/core/check?extra=1", "/core/%63heck"] {
+                let logs = try await request(port: port, path: "/core/logs?lines=10", token: token)
+                XCTAssertEqual(logs.status, expected)
+                for path in ["/backups/new/partial", "/addons/core_other/stop",
+                             "/core/check?extra=1", "/core/%63heck", "/core/api/states"] {
                     let result = try await request(port: port, path: path, method: "POST", token: token)
                     XCTAssertEqual(result.status, 403, path)
                 }
-                let wrongMethod = try await request(port: port, path: "/core/check", token: token)
-                XCTAssertEqual(wrongMethod.status, 403)
             } catch {
                 try await gateway.stop()
                 throw error
             }
             try await gateway.stop()
         }
+    }
+
+    func testElevatedRolesBackupManagerAndAdmin() async throws {
+        let token = try SupervisorAppGateway.makeToken()
+
+        // backup role: /backups/* allowed, /addons/* and /auth/* denied
+        let backupGateway = try await SupervisorAppGateway.start(
+            host: "127.0.0.1", port: 0, guest: "127.0.0.1", token: token,
+            slug: "core_backup", supervisorAPI: true, supervisorRole: .backup
+        ) { request in
+            SupervisorHTTPResponse(status: 200, contentType: "text/plain", body: Data(request.target.utf8))
+        }
+        do {
+            let selectedPort = await backupGateway.port
+            let port = try XCTUnwrap(selectedPort)
+            let backups = try await request(port: port, path: "/backups", token: token)
+            XCTAssertEqual(backups.status, 200)
+            let create = try await request(port: port, path: "/backups/new/partial", method: "POST", token: token)
+            XCTAssertEqual(create.status, 200)
+            let addonStop = try await request(port: port, path: "/addons/core_other/stop", method: "POST", token: token)
+            XCTAssertEqual(addonStop.status, 403)
+            let coreOpt = try await request(port: port, path: "/core/options", method: "POST", token: token)
+            XCTAssertEqual(coreOpt.status, 403)
+            let authList = try await request(port: port, path: "/auth/list", token: token)
+            XCTAssertEqual(authList.status, 403)
+        } catch {
+            try await backupGateway.stop()
+            throw error
+        }
+        try await backupGateway.stop()
+
+        // manager role: /addons/*, /store, /backups, /core/* allowed; /auth/* denied
+        let managerGateway = try await SupervisorAppGateway.start(
+            host: "127.0.0.1", port: 0, guest: "127.0.0.1", token: token,
+            slug: "core_manager", supervisorAPI: true, supervisorRole: .manager
+        ) { request in
+            SupervisorHTTPResponse(status: 200, contentType: "text/plain", body: Data(request.target.utf8))
+        }
+        do {
+            let selectedPort = await managerGateway.port
+            let port = try XCTUnwrap(selectedPort)
+            for (method, path) in [("POST", "/addons/core_other/stop"), ("GET", "/store"),
+                                   ("POST", "/backups/new/full"), ("POST", "/core/options"),
+                                   ("GET", "/host/info")] {
+                let res = try await request(port: port, path: path, method: method, token: token)
+                XCTAssertEqual(res.status, 200, "\(method) \(path)")
+            }
+            let authList = try await request(port: port, path: "/auth/list", token: token)
+            XCTAssertEqual(authList.status, 403)
+        } catch {
+            try await managerGateway.stop()
+            throw error
+        }
+        try await managerGateway.stop()
+
+        // admin role: /auth/* also allowed
+        let adminGateway = try await SupervisorAppGateway.start(
+            host: "127.0.0.1", port: 0, guest: "127.0.0.1", token: token,
+            slug: "core_admin", supervisorAPI: true, supervisorRole: .admin
+        ) { request in
+            SupervisorHTTPResponse(status: 200, contentType: "text/plain", body: Data(request.target.utf8))
+        }
+        do {
+            let selectedPort = await adminGateway.port
+            let port = try XCTUnwrap(selectedPort)
+            let authList = try await request(port: port, path: "/auth/list", token: token)
+            XCTAssertEqual(authList.status, 200)
+            let authPost = try await request(port: port, path: "/auth", method: "POST", token: token)
+            XCTAssertEqual(authPost.status, 200)
+            let addonStop = try await request(port: port, path: "/addons/core_other/stop", method: "POST", token: token)
+            XCTAssertEqual(addonStop.status, 200)
+        } catch {
+            try await adminGateway.stop()
+            throw error
+        }
+        try await adminGateway.stop()
+    }
+
+    func testUnixSocketRequiresTokenAndRoutesSupervisorRequests() async throws {
+        let sockDir = URL(fileURLWithPath: "/tmp/macha-sock-\(UUID().uuidString.prefix(12))", isDirectory: true)
+        try FileManager.default.createDirectory(at: sockDir, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: sockDir) }
+
+        let token = try SupervisorAppGateway.makeToken()
+        let gateway = try await SupervisorAppGateway.start(
+            host: "127.0.0.1", port: 0, guest: "127.0.0.1", token: token,
+            slug: "core_example", supervisorAPI: true, supervisorRole: .default,
+            socketDirectory: sockDir
+        ) { request in
+            SupervisorHTTPResponse(status: 200, contentType: "text/plain", body: Data(request.target.utf8))
+        }
+        let boundSocket = await gateway.socket
+        let socketURL = try XCTUnwrap(boundSocket)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: socketURL.path))
+
+        do {
+            let unauth = try unixSocketRequest(socket: socketURL.path, path: "/info", token: nil)
+            XCTAssertTrue(unauth.hasPrefix("HTTP/1.1 401"))
+
+            let authed = try unixSocketRequest(socket: socketURL.path, path: "/info", token: token)
+            XCTAssertTrue(authed.hasPrefix("HTTP/1.1 200"))
+            XCTAssertTrue(authed.hasSuffix("/info"))
+
+            let forbidden = try unixSocketRequest(socket: socketURL.path, path: "/addons/core_other/stop",
+                                                  method: "POST", token: token)
+            XCTAssertTrue(forbidden.hasPrefix("HTTP/1.1 403"))
+        } catch {
+            try await gateway.stop()
+            throw error
+        }
+        try await gateway.stop()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: socketURL.path))
     }
 
     func testCoreAPIAccessUsesAppPermissionAndPrivateProxy() async throws {
@@ -273,5 +387,39 @@ final class SupervisorAppGatewayTests: XCTestCase {
         let (data, response) = try await URLSession.shared.data(for: request)
         return (try XCTUnwrap((response as? HTTPURLResponse)?.statusCode),
                 String(decoding: data, as: UTF8.self))
+    }
+
+    private func unixSocketRequest(socket path: String, path target: String,
+                                   method: String = "GET", token: String?) throws -> String {
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        defer { Darwin.close(fd) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let sunPathSize = MemoryLayout.size(ofValue: addr.sun_path)
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: sunPathSize) { dest in
+                _ = strlcpy(dest, path, sunPathSize)
+            }
+        }
+        let connected = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ECONNREFUSED) }
+        var raw = "\(method) \(target) HTTP/1.1\r\nHost: supervisor\r\nConnection: close\r\n"
+        if let token { raw += "Authorization: Bearer \(token)\r\n" }
+        raw += "\r\n"
+        let bytes = Array(raw.utf8)
+        _ = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+        var response = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = Darwin.read(fd, &buffer, buffer.count)
+            if n <= 0 { break }
+            response.append(buffer, count: n)
+        }
+        return String(decoding: response, as: UTF8.self)
     }
 }

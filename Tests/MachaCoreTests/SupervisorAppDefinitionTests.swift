@@ -165,12 +165,24 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         let base: [String: Any] = ["version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"]
         for (field, value) in [
             ("host_network", true as Any), ("devices", ["/dev/tty0"] as Any),
-            ("map", ["unknown"] as Any), ("hassio_role", "admin" as Any),
+            ("map", ["unknown"] as Any), ("hassio_role", "superuser" as Any),
             ("ports", ["53/sctp": 53] as Any), ("homeassistant_api_proxy", false as Any)
         ] {
             var config = base
             config[field] = value
             XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: config), field)
+        }
+        for (rawRole, expected) in [
+            ("default", SupervisorAppRole.default),
+            ("homeassistant", .homeassistant),
+            ("backup", .backup),
+            ("manager", .manager),
+            ("admin", .admin)
+        ] {
+            var config = base
+            config["hassio_role"] = rawRole
+            let def = try SupervisorAppDefinition(slug: "core_test", configuration: config)
+            XCTAssertEqual(def.supervisorRole, expected)
         }
         var invalid = base
         invalid["ports"] = ["1234/tcp": true]

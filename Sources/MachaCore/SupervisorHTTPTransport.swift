@@ -76,7 +76,7 @@ enum SupervisorHTTPTransportError: Error {
 }
 
 private enum SupervisorHTTPPeer: Sendable {
-    case guest(address: String, token: [UInt8], authorization: [UInt8])
+    case guest(address: String?, token: [UInt8], authorization: [UInt8])
     case privateSocket
 }
 
@@ -118,6 +118,36 @@ actor SupervisorHTTPTransport {
                                             authorization: Array(("Bearer " + token).utf8)),
                                host: host, port: port, socket: nil, uploads: uploads, webSocket: webSocket,
                                ingress: nil, handler: handler)
+    }
+
+    static func startGuestSocket(path: URL, token: String,
+                                 uploads: UploadConfiguration? = nil,
+                                 webSocket: SupervisorAppWebSocketConfiguration? = nil,
+                                 handler: @escaping Handler) async throws -> SupervisorHTTPTransport {
+        guard path.isFileURL, path.path.hasPrefix("/"),
+              path.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else {
+            throw SupervisorHTTPTransportError.invalidAddress
+        }
+        guard token.utf8.count >= 32, token.utf8.count <= 256,
+              token.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            throw SupervisorHTTPTransportError.invalidToken
+        }
+        let directory = path.deletingLastPathComponent()
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw SupervisorHTTPTransportError.invalidSocketDirectory }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o077 == 0 else {
+            throw SupervisorHTTPTransportError.invalidSocketDirectory
+        }
+        var existing = stat()
+        guard fstatat(fd, path.lastPathComponent, &existing, AT_SYMLINK_NOFOLLOW) != 0, errno == ENOENT else {
+            throw SupervisorHTTPTransportError.invalidSocketDirectory
+        }
+        return try await start(peer: .guest(address: nil, token: Array(token.utf8),
+                                            authorization: Array(("Bearer " + token).utf8)),
+                               host: nil, port: nil, socket: path.path,
+                               uploads: uploads, webSocket: webSocket, ingress: nil, handler: handler)
     }
 
     // The directory must be a private, user-owned direct child of the system
@@ -341,7 +371,7 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
     }
 
     func channelActive(context: ChannelHandlerContext) {
-        if case .guest(let address, _, _) = peer, context.remoteAddress?.ipAddress != address {
+        if case .guest(let address?, _, _) = peer, context.remoteAddress?.ipAddress != address {
             context.close(promise: nil)
             return
         }

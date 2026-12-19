@@ -13,6 +13,7 @@ struct SupervisorRouter: Sendable {
     let resolution: SupervisorResolutionEndpoint?
     let security: SupervisorSecurityEndpoint?
     let time: SupervisorTimeEndpoint?
+    let host: SupervisorHostEndpoint?
     let coreCheck: SupervisorCoreCheckEndpoint?
     let coreRestart: SupervisorCoreRestartEndpoint?
     let listings: SupervisorBackupListingEndpoint?
@@ -30,6 +31,7 @@ struct SupervisorRouter: Sendable {
          resolution: SupervisorResolutionEndpoint? = nil,
          security: SupervisorSecurityEndpoint? = nil,
          time: SupervisorTimeEndpoint? = nil,
+         host: SupervisorHostEndpoint? = nil,
          coreCheck: SupervisorCoreCheckEndpoint? = nil,
          coreRestart: SupervisorCoreRestartEndpoint? = nil,
          listings: SupervisorBackupListingEndpoint? = nil,
@@ -49,6 +51,7 @@ struct SupervisorRouter: Sendable {
         self.resolution = resolution
         self.security = security
         self.time = time
+        self.host = host
         self.coreCheck = coreCheck
         self.coreRestart = coreRestart
         self.listings = listings
@@ -105,6 +108,10 @@ struct SupervisorRouter: Sendable {
         if normalizedPath.hasPrefix("/time/") {
             guard let time else { return .error(503, "Supervisor operation is not available") }
             return await time.response(to: normalizedRequest)
+        }
+        if normalizedPath.hasPrefix("/host/"), normalizedPath != "/host/info" {
+            guard let host else { return .error(503, "Supervisor operation is not available") }
+            return await host.response(to: normalizedRequest)
         }
         switch normalizedPath {
         case "/auth", "/auth/reset", "/auth/cache", "/auth/list":

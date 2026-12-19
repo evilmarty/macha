@@ -110,10 +110,11 @@ actor SupervisorRuntimeSession {
             let resolution = SupervisorResolutionEndpoint(directory: directory)
             let security = SupervisorSecurityEndpoint(directory: directory)
             let time = SupervisorTimeEndpoint(status: status)
+            let host = SupervisorHostEndpoint(logs: SupervisorLogEndpoint(log: log))
             let service = SupervisorBackupService(
                 jobs: jobs, storage: storage, log: log, status: status, apps: apps, ingress: ingress,
                 auth: auth, services: services, discovery: discovery, resolution: resolution, security: security,
-                time: time, core: core,
+                time: time, host: host, core: core,
                 coreSocket: coreSocket,
                 image: image, directory: directory, config: configuration,
                 limits: limits, notify: notify,

@@ -62,7 +62,7 @@ final class SupervisorRestoreRequestTests: XCTestCase {
     }
 
     func testRejectsUnsupportedScopes() throws {
-        for field in [#""folders":["bogus"]"#, #""addons":["example"]"#, #""unknown":true"#] {
+        for field in [#""folders":["bogus"]"#, #""addons":["../bad"]"#, #""unknown":true"#] {
             let data = Data("""
             {"background":true,"homeassistant":true,\(field)}
             """.utf8)

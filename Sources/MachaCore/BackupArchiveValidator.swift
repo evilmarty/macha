@@ -19,6 +19,7 @@ enum BackupArchiveValidator {
         let homeassistantPresent: Bool
         let databasePresent: Bool
         let folders: Set<SupervisorBackupFolder>
+        let addons: Set<String>
 
         var sslPresent: Bool { folders.contains(.ssl) }
     }
@@ -77,6 +78,10 @@ enum BackupArchiveValidator {
         let folderMemberNames: [String: SupervisorBackupFolder] = Dictionary(
             uniqueKeysWithValues: SupervisorBackupFolder.allCases.map { ($0.archiveStem + suffix, $0) }
         )
+        let addonMemberNames: [String: String] = Dictionary(
+            uniqueKeysWithValues: metadata.addons.map { ($0.slug + suffix, $0.slug) }
+        )
+        let maxOuterEntries = 2 + SupervisorBackupFolder.allCases.count + metadata.addons.count
         var names = Set<String>()
         var count = 0
         var total: Int64 = 0
@@ -90,7 +95,7 @@ enum BackupArchiveValidator {
                   let raw = String(validatingCString: path) else { throw invalid("invalid outer entry") }
             let name = try canonical(raw)
             let size = archive_entry_size(entry)
-            guard names.count < 2 + SupervisorBackupFolder.allCases.count,
+            guard names.count < maxOuterEntries,
                   names.insert(name).inserted, archive_entry_filetype(entry) == S_IFREG,
                   archive_entry_hardlink(entry) == nil, size > 0 else { throw invalid("invalid outer entry") }
             let component: String?
@@ -98,6 +103,8 @@ enum BackupArchiveValidator {
                 component = "homeassistant"
             } else if let folder = folderMemberNames[name] {
                 component = folder.archiveStem
+            } else if let addonSlug = addonMemberNames[name] {
+                component = addonSlug
             } else {
                 component = nil
             }
@@ -140,11 +147,14 @@ enum BackupArchiveValidator {
         var expected: Set<String> = ["backup.json"]
         if metadata.homeassistant != nil { expected.insert("homeassistant" + suffix) }
         for folder in metadataFolders { expected.insert(folder.archiveStem + suffix) }
+        let metadataAddons = Set(metadata.addons.map(\.slug))
+        for addonSlug in metadataAddons { expected.insert(addonSlug + suffix) }
         guard names == expected else { throw invalid("unsupported outer entries") }
         return Result(slug: metadata.slug, size: total,
                       homeassistantPresent: metadata.homeassistant != nil,
                       databasePresent: database,
-                      folders: metadataFolders)
+                      folders: metadataFolders,
+                      addons: metadataAddons)
     }
 
     private struct InnerResult {

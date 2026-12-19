@@ -21,6 +21,7 @@ actor SupervisorRestoreCoordinator {
     func startRestore(
         slug: String, options: SupervisorRestoreRequest, storage: SupervisorBackupStorage,
         directory: URL, image: Image, maxEntries: Int, maxBytes: Int64, maxArchiveBytes: UInt64,
+        apps: SupervisorAppsEndpoint? = nil,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         finalize: @escaping @Sendable (SupervisorJob) async throws -> Void
@@ -36,13 +37,32 @@ actor SupervisorRestoreCoordinator {
             shouldRestartCore: { prepared in prepared.restoreHomeAssistant },
             stopCore: stopCore,
             restore: { job, prepared in
-                try await SupervisorRestorePipeline.restore(
-                    prepared.archive, job: job, directory: directory,
-                    restoreHomeAssistant: prepared.restoreHomeAssistant,
-                    restoreDatabase: prepared.restoreDatabase,
-                    folders: prepared.restoreFolders,
-                    image: image
-                )
+                let stoppedApps: [String]
+                if let apps, !prepared.restoreAddons.isEmpty {
+                    stoppedApps = try await apps.stopAppsForBackup(Array(prepared.restoreAddons).sorted())
+                } else {
+                    stoppedApps = []
+                }
+                let registry = await apps?.appRegistry()
+                do {
+                    try await SupervisorRestorePipeline.restore(
+                        prepared.archive, job: job, directory: directory,
+                        restoreHomeAssistant: prepared.restoreHomeAssistant,
+                        restoreDatabase: prepared.restoreDatabase,
+                        folders: prepared.restoreFolders,
+                        addons: prepared.restoreAddons,
+                        registry: registry,
+                        image: image
+                    )
+                } catch {
+                    if let apps, !stoppedApps.isEmpty {
+                        await apps.restartAppsAfterBackup(stoppedApps)
+                    }
+                    throw error
+                }
+                if let apps, !stoppedApps.isEmpty {
+                    await apps.restartAppsAfterBackup(stoppedApps)
+                }
             },
             restartCore: restartCore,
             finalize: { job, prepared in

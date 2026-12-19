@@ -14,6 +14,7 @@ enum SupervisorRestorePipeline {
         case databaseNotInBackup
         case sslNotInBackup
         case folderNotInBackup(String)
+        case addonNotInBackup(String)
         case recoveryRequired(String)
 
         var errorDescription: String? {
@@ -27,6 +28,7 @@ enum SupervisorRestorePipeline {
             case .databaseNotInBackup: "The restore archive does not contain a Home Assistant database."
             case .sslNotInBackup: "The restore archive does not contain the SSL folder."
             case .folderNotInBackup(let folder): "The restore archive does not contain the \(folder) folder."
+            case .addonNotInBackup(let slug): "The restore archive does not contain the \(slug) app."
             case .recoveryRequired(let message): "Restore recovery is required: \(message)"
             }
         }
@@ -43,12 +45,14 @@ enum SupervisorRestorePipeline {
         fileprivate let homeassistantPresent: Bool
         fileprivate let databasePresent: Bool
         fileprivate let folders: Set<SupervisorBackupFolder>
+        fileprivate let addons: Set<String>
         fileprivate let seal: Seal
 
         fileprivate func checkScope(
             restoreHomeAssistant: Bool,
             restoreDatabase: Bool,
-            folders requestedFolders: Set<SupervisorBackupFolder>
+            folders requestedFolders: Set<SupervisorBackupFolder>,
+            addons requestedAddons: Set<String> = []
         ) throws {
             guard !restoreHomeAssistant || homeassistantPresent else { throw Error.homeassistantNotInBackup }
             guard !restoreDatabase || databasePresent else { throw Error.databaseNotInBackup }
@@ -57,6 +61,9 @@ enum SupervisorRestorePipeline {
                     if folder == .ssl { throw Error.sslNotInBackup }
                     throw Error.folderNotInBackup(folder.rawValue)
                 }
+            }
+            for addon in requestedAddons {
+                guard addons.contains(addon) else { throw Error.addonNotInBackup(addon) }
             }
         }
     }
@@ -73,6 +80,7 @@ enum SupervisorRestorePipeline {
         let restoreHomeAssistant: Bool
         let restoreDatabase: Bool
         let restoreFolders: Set<SupervisorBackupFolder>
+        let restoreAddons: Set<String>
     }
 
     static func stageAndValidate(
@@ -108,23 +116,28 @@ enum SupervisorRestorePipeline {
             let restoreHomeAssistant: Bool
             let restoreDatabase: Bool
             let restoreFolders: Set<SupervisorBackupFolder>
+            let restoreAddons: Set<String>
             if options.type == .full {
                 restoreHomeAssistant = metadata.homeassistant != nil
                 restoreDatabase = metadata.homeassistant?.excludeDatabase == false
                 restoreFolders = archive.folders
+                restoreAddons = archive.addons
             } else {
                 restoreHomeAssistant = options.restoreHomeAssistant
                 restoreDatabase = options.restoreHomeAssistant && (metadata.homeassistant?.excludeDatabase == false)
                 restoreFolders = Set(options.folders)
+                restoreAddons = Set(options.addons)
             }
             try archive.checkScope(restoreHomeAssistant: restoreHomeAssistant,
                                    restoreDatabase: restoreDatabase,
-                                   folders: restoreFolders)
+                                   folders: restoreFolders,
+                                   addons: restoreAddons)
             try Task.checkCancellation()
             return PreparedArchive(archive: archive,
                                    restoreHomeAssistant: restoreHomeAssistant,
                                    restoreDatabase: restoreDatabase,
-                                   restoreFolders: restoreFolders)
+                                   restoreFolders: restoreFolders,
+                                   restoreAddons: restoreAddons)
         } catch {
             let original = error
             if case Error.recoveryRequired = original { throw original }
@@ -164,7 +177,7 @@ enum SupervisorRestorePipeline {
                                 maxArchiveBytes: maxArchiveBytes,
                                 homeassistantPresent: result.homeassistantPresent,
                                 databasePresent: result.databasePresent,
-                                folders: result.folders, seal: before)
+                                folders: result.folders, addons: result.addons, seal: before)
     }
 
     // The caller must hold the lifecycle lock, stop Core (when restoring Core),
@@ -173,6 +186,8 @@ enum SupervisorRestorePipeline {
         _ validated: ValidatedArchive, job: SupervisorJob, directory: URL,
         restoreHomeAssistant: Bool = true, restoreDatabase: Bool,
         restoreSSL: Bool = false, folders: Set<SupervisorBackupFolder>? = nil,
+        addons: Set<String> = [],
+        registry: SupervisorAppRegistry? = nil,
         image: Image
     ) async throws {
         let imageDigest = try await image.descriptor(for: .current).digest
@@ -181,17 +196,29 @@ enum SupervisorRestorePipeline {
         let requestedFolders = folders ?? (restoreSSL ? [.ssl] : [])
         try validated.checkScope(restoreHomeAssistant: restoreHomeAssistant,
                                  restoreDatabase: restoreDatabase,
-                                 folders: requestedFolders)
+                                 folders: requestedFolders,
+                                 addons: addons)
         guard try seal(validated.directory, maximumBytes: validated.maxArchiveBytes) == validated.seal else {
             throw Error.changedArchive
         }
         if !restoreHomeAssistant {
-            try await BackupArchiveRestorer.restoreFoldersWithTimeout(
-                workspace: validated.directory, seal: validated.seal,
-                directory: directory, folders: requestedFolders,
-                password: validated.password,
-                maxEntries: validated.maxEntries, maxBytes: validated.maxBytes
-            )
+            if !requestedFolders.isEmpty {
+                try await BackupArchiveRestorer.restoreFoldersWithTimeout(
+                    workspace: validated.directory, seal: validated.seal,
+                    directory: directory, folders: requestedFolders,
+                    password: validated.password,
+                    maxEntries: validated.maxEntries, maxBytes: validated.maxBytes
+                )
+            }
+            if !addons.isEmpty {
+                try await BackupArchiveRestorer.restoreAddonsWithTimeout(
+                    workspace: validated.directory, seal: validated.seal,
+                    directory: directory, addons: addons,
+                    registry: registry,
+                    password: validated.password,
+                    maxEntries: validated.maxEntries, maxBytes: validated.maxBytes
+                )
+            }
             return
         }
         let journal = SupervisorRestoreJournal(directory: directory)
@@ -211,6 +238,15 @@ enum SupervisorRestorePipeline {
             try await BackupArchiveRestorer.restoreFoldersWithTimeout(
                 workspace: validated.directory, seal: validated.seal,
                 directory: directory, folders: extraFolders,
+                password: validated.password,
+                maxEntries: validated.maxEntries, maxBytes: validated.maxBytes
+            )
+        }
+        if !addons.isEmpty {
+            try await BackupArchiveRestorer.restoreAddonsWithTimeout(
+                workspace: validated.directory, seal: validated.seal,
+                directory: directory, addons: addons,
+                registry: registry,
                 password: validated.password,
                 maxEntries: validated.maxEntries, maxBytes: validated.maxBytes
             )

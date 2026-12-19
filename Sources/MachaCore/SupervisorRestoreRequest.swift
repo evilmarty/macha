@@ -5,6 +5,7 @@ struct SupervisorRestoreRequest: Decodable, Sendable {
     let password: String?
     let restoreHomeAssistant: Bool
     let folders: [SupervisorBackupFolder]
+    let addons: [String]
     let background: Bool
     let location: SupervisorBackupLocation
 
@@ -36,6 +37,7 @@ struct SupervisorRestoreRequest: Decodable, Sendable {
         if restoreType == .full {
             restoreHomeAssistant = true
             folders = []
+            addons = []
         } else {
             var homeassistant = try values.decodeIfPresent(Bool.self, forKey: .homeassistant) ?? false
             let rawFolders = try values.decodeIfPresent([String].self, forKey: .folders) ?? []
@@ -52,14 +54,22 @@ struct SupervisorRestoreRequest: Decodable, Sendable {
                 }
             }
             let appsKey: CodingKeys = version == .v2 ? .apps : .addons
-            if let apps = try values.decodeIfPresent([String].self, forKey: appsKey), !apps.isEmpty {
-                throw SupervisorBackupRequestError.unsupported
+            let rawAddons = try values.decodeIfPresent([String].self, forKey: appsKey) ?? []
+            var parsedAddons: [String] = []
+            for slug in rawAddons {
+                guard SupervisorAppRecord.validSlug(slug) else {
+                    throw SupervisorBackupRequestError.invalid
+                }
+                if !parsedAddons.contains(slug) {
+                    parsedAddons.append(slug)
+                }
             }
-            guard homeassistant || !parsedFolders.isEmpty else {
+            guard homeassistant || !parsedFolders.isEmpty || !parsedAddons.isEmpty else {
                 throw SupervisorBackupRequestError.unsupported
             }
             restoreHomeAssistant = homeassistant
             folders = parsedFolders
+            addons = parsedAddons
         }
         type = restoreType
         password = try values.decodeIfPresent(String.self, forKey: .password)

@@ -104,6 +104,7 @@ struct SupervisorBackupService: Sendable {
                 try await backups.startBackup(
                     options: options, storage: storage, core: core, coreSocket: coreSocket,
                     image: image, config: config, ssl: ssl, directory: directory,
+                    apps: apps,
                     maxEntries: limits.entries, maxBytes: limits.expandedBytes,
                     maxArchiveBytes: limits.archiveBytes
                 )
@@ -113,6 +114,7 @@ struct SupervisorBackupService: Sendable {
                     slug: slug, options: options, storage: storage, directory: directory,
                     image: image, maxEntries: limits.entries, maxBytes: limits.expandedBytes,
                     maxArchiveBytes: limits.archiveBytes,
+                    apps: apps,
                     stopCore: stopCore, restartCore: restartCore, finalize: finalizeRestore
                 )
             },
@@ -124,6 +126,63 @@ struct SupervisorBackupService: Sendable {
             },
             backupLifecycle: SupervisorBackupLifecycleEndpoint(storage: storage, freeze: freezeController)
         )
+        apps.setPreUpdateBackup { slug, version in
+            let backupSlug = String(UUID().uuidString.lowercased().prefix(8))
+            let snapshot = try await apps.backupSnapshot(
+                requestedSlugs: [slug], includeAllInstalled: false, directory: directory
+            )
+            let options = SupervisorBackupRequest(
+                type: .partial, name: "addon_\(slug)_\(version)",
+                password: nil, compressed: true,
+                includeHomeAssistant: false, includeDatabase: false,
+                folders: [], addons: [slug], background: false,
+                locations: [.local], extra: [:], filename: nil
+            )
+            let archiveAddons = snapshot.descriptors.map {
+                SupervisorBackupRequest.ArchiveAddon(slug: $0.slug, name: $0.name, version: $0.version)
+            }
+            let archiveRequest = try options.archiveInput(
+                slug: backupSlug, date: Date(),
+                resolvedAddons: archiveAddons,
+                repositories: snapshot.repositories
+            )
+            let workspaceID = UUID()
+            let workspace = try await storage.createWorkspace(job: workspaceID, slug: backupSlug, location: .local)
+            let output = workspace.appendingPathComponent("output", isDirectory: true)
+            let addonStageRoot = workspace.appendingPathComponent("addons-stage", isDirectory: true)
+            let stoppedApps = try await apps.stopAppsForBackup([slug])
+            do {
+                try FileManager.default.createDirectory(
+                    at: addonStageRoot, withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700]
+                )
+                let staged = try snapshot.descriptors.map {
+                    try SupervisorAppBackup.stage($0, into: addonStageRoot)
+                }
+                defer { try? FileManager.default.removeItem(at: addonStageRoot) }
+                try await BackupArchiveCreator.createWithTimeout(
+                    workspace: output, source: config, ssl: nil, folders: [:],
+                    addons: staged, request: archiveRequest, maximumBytes: limits.archiveBytes
+                )
+                let inspection = try SupervisorBackupMetadataInspector.inspect(
+                    workspace: output, maxArchiveBytes: limits.archiveBytes
+                )
+                _ = try await BackupArchiveValidator.validateWithTimeout(
+                    workspace: output, seal: inspection.seal, password: nil,
+                    maxEntries: limits.entries, maxBytes: limits.expandedBytes
+                )
+                try await storage.publishInspected(
+                    job: workspaceID, provisional: backupSlug, location: .local,
+                    inspection: inspection, maxArchiveBytes: limits.archiveBytes
+                )
+            } catch {
+                try? await storage.discardWorkspaceIfPresent(job: workspaceID)
+                if !stoppedApps.isEmpty {
+                    await apps.restartAppsAfterBackup(stoppedApps)
+                }
+                throw error
+            }
+        }
         self.jobs = jobs
         self.storage = storage
         self.backups = backups

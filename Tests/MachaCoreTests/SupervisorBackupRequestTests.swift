@@ -118,7 +118,7 @@ final class SupervisorBackupRequestTests: XCTestCase {
     func testRejectsUnsupportedScopesAndUnrecognizedFields() throws {
         for extra in [
             #""folders":["ssl","bogus"]"#,
-            #""folders":["ssl"],"addons":["test"]"#,
+            #""folders":["ssl"],"addons":["../bad"]"#,
             #""folders":["ssl"],"location":[".local",".cloud_backup"]"#,
             #""folders":["ssl"],"unknown":true"#
         ] {

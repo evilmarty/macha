@@ -1,6 +1,7 @@
 import CryptoKit
 import CoreFoundation
 import Foundation
+import os
 import Yams
 
 enum SupervisorAppsError: LocalizedError {
@@ -208,6 +209,84 @@ actor SupervisorAppsEndpoint {
     private var isPwnedEnabled: (@Sendable () async -> Bool)?
     private var pwnedLookup: SupervisorPwnedCheck.RangeLookup = SupervisorPwnedCheck.fetchHIBPRange
     private var notifyPanel: (@Sendable (String, Bool) async throws -> Void)?
+    private let preUpdateBackup = OSAllocatedUnfairLock<(@Sendable (String, String) async throws -> Void)?>(initialState: nil)
+
+    nonisolated func setPreUpdateBackup(_ handler: @escaping @Sendable (String, String) async throws -> Void) {
+        preUpdateBackup.withLock { $0 = handler }
+    }
+
+    struct BackupSnapshot: Sendable {
+        let descriptors: [SupervisorAppBackup.Descriptor]
+        let repositories: [String]
+    }
+
+    func appRegistry() -> SupervisorAppRegistry? {
+        runtime?.registry
+    }
+
+    func backupSnapshot(
+        requestedSlugs: [String]?,
+        includeAllInstalled: Bool,
+        directory: URL
+    ) async throws -> BackupSnapshot {
+        guard let runtime else {
+            if let requestedSlugs, !requestedSlugs.isEmpty {
+                throw SupervisorAppRegistryError.notFound
+            }
+            return BackupSnapshot(descriptors: [], repositories: [])
+        }
+        let installed = try await runtime.registry.all()
+        let bySlug = Dictionary(uniqueKeysWithValues: installed.map { ($0.slug, $0) })
+        let selected: [SupervisorAppRecord]
+        if includeAllInstalled {
+            selected = installed.sorted { $0.slug < $1.slug }
+        } else {
+            var records: [SupervisorAppRecord] = []
+            for slug in requestedSlugs ?? [] {
+                guard let record = bySlug[slug] else {
+                    throw SupervisorAppRegistryError.notFound
+                }
+                records.append(record)
+            }
+            selected = records
+        }
+        let catalog = (try? await loadApps()) ?? []
+        let catalogBySlug = Dictionary(uniqueKeysWithValues: catalog.map { ($0.slug, $0) })
+        let appsDir = directory.appendingPathComponent("apps", isDirectory: true)
+        let appConfigsDir = directory.appendingPathComponent("app_configs", isDirectory: true)
+        var descriptors: [SupervisorAppBackup.Descriptor] = []
+        for record in selected {
+            let name = (catalogBySlug[record.slug]?.config["name"] as? String) ?? record.slug
+            descriptors.append(try SupervisorAppBackup.Descriptor.from(
+                record: record, name: name, appsDirectory: appsDir, appConfigsDirectory: appConfigsDir
+            ))
+        }
+        let customRepos = (try? repositories().filter { $0.slug != Self.officialRepository.slug }.map(\.source)) ?? []
+        return BackupSnapshot(descriptors: descriptors, repositories: customRepos)
+    }
+
+    func stopAppsForBackup(_ slugs: [String]) async throws -> [String] {
+        guard let runtime, !slugs.isEmpty else { return [] }
+        var stopped: [String] = []
+        for slug in slugs {
+            guard let record = try await runtime.registry.get(slug),
+                  record.state == .running || record.state == .starting else { continue }
+            try await runtime.stop(slug)
+            stopped.append(slug)
+        }
+        return stopped
+    }
+
+    func restartAppsAfterBackup(_ slugs: [String]) async {
+        guard let runtime, !slugs.isEmpty else { return }
+        for slug in slugs {
+            do {
+                try await runtime.start(slug)
+            } catch {
+                NSLog("macha: unable to restart app %@ after backup/restore: %@", slug, error.localizedDescription)
+            }
+        }
+    }
 
     init(directory: URL,
          bootID: String = SupervisorHostEndpoint.currentBootID(),
@@ -754,7 +833,7 @@ actor SupervisorAppsEndpoint {
             case "install", "update":
                 guard Set(body.keys).isSubset(of: action == "update" ? ["background", "backup"] : ["background"]),
                       let requestedBackground = Self.requestBoolean("background", in: body),
-                      let backup = Self.requestBoolean("backup", in: body), !backup else {
+                      let backup = Self.requestBoolean("backup", in: body) else {
                     return .error(400, "Unsupported app operation options")
                 }
                 guard action == "install" ? existing == nil : existing != nil else {
@@ -780,9 +859,17 @@ actor SupervisorAppsEndpoint {
                 if action == "update", existing?.ingress?.panel == true, notifyPanel == nil {
                     return .error(503, "Panel synchronization is unavailable")
                 }
+                let backupHandler = preUpdateBackup.withLock { $0 }
+                if action == "update", backup, backupHandler == nil {
+                    return .error(503, "Backup service is unavailable")
+                }
+                let previousVersion = existing?.version ?? ""
                 work = {
                     if action == "install" { try await runtime.prepare(definition) }
                     else {
+                        if backup, let backupHandler {
+                            try await backupHandler(slug, previousVersion)
+                        }
                         try await runtime.update(definition)
                         if let previous = existing?.ingress, previous.panel {
                             let updated = try await runtime.registry.get(slug)?.ingress

@@ -127,6 +127,12 @@ enum SupervisorBackupExtraValue: Codable, Equatable, Sendable {
 }
 
 struct SupervisorBackupRequest: Decodable, Sendable {
+    struct ArchiveAddon: Encodable, Equatable, Sendable {
+        let slug: String
+        let name: String
+        let version: String
+    }
+
     let type: SupervisorBackupType
     let name: String
     let password: String?
@@ -134,12 +140,41 @@ struct SupervisorBackupRequest: Decodable, Sendable {
     let includeHomeAssistant: Bool
     let includeDatabase: Bool
     let folders: [SupervisorBackupFolder]
+    let addons: [String]
     let background: Bool
     let locations: [SupervisorBackupLocation]
     let extra: [String: SupervisorBackupExtraValue]
     let filename: String?
 
     var includeSSL: Bool { folders.contains(.ssl) }
+
+    init(
+        type: SupervisorBackupType = .partial,
+        name: String = "Backup",
+        password: String? = nil,
+        compressed: Bool = true,
+        includeHomeAssistant: Bool = true,
+        includeDatabase: Bool = true,
+        folders: [SupervisorBackupFolder] = [],
+        addons: [String] = [],
+        background: Bool = false,
+        locations: [SupervisorBackupLocation] = [.local],
+        extra: [String: SupervisorBackupExtraValue] = [:],
+        filename: String? = nil
+    ) {
+        self.type = type
+        self.name = name
+        self.password = password
+        self.compressed = compressed
+        self.includeHomeAssistant = includeHomeAssistant
+        self.includeDatabase = includeDatabase
+        self.folders = folders
+        self.addons = addons
+        self.background = background
+        self.locations = locations
+        self.extra = extra
+        self.filename = filename
+    }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case name, password, compressed, location, background, extra, filename
@@ -180,9 +215,11 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         let background = try values.decodeIfPresent(Bool.self, forKey: .background) ?? false
         let includeHomeAssistant: Bool
         let folders: [SupervisorBackupFolder]
+        let addons: [String]
         if backupType == .full {
             includeHomeAssistant = true
             folders = SupervisorBackupFolder.allCases
+            addons = []
         } else {
             var homeassistant = try values.decodeIfPresent(Bool.self, forKey: .homeassistant) ?? false
             let rawFolders = try values.decodeIfPresent([String].self, forKey: .folders) ?? []
@@ -199,14 +236,22 @@ struct SupervisorBackupRequest: Decodable, Sendable {
                 }
             }
             let appsKey: CodingKeys = version == .v2 ? .apps : .addons
-            if let apps = try values.decodeIfPresent([String].self, forKey: appsKey), !apps.isEmpty {
-                throw SupervisorBackupRequestError.unsupported
+            let rawAddons = try values.decodeIfPresent([String].self, forKey: appsKey) ?? []
+            var parsedAddons: [String] = []
+            for slug in rawAddons {
+                guard SupervisorAppRecord.validSlug(slug) else {
+                    throw SupervisorBackupRequestError.invalid
+                }
+                if !parsedAddons.contains(slug) {
+                    parsedAddons.append(slug)
+                }
             }
-            guard homeassistant || !parsedFolders.isEmpty else {
+            guard homeassistant || !parsedFolders.isEmpty || !parsedAddons.isEmpty else {
                 throw SupervisorBackupRequestError.unsupported
             }
             includeHomeAssistant = homeassistant
             folders = parsedFolders
+            addons = parsedAddons
         }
         let locations = try SupervisorBackupLocation.decodeListIfPresent(from: values, forKey: .location) ?? [.local]
         guard locations.count == 1, let location = locations.first else {
@@ -219,18 +264,26 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         self.includeHomeAssistant = includeHomeAssistant
         self.includeDatabase = !(try values.decodeIfPresent(Bool.self, forKey: .excludeDatabase) ?? false)
         self.folders = folders
+        self.addons = addons
         self.background = background
         self.locations = [location]
         self.extra = try values.decodeIfPresent([String: SupervisorBackupExtraValue].self, forKey: .extra) ?? [:]
         self.filename = try values.decodeIfPresent(String.self, forKey: .filename)
     }
 
-    func archiveInput(slug: String, date: Date) throws -> Data {
+    func archiveInput(
+        slug: String,
+        date: Date,
+        resolvedAddons: [ArchiveAddon] = [],
+        repositories: [String] = []
+    ) throws -> Data {
         try JSONEncoder().encode(ArchiveInput(
             name: name, slug: slug, date: date.ISO8601Format(), extra: extra,
             password: password, type: type.rawValue, compressed: compressed,
             includeHomeAssistant: includeHomeAssistant, includeDatabase: includeDatabase,
-            folders: folders.map(\.rawValue)
+            folders: folders.map(\.rawValue),
+            addons: resolvedAddons,
+            repositories: repositories
         ))
     }
 
@@ -245,9 +298,11 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         let includeHomeAssistant: Bool
         let includeDatabase: Bool
         let folders: [String]
+        let addons: [ArchiveAddon]
+        let repositories: [String]
 
         private enum CodingKeys: String, CodingKey {
-            case name, slug, date, extra, password, type, compressed, folders
+            case name, slug, date, extra, password, type, compressed, folders, addons, repositories
             case includeHomeAssistant = "include_homeassistant"
             case includeDatabase = "include_database"
         }
@@ -264,6 +319,12 @@ struct SupervisorBackupRequest: Decodable, Sendable {
             try container.encode(includeHomeAssistant, forKey: .includeHomeAssistant)
             try container.encode(includeDatabase, forKey: .includeDatabase)
             try container.encode(folders, forKey: .folders)
+            if !addons.isEmpty {
+                try container.encode(addons, forKey: .addons)
+            }
+            if !repositories.isEmpty {
+                try container.encode(repositories, forKey: .repositories)
+            }
         }
     }
 }

@@ -38,10 +38,10 @@ actor SupervisorBackupCoordinator {
         core: @escaping @Sendable () async throws -> LinuxContainer,
         coreSocket: URL,
         image: Image, config: URL, ssl: URL? = nil, directory: URL? = nil,
+        apps: SupervisorAppsEndpoint? = nil,
         maxEntries: Int, maxBytes: Int64, maxArchiveBytes: UInt64
     ) async throws -> SupervisorJob {
         let slug = String(UUID().uuidString.lowercased().prefix(8))
-        let archiveRequest = try options.archiveInput(slug: slug, date: Date())
         let validationRequest = try SupervisorRestorePipeline.validationInput(
             password: options.password, maxEntries: maxEntries, maxBytes: maxBytes
         )
@@ -53,10 +53,29 @@ actor SupervisorBackupCoordinator {
         } else if let ssl, options.folders.contains(.ssl) {
             folders[.ssl] = ssl
         }
+        let snapshot: SupervisorAppsEndpoint.BackupSnapshot
+        if let apps, let directory, options.type == .full || !options.addons.isEmpty {
+            snapshot = try await apps.backupSnapshot(
+                requestedSlugs: options.type == .full ? nil : options.addons,
+                includeAllInstalled: options.type == .full,
+                directory: directory
+            )
+        } else {
+            snapshot = SupervisorAppsEndpoint.BackupSnapshot(descriptors: [], repositories: [])
+        }
+        let archiveAddons = snapshot.descriptors.map {
+            SupervisorBackupRequest.ArchiveAddon(slug: $0.slug, name: $0.name, version: $0.version)
+        }
+        let archiveRequest = try options.archiveInput(
+            slug: slug, date: Date(),
+            resolvedAddons: archiveAddons,
+            repositories: snapshot.repositories
+        )
         return try await startBackup(
             slug: slug, storage: storage, location: options.locations[0], background: options.background,
             core: core, coreSocket: coreSocket,
             image: image, config: config, ssl: ssl, folders: folders,
+            addonDescriptors: snapshot.descriptors, apps: apps,
             includeHomeAssistant: options.includeHomeAssistant,
             archiveRequest: archiveRequest,
             validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
@@ -70,6 +89,8 @@ actor SupervisorBackupCoordinator {
         coreSocket: URL,
         image: Image, config: URL, ssl: URL? = nil,
         folders: [SupervisorBackupFolder: URL] = [:],
+        addonDescriptors: [SupervisorAppBackup.Descriptor] = [],
+        apps: SupervisorAppsEndpoint? = nil,
         includeHomeAssistant: Bool = true,
         archiveRequest: Data,
         validationRequest: Data, maxArchiveBytes: UInt64
@@ -78,13 +99,42 @@ actor SupervisorBackupCoordinator {
             if includeHomeAssistant {
                 _ = try await core()
             }
-            _ = try await storage.createWorkspace(job: job.id, slug: slug, location: location)
-            try await SupervisorBackupPipeline.create(
-                job: job, slug: slug, storage: storage, location: location, coreSocket: coreSocket, image: image,
-                config: config, ssl: ssl, folders: folders, includeHomeAssistant: includeHomeAssistant,
-                archiveRequest: archiveRequest,
-                validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
-            )
+            let workspace = try await storage.createWorkspace(job: job.id, slug: slug, location: location)
+            let stoppedApps: [String]
+            if let apps, !addonDescriptors.isEmpty {
+                stoppedApps = try await apps.stopAppsForBackup(addonDescriptors.map(\.slug))
+            } else {
+                stoppedApps = []
+            }
+            let addonStageRoot = workspace.appendingPathComponent("addons-stage", isDirectory: true)
+            do {
+                var stagedAddons: [SupervisorAppBackup.StagedApp] = []
+                if !addonDescriptors.isEmpty {
+                    try FileManager.default.createDirectory(
+                        at: addonStageRoot, withIntermediateDirectories: true,
+                        attributes: [.posixPermissions: 0o700]
+                    )
+                    for descriptor in addonDescriptors {
+                        stagedAddons.append(try SupervisorAppBackup.stage(descriptor, into: addonStageRoot))
+                    }
+                }
+                defer { try? FileManager.default.removeItem(at: addonStageRoot) }
+                try await SupervisorBackupPipeline.create(
+                    job: job, slug: slug, storage: storage, location: location, coreSocket: coreSocket, image: image,
+                    config: config, ssl: ssl, folders: folders, addons: stagedAddons,
+                    includeHomeAssistant: includeHomeAssistant,
+                    archiveRequest: archiveRequest,
+                    validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
+                )
+            } catch {
+                if let apps, !stoppedApps.isEmpty {
+                    await apps.restartAppsAfterBackup(stoppedApps)
+                }
+                throw error
+            }
+            if let apps, !stoppedApps.isEmpty {
+                await apps.restartAppsAfterBackup(stoppedApps)
+            }
             return slug
         }, background: background, cleanFailure: { job, error in
             try await Self.cleanFailedBackup(job: job, error: error, storage: storage)

@@ -41,8 +41,8 @@ enum BackupMetadataReader {
             var name = String(cString: path)
             while name.hasPrefix("./") { name.removeFirst(2) }
             let size = archive_entry_size(entry)
-            guard Self.allowedOuterMembers.contains(name),
-                  names.count < 2 + SupervisorBackupFolder.allCases.count,
+            guard Self.isAllowedOuterMember(name),
+                  names.count < 256,
                   names.insert(name).inserted,
                   archive_entry_filetype(entry) == S_IFREG, archive_entry_hardlink(entry) == nil,
                   size > 0 else {
@@ -80,6 +80,20 @@ enum BackupMetadataReader {
             position += Int64(count)
         }
         return try validate(document, names: names)
+    }
+
+    private static func isAllowedOuterMember(_ name: String) -> Bool {
+        if allowedOuterMembers.contains(name) { return true }
+        guard !name.contains("/") else { return false }
+        if name.hasSuffix(".tar.gz") {
+            let stem = String(name.dropLast(7))
+            return SupervisorAppRecord.validSlug(stem)
+        }
+        if name.hasSuffix(".tar") {
+            let stem = String(name.dropLast(4))
+            return SupervisorAppRecord.validSlug(stem)
+        }
+        return false
     }
 
     private static let allowedOuterMembers: Set<String> = {
@@ -133,13 +147,31 @@ enum BackupMetadataReader {
             folders = []
             metadata["folders"] = [String]()
         }
-        guard hasHomeAssistant || !folders.isEmpty else {
-            throw Error.invalidMetadata
-        }
-        for key in ["addons", "repositories"] {
-            if let value = metadata[key] {
-                guard let array = value as? [Any], array.isEmpty else { throw Error.invalidMetadata }
+        var addonSlugs: [String] = []
+        if let value = metadata["addons"] {
+            guard let array = value as? [[String: Any]] else { throw Error.invalidMetadata }
+            for item in array {
+                guard let addonSlug = item["slug"] as? String, SupervisorAppRecord.validSlug(addonSlug),
+                      !addonSlugs.contains(addonSlug),
+                      let addonName = item["name"] as? String, !addonName.isEmpty,
+                      let addonVersion = item["version"] as? String, !addonVersion.isEmpty else {
+                    throw Error.invalidMetadata
+                }
+                if let size = item["size"], !(size is NSNull) {
+                    guard let num = size as? NSNumber, !isBoolean(num) else { throw Error.invalidMetadata }
+                }
+                addonSlugs.append(addonSlug)
             }
+        } else {
+            metadata["addons"] = [[String: Any]]()
+        }
+        if let value = metadata["repositories"] {
+            guard value is [String] else { throw Error.invalidMetadata }
+        } else {
+            metadata["repositories"] = [String]()
+        }
+        guard hasHomeAssistant || !folders.isEmpty || !addonSlugs.isEmpty else {
+            throw Error.invalidMetadata
         }
         if let extra = metadata["extra"], !(extra is NSNull), !(extra is [String: Any]) {
             throw Error.invalidMetadata
@@ -148,6 +180,7 @@ enum BackupMetadataReader {
         var expected: Set<String> = ["backup.json"]
         if hasHomeAssistant { expected.insert("homeassistant" + suffix) }
         for folder in folders { expected.insert(folder.archiveStem + suffix) }
+        for addonSlug in addonSlugs { expected.insert(addonSlug + suffix) }
         guard names == expected else { throw Error.invalidArchive }
         let output = try JSONSerialization.data(withJSONObject: metadata)
         guard output.count <= 512 * 1024 else { throw Error.invalidMetadata }

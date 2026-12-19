@@ -90,15 +90,25 @@ struct SupervisorBackupListingEndpoint: Sendable {
             var details = common
             details["supervisor_version"] = "macha"
             details["homeassistant"] = metadata.homeassistant.map { $0.version as Any } ?? NSNull()
-            details[appsKey] = [[String: Any]]()
-            details["repositories"] = [String]()
+            details[appsKey] = metadata.addons.map { addon -> [String: Any] in
+                var entry: [String: Any] = [
+                    "slug": addon.slug,
+                    "name": addon.name,
+                    "version": addon.version
+                ]
+                if let size = addon.size {
+                    entry["size"] = size
+                }
+                return entry
+            }
+            details["repositories"] = metadata.repositories
             details["folders"] = metadata.folders
             details["homeassistant_exclude_database"] = metadata.homeassistant.map { $0.excludeDatabase as Any } ?? NSNull()
             details["extra"] = rawDocument["extra"] ?? NSNull()
             var summary = common
             summary["content"] = [
                 "homeassistant": metadata.homeassistant != nil,
-                appsKey: [String](),
+                appsKey: metadata.addons.map(\.slug),
                 "folders": metadata.folders
             ]
             return Representation(primaryLocation: primaryLocation, details: details, summary: summary)

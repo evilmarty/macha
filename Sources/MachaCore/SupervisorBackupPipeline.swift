@@ -19,6 +19,7 @@ enum SupervisorBackupPipeline {
     static func archive(
         coreSocket: URL, image: Image, workspace: URL, config: URL, ssl: URL? = nil,
         folders: [SupervisorBackupFolder: URL] = [:],
+        addons: [SupervisorAppBackup.StagedApp] = [],
         includeHomeAssistant: Bool = true,
         request: Data, maxArchiveBytes: UInt64
     ) async throws {
@@ -28,7 +29,7 @@ enum SupervisorBackupPipeline {
         if !includeHomeAssistant {
             try await BackupArchiveCreator.createWithTimeout(
                 workspace: workspace, source: config, ssl: ssl, folders: folders,
-                request: request, maximumBytes: maxArchiveBytes)
+                addons: addons, request: request, maximumBytes: maxArchiveBytes)
             return
         }
         try await SupervisorBackupHooks.perform(
@@ -41,7 +42,7 @@ enum SupervisorBackupPipeline {
             archive: {
                 try await BackupArchiveCreator.createWithTimeout(
                     workspace: workspace, source: config, ssl: ssl, folders: folders,
-                    request: request, maximumBytes: maxArchiveBytes)
+                    addons: addons, request: request, maximumBytes: maxArchiveBytes)
             },
             end: {
                 _ = try await CoreSupervisorControl.run(
@@ -59,6 +60,7 @@ enum SupervisorBackupPipeline {
         location: SupervisorBackupLocation = .local,
         coreSocket: URL, image: Image, config: URL, ssl: URL? = nil,
         folders: [SupervisorBackupFolder: URL] = [:],
+        addons: [SupervisorAppBackup.StagedApp] = [],
         includeHomeAssistant: Bool = true,
         archiveRequest: Data, validationRequest: Data,
         maxArchiveBytes: UInt64
@@ -67,7 +69,8 @@ enum SupervisorBackupPipeline {
         let workspace = try await storage.workspace(job: job.id, slug: slug, location: location)
         let archiveWorkspace = workspace.appendingPathComponent("output", isDirectory: true)
         try await archive(coreSocket: coreSocket, image: image, workspace: archiveWorkspace, config: config,
-                          ssl: ssl, folders: folders, includeHomeAssistant: includeHomeAssistant,
+                          ssl: ssl, folders: folders, addons: addons,
+                          includeHomeAssistant: includeHomeAssistant,
                           request: archiveRequest, maxArchiveBytes: maxArchiveBytes)
         let seal = try SupervisorRestorePipeline.seal(archiveWorkspace, maximumBytes: maxArchiveBytes)
         guard validationRequest.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }

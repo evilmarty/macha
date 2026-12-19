@@ -16,6 +16,7 @@ struct SupervisorRouter: Sendable {
     let host: SupervisorHostEndpoint?
     let network: SupervisorNetworkEndpoint?
     let hardware: SupervisorHardwareEndpoint?
+    let platformPlugins: SupervisorPlatformPluginsEndpoint?
     let coreCheck: SupervisorCoreCheckEndpoint?
     let coreRestart: SupervisorCoreRestartEndpoint?
     let listings: SupervisorBackupListingEndpoint?
@@ -36,6 +37,7 @@ struct SupervisorRouter: Sendable {
          host: SupervisorHostEndpoint? = nil,
          network: SupervisorNetworkEndpoint? = nil,
          hardware: SupervisorHardwareEndpoint? = nil,
+         platformPlugins: SupervisorPlatformPluginsEndpoint? = nil,
          coreCheck: SupervisorCoreCheckEndpoint? = nil,
          coreRestart: SupervisorCoreRestartEndpoint? = nil,
          listings: SupervisorBackupListingEndpoint? = nil,
@@ -58,6 +60,7 @@ struct SupervisorRouter: Sendable {
         self.host = host
         self.network = network
         self.hardware = hardware
+        self.platformPlugins = platformPlugins
         self.coreCheck = coreCheck
         self.coreRestart = coreRestart
         self.listings = listings
@@ -130,6 +133,10 @@ struct SupervisorRouter: Sendable {
         if normalizedPath.hasPrefix("/hardware/") {
             guard let hardware else { return .error(503, "Supervisor operation is not available") }
             return hardware.response(to: normalizedRequest)
+        }
+        if SupervisorPlatformPluginsEndpoint.handles(path: normalizedPath) {
+            guard let platformPlugins else { return .error(503, "Supervisor operation is not available") }
+            return platformPlugins.response(to: normalizedRequest)
         }
         switch normalizedPath {
         case "/auth", "/auth/reset", "/auth/cache", "/auth/list":

@@ -87,8 +87,25 @@ available in Home Assistant's app log viewer, including live output, and in
 include lifecycle and job outcomes. App output and options may contain sensitive
 information.
 
-The runtime rejects apps that require unsupported capabilities such as host
-networking, device access, some mapped folders, or services. Ingress supports
+The runtime rejects apps that require unsupported Linux/Docker capabilities:
+`host_network`, `host_pid`, `host_ipc`, `host_uts`, `host_dbus`, `docker_api`,
+`full_access`, `privileged`, `kernel_modules`, `devicetree`, `gpio`, `udev`,
+`realtime`, `audio`, `video`, `usb`, `uart`, `devices`, and unsupported mapped
+folders. Apple's `containerization` 0.60.1 runtime does not expose USB or serial
+device passthrough to guest VMs.
+
+Supervisor APIs adapted for macOS include Time (`/time/info`, `/time/options`),
+Host info/logs/reload (`/host/info`, `/host/logs*`, `/host/reload`), Network
+interface inspection (`/network/info`, `/network/reload`,
+`/network/interface/{interface}/info`), and Hardware enumeration
+(`/hardware/info`, `/hardware/audio`). HAOS, Linux, and Docker-specific
+endpoints (`/os/*` beyond `/os/info`, `/docker/*` mutations, `/host/reboot`,
+`/host/shutdown`, `/host/disks*`, `/host/services/*`, `/network/interface/*/update`,
+`/accesspoints`, `/vlan/*`, and plugin mutations under `/dns/*`, `/audio/*`,
+`/cli/*`, `/multicast/*`, `/observer/*`) are out of scope on macOS and return
+compatibility info stubs or explicit unsupported errors.
+
+Ingress supports
 authenticated HTTP and WebSocket access from Home Assistant, including File Editor.
 Ingress sidebar panels are supported. Apps opting into `ingress_stream` receive POST
 uploads as a stream without an overall size limit. Other ingress requests, HTTP

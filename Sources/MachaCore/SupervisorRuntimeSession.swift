@@ -143,14 +143,20 @@ actor SupervisorRuntimeSession {
                 coreHandler: { request in await coreProxy.response(to: request) },
                 coreSocket: socketDirectory.appendingPathComponent("core.sock"),
                 authHandler: { request, slug in await auth.authenticate(request: request, appSlug: slug) },
-                servicesHandler: { request, slug in await services.response(to: request, appSlug: slug) },
-                discoveryHandler: { request, slug in await discovery.response(to: request, appSlug: slug) },
-                selfInfo: { record in
+                servicesHandler: { request, slug in
+                    let (stripped, version) = SupervisorAppGateway.stripVersion(request)
+                    return await services.response(to: stripped, appSlug: slug, version: version)
+                },
+                discoveryHandler: { request, slug in
+                    let (stripped, version) = SupervisorAppGateway.stripVersion(request)
+                    return await discovery.response(to: stripped, appSlug: slug, version: version)
+                },
+                selfInfo: { record, version in
                     do {
                         guard let current = try await registry.get(record.slug) else {
                             return .error(404, "App not found")
                         }
-                        return await apps.selfInfo(for: current)
+                        return await apps.selfInfo(for: current, version: version)
                     } catch {
                         NSLog("macha: unable to read app state")
                         return .error(500, "Unable to load app information")

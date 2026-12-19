@@ -1,5 +1,9 @@
 import Foundation
 
+extension CodingUserInfoKey {
+    static let supervisorAPIVersion = CodingUserInfoKey(rawValue: "supervisorAPIVersion")!
+}
+
 enum SupervisorBackupRequestError: Error {
     case invalid
     case unsupported
@@ -134,13 +138,17 @@ struct SupervisorBackupRequest: Decodable, Sendable {
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case name, password, compressed, location, background, extra, filename
-        case homeassistant, folders, addons
+        case homeassistant, folders, addons, apps
         case excludeDatabase = "homeassistant_exclude_database"
     }
 
     init(from decoder: any Decoder) throws {
+        let version = (decoder.userInfo[.supervisorAPIVersion] as? SupervisorAPIVersion) ?? .v1
+        let disallowedKey = version == .v2 ? CodingKeys.addons.rawValue : CodingKeys.apps.rawValue
         let allKeys = try decoder.container(keyedBy: AnyKey.self)
-        guard allKeys.allKeys.allSatisfy({ CodingKeys(rawValue: $0.stringValue) != nil }) else {
+        guard allKeys.allKeys.allSatisfy({
+            CodingKeys(rawValue: $0.stringValue) != nil && $0.stringValue != disallowedKey
+        }) else {
             throw SupervisorBackupRequestError.unsupported
         }
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -169,7 +177,8 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         }
         guard homeassistant else { throw SupervisorBackupRequestError.unsupported }
         guard folders.isEmpty || folders == ["ssl"] else { throw SupervisorBackupRequestError.unsupported }
-        if let addons = try values.decodeIfPresent([String].self, forKey: .addons), !addons.isEmpty {
+        let appsKey: CodingKeys = version == .v2 ? .apps : .addons
+        if let apps = try values.decodeIfPresent([String].self, forKey: appsKey), !apps.isEmpty {
             throw SupervisorBackupRequestError.unsupported
         }
         let locations = try SupervisorBackupLocation.decodeListIfPresent(from: values, forKey: .location) ?? [.local]

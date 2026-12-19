@@ -8,10 +8,10 @@ actor SupervisorDiscoveryEndpoint {
         let service: String
         var configData: Data
 
-        func json() -> [String: Any] {
+        func json(version: SupervisorAPIVersion = .v1) -> [String: Any] {
             let config = (try? JSONSerialization.jsonObject(with: configData) as? [String: Any]) ?? [:]
             return [
-                "addon": addon,
+                version == .v2 ? "app" : "addon": addon,
                 "service": service,
                 "uuid": uuid,
                 "config": config
@@ -38,7 +38,8 @@ actor SupervisorDiscoveryEndpoint {
         self.messages = map
     }
 
-    func response(to request: SupervisorHTTPRequest, appSlug: String? = nil) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, appSlug: String? = nil,
+                  version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
               let url = URLComponents(string: request.target),
               url.scheme == nil, url.host == nil, url.query == nil,
@@ -53,7 +54,7 @@ actor SupervisorDiscoveryEndpoint {
             switch request.method {
             case "GET":
                 guard validEmptyBody(request.body) else { return .error(400, "Invalid discovery request") }
-                return await listDiscovery()
+                return await listDiscovery(version: version)
             case "POST":
                 return await sendDiscovery(request: request, appSlug: appSlug)
             default:
@@ -65,7 +66,7 @@ actor SupervisorDiscoveryEndpoint {
         switch request.method {
         case "GET":
             guard validEmptyBody(request.body) else { return .error(400, "Invalid discovery request") }
-            return getDiscovery(uuid: uuid)
+            return getDiscovery(uuid: uuid, version: version)
         case "DELETE":
             guard validEmptyBody(request.body) else { return .error(400, "Invalid discovery request") }
             return await deleteDiscovery(uuid: uuid, appSlug: appSlug)
@@ -86,7 +87,7 @@ actor SupervisorDiscoveryEndpoint {
         }
     }
 
-    private func listDiscovery() async -> SupervisorHTTPResponse {
+    private func listDiscovery(version: SupervisorAPIVersion) async -> SupervisorHTTPResponse {
         let apps: [SupervisorAppRecord]
         do {
             apps = try await installedApps()
@@ -97,7 +98,7 @@ actor SupervisorDiscoveryEndpoint {
         let visibleMessages = messages.values
             .filter { runningSlugs.contains($0.addon) }
             .sorted { ($0.addon, $0.service, $0.uuid) < ($1.addon, $1.service, $1.uuid) }
-            .map { $0.json() }
+            .map { $0.json(version: version) }
 
         var servicesMap: [String: [String]] = [:]
         for app in apps {
@@ -167,11 +168,11 @@ actor SupervisorDiscoveryEndpoint {
         return json(["result": "ok", "data": ["uuid": message.uuid]])
     }
 
-    private func getDiscovery(uuid: String) -> SupervisorHTTPResponse {
+    private func getDiscovery(uuid: String, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
         guard let message = messages[uuid] else {
             return .error(404, "Discovery message not found")
         }
-        return json(["result": "ok", "data": message.json()])
+        return json(["result": "ok", "data": message.json(version: version)])
     }
 
     private func deleteDiscovery(uuid: String, appSlug: String?) async -> SupervisorHTTPResponse {

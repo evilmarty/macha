@@ -17,7 +17,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         return handledPrefixes.contains { path.hasPrefix($0) }
     }
 
-    func response(to request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
               let url = URLComponents(string: request.target),
               url.scheme == nil, url.host == nil, url.query == nil,
@@ -33,15 +33,15 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         case "docker":
             return handleDocker(parts: parts, request: request)
         case "dns":
-            return handleDNS(parts: parts, request: request)
+            return handleDNS(parts: parts, request: request, version: version)
         case "audio":
-            return handleAudio(parts: parts, request: request)
+            return handleAudio(parts: parts, request: request, version: version)
         case "cli":
-            return handleCLI(parts: parts, request: request)
+            return handleCLI(parts: parts, request: request, version: version)
         case "multicast":
-            return handleMulticast(parts: parts, request: request)
+            return handleMulticast(parts: parts, request: request, version: version)
         case "observer":
-            return handleObserver(parts: parts, request: request)
+            return handleObserver(parts: parts, request: request, version: version)
         case "app":
             return .error(404, "Supervisor standalone panel is not bundled in macha")
         default:
@@ -95,7 +95,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func handleDNS(parts: [String], request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
+    private func handleDNS(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
         switch parts {
         case ["dns", "info"]:
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -115,7 +115,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                 ]
             ])
         case ["dns", "stats"]:
-            return pluginStats(request)
+            return pluginStats(request, version: version)
         case ["dns", "update"], ["dns", "restart"], ["dns", "options"], ["dns", "reset"]:
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
             return .error(400, "Supervisor DNS plugin is not used in macha")
@@ -124,7 +124,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func handleAudio(parts: [String], request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
+    private func handleAudio(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
         switch parts {
         case ["audio", "info"]:
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -145,7 +145,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                 ]
             ])
         case ["audio", "stats"]:
-            return pluginStats(request)
+            return pluginStats(request, version: version)
         case ["audio", "update"], ["audio", "restart"], ["audio", "reload"], ["audio", "profile"],
              ["audio", "volume", "input"], ["audio", "volume", "output"],
              ["audio", "mute", "input"], ["audio", "mute", "output"],
@@ -157,7 +157,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func handleCLI(parts: [String], request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
+    private func handleCLI(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
         switch parts {
         case ["cli", "info"]:
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -171,7 +171,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                 ]
             ])
         case ["cli", "stats"]:
-            return pluginStats(request)
+            return pluginStats(request, version: version)
         case ["cli", "update"]:
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
             return .error(400, "Supervisor CLI plugin is not used in macha")
@@ -180,7 +180,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func handleMulticast(parts: [String], request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
+    private func handleMulticast(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
         switch parts {
         case ["multicast", "info"]:
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -194,7 +194,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                 ]
             ])
         case ["multicast", "stats"]:
-            return pluginStats(request)
+            return pluginStats(request, version: version)
         case ["multicast", "update"], ["multicast", "restart"]:
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
             return .error(400, "Supervisor Multicast plugin is managed by macha's built-in mDNS relay")
@@ -203,7 +203,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func handleObserver(parts: [String], request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
+    private func handleObserver(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
         switch parts {
         case ["observer", "info"]:
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -218,7 +218,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                 ]
             ])
         case ["observer", "stats"]:
-            return pluginStats(request)
+            return pluginStats(request, version: version)
         case ["observer", "update"]:
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
             return .error(400, "Supervisor Observer plugin is not used in macha")
@@ -227,22 +227,26 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func pluginStats(_ request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
+    private func pluginStats(_ request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
         guard request.method == "GET" else { return .error(405, "Method not allowed") }
         guard validEmptyBody(request.body) else { return .error(400, "Invalid stats request") }
-        return json([
-            "result": "ok",
-            "data": [
-                "cpu_percent": 0.0,
-                "memory_usage": 0,
-                "memory_limit": 0,
-                "memory_percent": 0.0,
-                "network_rx": 0,
-                "network_tx": 0,
-                "blk_read": 0,
-                "blk_write": 0
-            ]
-        ])
+        var data: [String: Any] = [
+            "memory_usage": 0,
+            "memory_limit": 0,
+            "memory_percent": 0.0,
+            "network_rx": 0,
+            "network_tx": 0,
+            "blk_read": 0,
+            "blk_write": 0
+        ]
+        if version == .v1 {
+            data["cpu_percent"] = 0.0
+        } else {
+            data["cpu_usage"] = 0
+            data["cpu_system_usage"] = 0
+            data["online_cpus"] = ProcessInfo.processInfo.processorCount
+        }
+        return json(["result": "ok", "data": data])
     }
 
     private func validEmptyBody(_ body: Data) -> Bool {

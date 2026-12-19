@@ -3,7 +3,7 @@ import Foundation
 struct SupervisorBackupRestoreEndpoint: Sendable {
     let start: @Sendable (String, SupervisorRestoreRequest) async throws -> SupervisorJob
 
-    func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
         guard request.range == nil, request.upload == nil,
               let url = URLComponents(string: request.target), url.query == nil,
@@ -22,7 +22,9 @@ struct SupervisorBackupRestoreEndpoint: Sendable {
         }
         let options: SupervisorRestoreRequest
         do {
-            options = try JSONDecoder().decode(SupervisorRestoreRequest.self, from: request.body)
+            let decoder = JSONDecoder()
+            decoder.userInfo[.supervisorAPIVersion] = version
+            options = try decoder.decode(SupervisorRestoreRequest.self, from: request.body)
         } catch SupervisorBackupRequestError.unsupported {
             return .error(400, "Unsupported restore scope or options")
         } catch {

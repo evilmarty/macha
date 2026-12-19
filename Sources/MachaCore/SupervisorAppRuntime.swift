@@ -3,6 +3,9 @@ import Foundation
 
 struct SupervisorAppStats: Equatable, Sendable {
     let cpuPercent: Double
+    let cpuUsage: UInt64
+    let cpuSystemUsage: UInt64
+    let onlineCPUs: Int
     let memoryUsage: UInt64
     let memoryLimit: UInt64
     let memoryPercent: Double
@@ -10,6 +13,32 @@ struct SupervisorAppStats: Equatable, Sendable {
     let networkTx: UInt64
     let blkRead: UInt64
     let blkWrite: UInt64
+
+    init(
+        cpuPercent: Double,
+        cpuUsage: UInt64 = 0,
+        cpuSystemUsage: UInt64 = 0,
+        onlineCPUs: Int = ProcessInfo.processInfo.processorCount,
+        memoryUsage: UInt64,
+        memoryLimit: UInt64,
+        memoryPercent: Double,
+        networkRx: UInt64,
+        networkTx: UInt64,
+        blkRead: UInt64,
+        blkWrite: UInt64
+    ) {
+        self.cpuPercent = cpuPercent
+        self.cpuUsage = cpuUsage
+        self.cpuSystemUsage = cpuSystemUsage
+        self.onlineCPUs = onlineCPUs
+        self.memoryUsage = memoryUsage
+        self.memoryLimit = memoryLimit
+        self.memoryPercent = memoryPercent
+        self.networkRx = networkRx
+        self.networkTx = networkTx
+        self.blkRead = blkRead
+        self.blkWrite = blkWrite
+    }
 
     static let zero = SupervisorAppStats(
         cpuPercent: 0.0,
@@ -23,8 +52,11 @@ struct SupervisorAppStats: Equatable, Sendable {
     )
 
     var json: [String: Any] {
-        [
-            "cpu_percent": cpuPercent,
+        json(version: .v1)
+    }
+
+    func json(version: SupervisorAPIVersion) -> [String: Any] {
+        var result: [String: Any] = [
             "memory_usage": memoryUsage,
             "memory_limit": memoryLimit,
             "memory_percent": memoryPercent,
@@ -33,6 +65,14 @@ struct SupervisorAppStats: Equatable, Sendable {
             "blk_read": blkRead,
             "blk_write": blkWrite
         ]
+        if version == .v1 {
+            result["cpu_percent"] = cpuPercent
+        } else {
+            result["cpu_usage"] = cpuUsage
+            result["cpu_system_usage"] = cpuSystemUsage
+            result["online_cpus"] = onlineCPUs
+        }
+        return result
     }
 }
 

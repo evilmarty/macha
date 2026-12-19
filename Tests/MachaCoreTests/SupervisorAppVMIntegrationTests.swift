@@ -975,7 +975,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
                 store: store, snapshots: snapshots, kernel: kernel, initfs: initfs, runs: runs,
                 output: Console(), errors: Console(), appLogs: appLogs, handler: { _ in .error(404, "Not found") },
                 coreHandler: { _ in .error(404, "Not found") }, coreSocket: nil,
-                selfInfo: { record in await apps.selfInfo(for: record) },
+                selfInfo: { record, version in await apps.selfInfo(for: record, version: version) },
                 selfOptions: { record in await apps.selfOptions(for: record) }, report: { NSLog("%@", $0) }
             )
             let preparedRuntime = SupervisorAppRuntime(

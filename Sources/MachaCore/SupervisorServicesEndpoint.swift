@@ -15,9 +15,9 @@ actor SupervisorServicesEndpoint {
         let username: String?
         let password: String?
 
-        var json: [String: Any] {
+        func json(version: SupervisorAPIVersion = .v1) -> [String: Any] {
             var result: [String: Any] = [
-                "addon": addon,
+                version == .v2 ? "app" : "addon": addon,
                 "host": host,
                 "port": port,
                 "ssl": ssl,
@@ -36,9 +36,9 @@ actor SupervisorServicesEndpoint {
         let username: String
         let password: String
 
-        var json: [String: Any] {
+        func json(version: SupervisorAPIVersion = .v1) -> [String: Any] {
             [
-                "addon": addon,
+                version == .v2 ? "app" : "addon": addon,
                 "host": host,
                 "port": port,
                 "username": username,
@@ -63,7 +63,8 @@ actor SupervisorServicesEndpoint {
         self.stored = directory.flatMap(Self.loadStored) ?? StoredServices()
     }
 
-    func response(to request: SupervisorHTTPRequest, appSlug: String? = nil) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, appSlug: String? = nil,
+                  version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
               let url = URLComponents(string: request.target),
               url.scheme == nil, url.host == nil, url.query == nil,
@@ -87,7 +88,7 @@ actor SupervisorServicesEndpoint {
         switch request.method {
         case "GET":
             guard validEmptyBody(request.body) else { return .error(400, "Invalid services request") }
-            return await getService(service, appSlug: appSlug)
+            return await getService(service, appSlug: appSlug, version: version)
         case "POST":
             return await setService(service, request: request, appSlug: appSlug)
         case "DELETE":
@@ -132,7 +133,8 @@ actor SupervisorServicesEndpoint {
         return json(["result": "ok", "data": ["services": items]])
     }
 
-    private func getService(_ service: String, appSlug: String?) async -> SupervisorHTTPResponse {
+    private func getService(_ service: String, appSlug: String?,
+                            version: SupervisorAPIVersion) async -> SupervisorHTTPResponse {
         if let appSlug {
             guard await appHasAccess(appSlug, to: service, requireProvide: false) else {
                 return .error(403, "No access to service \(service)")
@@ -141,10 +143,10 @@ actor SupervisorServicesEndpoint {
         switch service {
         case "mqtt":
             guard let config = stored.mqtt else { return .error(400, "Service not enabled") }
-            return json(["result": "ok", "data": config.json])
+            return json(["result": "ok", "data": config.json(version: version)])
         case "mysql":
             guard let config = stored.mysql else { return .error(400, "Service not enabled") }
-            return json(["result": "ok", "data": config.json])
+            return json(["result": "ok", "data": config.json(version: version)])
         default:
             return .error(404, "Service not found")
         }

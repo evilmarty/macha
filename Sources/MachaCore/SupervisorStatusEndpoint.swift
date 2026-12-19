@@ -116,7 +116,7 @@ actor SupervisorStatusEndpoint {
         try await readFacts()
     }
 
-    func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
         guard let target = URLComponents(string: request.target), target.scheme == nil, target.host == nil,
               target.percentEncodedPath == target.path else {
             return .error(400, "Invalid request target")
@@ -162,18 +162,21 @@ actor SupervisorStatusEndpoint {
                     "backups_exclude_database": false, "duplicate_log_file": false
                 ]
             case "/supervisor/info":
-                data = [
+                var info: [String: Any] = [
                     "version": facts.supervisorVersion, "version_latest": null, "update_available": false,
                     "channel": "stable", "version_url": null, "os_update_repo": null,
                     "arch": facts.architecture, "supported": false,
                     "healthy": facts.healthy, "ip_address": facts.gateway, "timezone": timezone,
                     "logging": "info", "debug": false, "debug_block": false, "diagnostics": false,
                     "auto_update": false, "country": country as Any? ?? null,
-                    "detect_blocking_io": false, "feature_flags": ["supervisor_v2_api": false],
-                    "wait_boot": 5,
-                    "addons": facts.addons.map(\.json),
-                    "addons_repositories": facts.addonsRepositories.map(\.json)
+                    "detect_blocking_io": false, "feature_flags": ["supervisor_v2_api": true]
                 ]
+                if version == .v1 {
+                    info["wait_boot"] = 5
+                    info["addons"] = facts.addons.map(\.json)
+                    info["addons_repositories"] = facts.addonsRepositories.map(\.json)
+                }
+                data = info
             case "/os/info":
                 data = [
                     "version": facts.operatingSystem, "version_latest": null, "version_pending": null,

@@ -35,6 +35,30 @@ actor SupervisorNetworkEndpoint {
             }
             return dict
         }
+
+        var v2StateJSON: [String: Any] {
+            [
+                "addresses": address,
+                "gateway": gateway ?? NSNull(),
+                "nameservers": nameservers,
+                "ready": ready
+            ]
+        }
+
+        func v2ConfigJSON(includeIPv6Fields: Bool = false) -> [String: Any] {
+            var dict: [String: Any] = [
+                "method": method,
+                "addresses": address,
+                "gateway": gateway ?? NSNull(),
+                "route_metric": routeMetric ?? NSNull(),
+                "nameservers": nameservers
+            ]
+            if includeIPv6Fields {
+                dict["addr_gen_mode"] = "default"
+                dict["ip6_privacy"] = "default"
+            }
+            return dict
+        }
     }
 
     struct Interface: Equatable, Sendable {
@@ -61,6 +85,30 @@ actor SupervisorNetworkEndpoint {
                 "vlan": NSNull(),
                 "mdns": "default",
                 "llmnr": "default"
+            ]
+        }
+
+        var v2JSON: [String: Any] {
+            [
+                "name": interface,
+                "type": type,
+                "mac": mac ?? "00:00:00:00:00:00",
+                "path": NSNull(),
+                "primary": primary,
+                "state": [
+                    "connected": connected,
+                    "ipv4": ipv4.v2StateJSON,
+                    "ipv6": ipv6.v2StateJSON,
+                    "wifi": NSNull()
+                ] as [String: Any],
+                "config": [
+                    "enabled": enabled,
+                    "ipv4": ipv4.v2ConfigJSON(),
+                    "ipv6": ipv6.v2ConfigJSON(includeIPv6Fields: true),
+                    "wifi": NSNull(),
+                    "mdns": "default",
+                    "llmnr": "default"
+                ] as [String: Any]
             ]
         }
     }
@@ -105,7 +153,8 @@ actor SupervisorNetworkEndpoint {
         self.enumerateInterfaces = enumerateInterfaces
     }
 
-    func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest,
+                  version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
               let url = URLComponents(string: request.target),
               url.scheme == nil, url.host == nil, url.query == nil,
@@ -120,7 +169,7 @@ actor SupervisorNetworkEndpoint {
         if parts == ["network", "info"] {
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
             guard validEmptyBody(request.body) else { return .error(400, "Invalid network request") }
-            return await info()
+            return await info(version: version)
         }
 
         if parts == ["network", "reload"] {
@@ -130,7 +179,7 @@ actor SupervisorNetworkEndpoint {
             return json(["result": "ok", "data": [:] as [String: Any]])
         }
 
-        if parts.count >= 4, parts[1] == "interface" {
+        if version == .v1, parts.count >= 4, parts[1] == "interface" {
             let name = parts[2]
             let action = parts[3]
             if parts.count == 4 {
@@ -138,7 +187,7 @@ actor SupervisorNetworkEndpoint {
                 case "info":
                     guard request.method == "GET" else { return .error(405, "Method not allowed") }
                     guard validEmptyBody(request.body) else { return .error(400, "Invalid interface request") }
-                    return interfaceInfo(named: name)
+                    return interfaceInfo(named: name, version: .v1)
                 case "update":
                     guard request.method == "POST" else { return .error(405, "Method not allowed") }
                     return .error(400, "Modifying macOS network interfaces is not supported in macha")
@@ -155,6 +204,30 @@ actor SupervisorNetworkEndpoint {
             }
         }
 
+        if version == .v2, parts.count >= 3, parts[1] == "interfaces" {
+            let name = parts[2]
+            if parts.count == 3 {
+                guard request.method == "GET" else { return .error(405, "Method not allowed") }
+                guard validEmptyBody(request.body) else { return .error(400, "Invalid interface request") }
+                return interfaceInfo(named: name, version: .v2)
+            }
+            if parts.count == 4 {
+                switch parts[3] {
+                case "config":
+                    guard request.method == "PUT" else { return .error(405, "Method not allowed") }
+                    guard currentInterfaces().contains(where: { $0.interface == name }) else {
+                        return .error(404, "Interface \(name) does not exist")
+                    }
+                    return .error(400, "Modifying macOS network interfaces is not supported in macha")
+                case "accesspoints":
+                    guard request.method == "GET" else { return .error(405, "Method not allowed") }
+                    return .error(400, "Scanning Wi-Fi access points is not supported in macha")
+                default:
+                    return .error(404, "Not Found")
+                }
+            }
+        }
+
         return .error(404, "Not Found")
     }
 
@@ -165,7 +238,7 @@ actor SupervisorNetworkEndpoint {
         return fresh
     }
 
-    private func info() async -> SupervisorHTTPResponse {
+    private func info(version: SupervisorAPIVersion) async -> SupervisorHTTPResponse {
         do {
             let virtual = try await readVirtualNetwork()
             let interfaces = currentInterfaces()
@@ -173,7 +246,7 @@ actor SupervisorNetworkEndpoint {
             return json([
                 "result": "ok",
                 "data": [
-                    "interfaces": interfaces.map(\.json),
+                    "interfaces": interfaces.map { version == .v2 ? $0.v2JSON : $0.json },
                     "docker": [
                         "interface": virtual.interface,
                         "address": virtual.address,
@@ -190,10 +263,10 @@ actor SupervisorNetworkEndpoint {
         }
     }
 
-    private func interfaceInfo(named name: String) -> SupervisorHTTPResponse {
+    private func interfaceInfo(named name: String, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
         let interfaces = currentInterfaces()
         let match: Interface?
-        if name == "default" {
+        if version == .v1 && name == "default" {
             match = interfaces.first(where: \.primary) ?? interfaces.first
         } else {
             match = interfaces.first(where: { $0.interface == name })
@@ -201,7 +274,7 @@ actor SupervisorNetworkEndpoint {
         guard let match else {
             return .error(404, "Interface \(name) does not exist")
         }
-        return json(["result": "ok", "data": match.json])
+        return json(["result": "ok", "data": version == .v2 ? match.v2JSON : match.json])
     }
 
     static func systemInterfaces() -> [Interface] {

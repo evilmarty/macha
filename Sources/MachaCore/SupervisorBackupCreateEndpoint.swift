@@ -3,14 +3,16 @@ import Foundation
 struct SupervisorBackupCreateEndpoint: Sendable {
     let start: @Sendable (SupervisorBackupRequest) async throws -> SupervisorJob
 
-    func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
         guard request.target == "/backups/new/partial", request.range == nil, request.upload == nil else {
             return .error(400, "Invalid backup request")
         }
         let options: SupervisorBackupRequest
         do {
-            options = try JSONDecoder().decode(SupervisorBackupRequest.self, from: request.body)
+            let decoder = JSONDecoder()
+            decoder.userInfo[.supervisorAPIVersion] = version
+            options = try decoder.decode(SupervisorBackupRequest.self, from: request.body)
         } catch SupervisorBackupRequestError.unsupported {
             return .error(400, "Unsupported backup scope or options")
         } catch {

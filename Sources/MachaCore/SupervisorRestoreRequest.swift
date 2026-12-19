@@ -7,12 +7,16 @@ struct SupervisorRestoreRequest: Decodable, Sendable {
     let location: SupervisorBackupLocation
 
     private enum CodingKeys: String, CodingKey {
-        case password, background, location, addons, folders, homeassistant
+        case password, background, location, addons, apps, folders, homeassistant
     }
 
     init(from decoder: any Decoder) throws {
+        let version = (decoder.userInfo[.supervisorAPIVersion] as? SupervisorAPIVersion) ?? .v1
+        let disallowedKey = version == .v2 ? CodingKeys.addons.rawValue : CodingKeys.apps.rawValue
         let allKeys = try decoder.container(keyedBy: Key.self)
-        guard allKeys.allKeys.allSatisfy({ CodingKeys(rawValue: $0.stringValue) != nil }) else {
+        guard allKeys.allKeys.allSatisfy({
+            CodingKeys(rawValue: $0.stringValue) != nil && $0.stringValue != disallowedKey
+        }) else {
             throw SupervisorBackupRequestError.unsupported
         }
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -29,7 +33,8 @@ struct SupervisorRestoreRequest: Decodable, Sendable {
         guard homeassistant else {
             throw SupervisorBackupRequestError.unsupported
         }
-        if let addons = try values.decodeIfPresent([String].self, forKey: .addons), !addons.isEmpty {
+        let appsKey: CodingKeys = version == .v2 ? .apps : .addons
+        if let apps = try values.decodeIfPresent([String].self, forKey: appsKey), !apps.isEmpty {
             throw SupervisorBackupRequestError.unsupported
         }
         guard folders.isEmpty || folders == ["ssl"] else {

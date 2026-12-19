@@ -49,11 +49,11 @@ actor SupervisorAppGateway {
                                                authAPI: authAPI, services: services, discovery: discovery) else {
                 return .error(403, "App operation is not permitted")
             }
-            if request.target == "/addons/self/info", let selfInfoHandler {
+            if request.target == "/addons/self/info" || request.target == "/v2/apps/self/info", let selfInfoHandler {
                 guard request.upgrade == nil else { return .error(400, "Invalid app request") }
                 return await selfInfoHandler(request)
             }
-            if request.target == "/addons/self/options/config" {
+            if request.target == "/addons/self/options/config" || request.target == "/v2/apps/self/options/config" {
                 guard request.upgrade == nil else { return .error(400, "Invalid app request") }
                 guard let selfOptionsHandler else { return .error(503, "App configuration is unavailable") }
                 return await selfOptionsHandler(request)
@@ -136,6 +136,24 @@ actor SupervisorAppGateway {
         if let failure { throw failure }
     }
 
+    static func stripVersion(_ request: SupervisorHTTPRequest) -> (SupervisorHTTPRequest, SupervisorAPIVersion) {
+        guard request.target.hasPrefix("/v2/") else {
+            return (request, .v1)
+        }
+        let stripped = SupervisorHTTPRequest(
+            method: request.method,
+            target: String(request.target.dropFirst(3)),
+            range: request.range,
+            body: request.body,
+            upload: request.upload,
+            contentType: request.contentType,
+            accept: request.accept,
+            upgrade: request.upgrade,
+            forwardHeaders: request.forwardHeaders
+        )
+        return (stripped, .v2)
+    }
+
     private enum Route {
         case supervisor(String)
         case core(String)
@@ -153,11 +171,26 @@ actor SupervisorAppGateway {
               let components = URLComponents(string: request.target),
               components.scheme == nil, components.host == nil,
               components.fragment == nil, components.percentEncodedPath == components.path else { return nil }
-        let path = components.path
-        let segments = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !path.contains("//"),
+        let rawPath = components.path
+        let segments = rawPath.split(separator: "/", omittingEmptySubsequences: false)
+        guard !rawPath.contains("//"),
               !segments.contains(where: { $0 == "." || $0 == ".." || $0.contains("\\") }) else { return nil }
-        for prefix in ["/core/api/", "/homeassistant/api/"] where path.hasPrefix(prefix) {
+
+        let version: SupervisorAPIVersion
+        let path: String
+        if rawPath == "/v2" {
+            return nil
+        } else if rawPath.hasPrefix("/v2/") {
+            version = .v2
+            path = String(rawPath.dropFirst(3))
+        } else {
+            version = .v1
+            path = rawPath
+        }
+        let versionPrefix = version == .v2 ? "/v2" : ""
+
+        let corePrefixes = version == .v2 ? ["/core/api/"] : ["/core/api/", "/homeassistant/api/"]
+        for prefix in corePrefixes where path.hasPrefix(prefix) {
             guard request.range == nil, homeAssistantAPI,
                   ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].contains(request.method) else { return nil }
             let suffix = String(path.dropFirst(prefix.count))
@@ -177,13 +210,13 @@ actor SupervisorAppGateway {
 
         if path == "/auth", (request.method == "GET" || request.method == "POST") {
             if authAPI { return .auth }
-            if supervisorAPI && supervisorRole == .admin { return .supervisor(path) }
+            if supervisorAPI && supervisorRole == .admin { return .supervisor(versionPrefix + path) }
             return nil
         }
         if path.hasPrefix("/auth/") {
             guard supervisorAPI, supervisorRole == .admin,
                   ["GET", "POST", "DELETE"].contains(request.method) else { return nil }
-            return .supervisor(path)
+            return .supervisor(versionPrefix + path)
         }
         if path == "/services", request.method == "GET" {
             return (!services.isEmpty || supervisorAPI) ? .services : nil
@@ -193,7 +226,7 @@ actor SupervisorAppGateway {
             guard !service.isEmpty, !service.contains("/") else { return nil }
             if supervisorAPI && (supervisorRole == .manager || supervisorRole == .admin),
                ["GET", "POST", "DELETE"].contains(request.method) {
-                return .supervisor(path)
+                return .supervisor(versionPrefix + path)
             }
             if request.method == "GET" {
                 return services.contains(where: { $0.service == service }) ? .services : nil
@@ -206,7 +239,7 @@ actor SupervisorAppGateway {
         if path == "/discovery" {
             if supervisorAPI && (supervisorRole == .manager || supervisorRole == .admin),
                ["GET", "POST"].contains(request.method) {
-                return .supervisor(path)
+                return .supervisor(versionPrefix + path)
             }
             if request.method == "GET" {
                 return (!discovery.isEmpty || supervisorAPI) ? .discovery : nil
@@ -221,7 +254,7 @@ actor SupervisorAppGateway {
             guard !uuid.isEmpty, !uuid.contains("/") else { return nil }
             if supervisorAPI && (supervisorRole == .manager || supervisorRole == .admin),
                ["GET", "DELETE"].contains(request.method) {
-                return .supervisor(path)
+                return .supervisor(versionPrefix + path)
             }
             if request.method == "GET" {
                 return (!discovery.isEmpty || supervisorAPI) ? .discovery : nil
@@ -232,26 +265,33 @@ actor SupervisorAppGateway {
             return nil
         }
         if request.method == "GET" {
+            let selfPrefix = version == .v2 ? "/apps" : "/addons"
             switch path {
             case "/supervisor/ping":
-                return .supervisor(path)
-            case "/addons/self/info":
-                return .supervisor("/addons/\(slug)/info")
-            case "/addons/self/options/config":
-                return .supervisor("/addons/\(slug)/options/config")
+                return .supervisor(versionPrefix + path)
+            case "\(selfPrefix)/self/info":
+                return .supervisor("\(versionPrefix)\(selfPrefix)/\(slug)/info")
+            case "\(selfPrefix)/self/options/config":
+                return .supervisor("\(versionPrefix)\(selfPrefix)/\(slug)/options/config")
             default:
                 break
             }
         }
         guard supervisorAPI else { return nil }
-        let fullTarget = path + queryString
-        if request.method == "GET",
-           ["/info", "/core/info", "/homeassistant/info", "/supervisor/info", "/time/info",
-            "/network/info", "/hardware/info", "/hardware/audio"].contains(path) {
+        let fullTarget = versionPrefix + path + queryString
+        let infoPaths = version == .v2
+            ? ["/info", "/core/info", "/supervisor/info", "/time/info",
+               "/network/info", "/hardware/info", "/hardware/audio"]
+            : ["/info", "/core/info", "/homeassistant/info", "/supervisor/info", "/time/info",
+               "/network/info", "/hardware/info", "/hardware/audio"]
+        if request.method == "GET", infoPaths.contains(path) {
             return .supervisor(fullTarget)
         }
         let allowsCore = [.homeassistant, .manager, .admin].contains(supervisorRole)
-        if allowsCore, (path.hasPrefix("/core/") || path.hasPrefix("/homeassistant/")),
+        let isCorePath = version == .v2
+            ? path.hasPrefix("/core/")
+            : (path.hasPrefix("/core/") || path.hasPrefix("/homeassistant/"))
+        if allowsCore, isCorePath,
            ["GET", "POST", "PUT", "DELETE"].contains(request.method) {
             return .supervisor(fullTarget)
         }
@@ -262,11 +302,12 @@ actor SupervisorAppGateway {
         }
         let allowsManager = [.manager, .admin].contains(supervisorRole)
         if allowsManager, ["GET", "POST", "PUT", "DELETE"].contains(request.method) {
+            let appPrefix = version == .v2 ? "/apps" : "/addons"
             let managerPrefixes = [
-                "/addons/", "/store/", "/jobs/", "/supervisor/", "/host/", "/os/",
+                "\(appPrefix)/", "/store/", "/jobs/", "/supervisor/", "/host/", "/os/",
                 "/network/", "/hardware/", "/resolution/", "/security/", "/time/", "/ingress/"
             ]
-            let managerExact = ["/addons", "/store", "/jobs", "/mounts"]
+            let managerExact = [appPrefix, "/store", "/jobs", "/mounts"]
             if managerExact.contains(path) || managerPrefixes.contains(where: { path.hasPrefix($0) }) {
                 return .supervisor(fullTarget)
             }

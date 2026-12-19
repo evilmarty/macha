@@ -23,7 +23,7 @@ struct SupervisorAppVMFactory: Sendable {
     var authHandler: (@Sendable (SupervisorHTTPRequest, String) async -> SupervisorHTTPResponse)? = nil
     var servicesHandler: (@Sendable (SupervisorHTTPRequest, String) async -> SupervisorHTTPResponse)? = nil
     var discoveryHandler: (@Sendable (SupervisorHTTPRequest, String) async -> SupervisorHTTPResponse)? = nil
-    let selfInfo: @Sendable (SupervisorAppRecord) async -> SupervisorHTTPResponse
+    let selfInfo: @Sendable (SupervisorAppRecord, SupervisorAPIVersion) async -> SupervisorHTTPResponse
     let selfOptions: @Sendable (SupervisorAppRecord) async -> SupervisorHTTPResponse
     let report: @Sendable (String) -> Void
 
@@ -169,7 +169,10 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             authHandler: authHandler,
             servicesHandler: servicesHandler,
             discoveryHandler: discoveryHandler,
-            selfInfoHandler: { _ in await factory.selfInfo(record) },
+            selfInfoHandler: { request in
+                let version: SupervisorAPIVersion = request.target.hasPrefix("/v2/") ? .v2 : .v1
+                return await factory.selfInfo(record, version)
+            },
             selfOptionsHandler: { _ in await factory.selfOptions(record) },
             handler: factory.handler
         )
@@ -388,7 +391,10 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 authHandler: authHandler,
                 servicesHandler: servicesHandler,
                 discoveryHandler: discoveryHandler,
-                selfInfoHandler: { _ in await factory.selfInfo(record) },
+                selfInfoHandler: { request in
+                    let version: SupervisorAPIVersion = request.target.hasPrefix("/v2/") ? .v2 : .v1
+                    return await factory.selfInfo(record, version)
+                },
                 selfOptionsHandler: { _ in await factory.selfOptions(record) },
                 handler: factory.handler
             )

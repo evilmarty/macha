@@ -138,6 +138,7 @@ actor SupervisorRuntimeSession {
                 directory: directory,
                 sharedFolderOrigins: sharedFolderOrigins,
                 mounts: mounts,
+                claimedDiskUUIDs: { await mounts.claimedDiskUUIDs() },
                 isPowerControlEnabled: isHostPowerControlEnabled,
                 performPowerAction: performHostPowerAction
             )

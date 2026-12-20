@@ -299,6 +299,163 @@ final class SupervisorMountsTests: XCTestCase {
         XCTAssertEqual(missingResp.status, 404)
     }
 
+    func testDiskMountCRUDValidationDisconnectReloadAndBackupURL() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let externalVolume = dir.appendingPathComponent("EXTERNAL", isDirectory: true)
+        let readOnlyVolume = dir.appendingPathComponent("READONLY", isDirectory: true)
+        try FileManager.default.createDirectory(at: externalVolume, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: readOnlyVolume, withIntermediateDirectories: true)
+
+        let rwPartition = HostDiskPartition(
+            device: "/dev/disk4s1",
+            uuid: "fad7dcfe-2082-4326-855c-2807358b90d4",
+            label: "EXTERNAL",
+            filesystem: "apfs",
+            size: 5_000_000_000_000,
+            readOnly: false,
+            mountable: true,
+            mountURL: externalVolume
+        )
+        let roPartition = HostDiskPartition(
+            device: "/dev/disk5s1",
+            uuid: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            label: "READONLY",
+            filesystem: "exfat",
+            size: 1_000_000_000_000,
+            readOnly: true,
+            mountable: true,
+            mountURL: readOnlyVolume
+        )
+        let makeDisks: @Sendable (Bool) -> [HostDisk] = { includeRW in
+            var disks: [HostDisk] = []
+            if includeRW {
+                disks.append(HostDisk(
+                    name: "SanDisk Extreme SSD", vendor: "SanDisk", model: "Extreme SSD",
+                    serial: "123", size: 5_000_000_000_000, id: "disk4", devPath: "/dev/disk4",
+                    connectionBus: "usb", removable: true, ejectable: true, partitions: [rwPartition]
+                ))
+            }
+            disks.append(HostDisk(
+                name: "SD Card", vendor: "Apple", model: "SD Card",
+                serial: "456", size: 1_000_000_000_000, id: "disk5", devPath: "/dev/disk5",
+                connectionBus: "sdio", removable: true, ejectable: true, partitions: [roPartition]
+            ))
+            return disks
+        }
+
+        let connected = OSAllocatedUnfairLock(initialState: true)
+        let driver = MockMountDriver()
+        let endpoint = try SupervisorMountsEndpoint(
+            directory: dir,
+            driver: driver,
+            discoverDisks: { makeDisks(connected.withLock { $0 }) }
+        )
+
+        // Create disk mount by device
+        let createBackup = await endpoint.response(to: request("POST", "/mounts", body: """
+        {"name":"EXTERNAL","type":"disk","usage":"backup","device":"/dev/disk4s1"}
+        """))
+        XCTAssertEqual(createBackup.status, 200)
+        XCTAssertTrue(driver.mountCalls().isEmpty, "Disk mounts must not invoke network mount driver")
+
+        // Claimed UUIDs includes the mounted partition
+        let claimed = await endpoint.claimedDiskUUIDs()
+        XCTAssertEqual(claimed, ["fad7dcfe-2082-4326-855c-2807358b90d4"])
+
+        // Duplicate UUID rejected with 409
+        let dupUUID = await endpoint.response(to: request("POST", "/mounts", body: """
+        {"name":"EXTERNAL_2","type":"disk","usage":"media","uuid":"FAD7DCFE-2082-4326-855C-2807358B90D4"}
+        """))
+        XCTAssertEqual(dupUUID.status, 409)
+
+        // Mismatched device + uuid rejected with 400
+        let mismatch = await endpoint.response(to: request("POST", "/mounts", body: """
+        {"name":"MISMATCH","type":"disk","usage":"media","device":"/dev/disk4s1","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
+        """))
+        XCTAssertEqual(mismatch.status, 400)
+
+        // Read-only disk rejected for backup usage, accepted for media (forced read_only: true)
+        let roBackup = await endpoint.response(to: request("POST", "/mounts", body: """
+        {"name":"RO_BACKUP","type":"disk","usage":"backup","device":"/dev/disk5s1"}
+        """))
+        XCTAssertEqual(roBackup.status, 400)
+
+        let roMedia = await endpoint.response(to: request("POST", "/mounts", body: """
+        {"name":"RO_MEDIA","type":"disk","usage":"media","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
+        """))
+        XCTAssertEqual(roMedia.status, 200)
+
+        // GET /mounts reports uuid, filesystem, user_path, read_only, and active state
+        let listData = try parseData(await endpoint.response(to: request("GET", "/mounts")))
+        let mounts = try XCTUnwrap(listData["mounts"] as? [[String: Any]])
+        XCTAssertEqual(mounts.count, 2)
+        let ext = try XCTUnwrap(mounts.first(where: { $0["name"] as? String == "EXTERNAL" }))
+        XCTAssertEqual(ext["type"] as? String, "disk")
+        XCTAssertEqual(ext["usage"] as? String, "backup")
+        XCTAssertEqual(ext["uuid"] as? String, "fad7dcfe-2082-4326-855c-2807358b90d4")
+        XCTAssertEqual(ext["filesystem"] as? String, "apfs")
+        XCTAssertEqual(ext["state"] as? String, "active")
+        XCTAssertTrue(ext["user_path"] is NSNull)
+        XCTAssertNil(ext["server"])
+
+        let media = try XCTUnwrap(mounts.first(where: { $0["name"] as? String == "RO_MEDIA" }))
+        XCTAssertEqual(media["user_path"] as? String, "/media/RO_MEDIA")
+        XCTAssertEqual(media["read_only"] as? Bool, true)
+
+        // Backup URL and mountStatus resolve directly to the external macOS volume
+        let backupURL = await endpoint.backupMountURL(named: "EXTERNAL")
+        XCTAssertEqual(backupURL, externalVolume)
+        let status = await endpoint.mountStatus(named: "EXTERNAL")
+        XCTAssertEqual(status?.url, externalVolume)
+        XCTAssertEqual(status?.mounted, true)
+
+        // Simulate disconnecting EXTERNAL -> inactive state, reload fails, backupMountURL is nil
+        connected.withLock { $0 = false }
+        let disconnectedList = try parseData(await endpoint.response(to: request("GET", "/mounts")))
+        let disconnectedMounts = try XCTUnwrap(disconnectedList["mounts"] as? [[String: Any]])
+        let extDisconnected = try XCTUnwrap(disconnectedMounts.first(where: { $0["name"] as? String == "EXTERNAL" }))
+        XCTAssertEqual(extDisconnected["state"] as? String, "inactive")
+        let disconnectedBackup = await endpoint.backupMountURL(named: "EXTERNAL")
+        XCTAssertNil(disconnectedBackup)
+
+        let reloadFail = await endpoint.response(to: request("POST", "/mounts/EXTERNAL/reload"))
+        XCTAssertEqual(reloadFail.status, 500)
+
+        // Reconnect and reload -> active again
+        connected.withLock { $0 = true }
+        let reloadOK = await endpoint.response(to: request("POST", "/mounts/EXTERNAL/reload"))
+        XCTAssertEqual(reloadOK.status, 200)
+
+        // PUT updates usage from backup to share, preserving UUID and updating user_path
+        let putShare = await endpoint.response(to: request("PUT", "/mounts/EXTERNAL", body: """
+        {"name":"EXTERNAL","type":"disk","usage":"share","uuid":"fad7dcfe-2082-4326-855c-2807358b90d4","read_only":true}
+        """))
+        XCTAssertEqual(putShare.status, 200)
+        let afterPut = try parseData(await endpoint.response(to: request("GET", "/mounts")))
+        let afterPutMounts = try XCTUnwrap(afterPut["mounts"] as? [[String: Any]])
+        let extShare = try XCTUnwrap(afterPutMounts.first(where: { $0["name"] as? String == "EXTERNAL" }))
+        XCTAssertEqual(extShare["usage"] as? String, "share")
+        XCTAssertEqual(extShare["user_path"] as? String, "/share/EXTERNAL")
+        XCTAssertEqual(extShare["read_only"] as? Bool, true)
+
+        // Persisted across reload
+        let reloadedEndpoint = try SupervisorMountsEndpoint(
+            directory: dir,
+            driver: driver,
+            discoverDisks: { makeDisks(true) }
+        )
+        let reloadedClaimed = await reloadedEndpoint.claimedDiskUUIDs()
+        XCTAssertEqual(reloadedClaimed, [rwPartition.uuid, roPartition.uuid])
+
+        // DELETE removes mount record without deleting the external volume directory
+        let del = await reloadedEndpoint.response(to: request("DELETE", "/mounts/EXTERNAL"))
+        XCTAssertEqual(del.status, 200)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: externalVolume.path))
+        XCTAssertTrue(driver.unmountCalls().isEmpty)
+    }
+
     func testRouterDispatchesV1AndV2MountEndpoints() async throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

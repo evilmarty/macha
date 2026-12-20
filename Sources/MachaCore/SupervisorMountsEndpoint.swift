@@ -5,6 +5,7 @@ struct SupervisorMount: Codable, Equatable, Sendable {
     enum MountType: String, Codable, Sendable {
         case cifs
         case nfs
+        case disk
     }
 
     enum Usage: String, Codable, Sendable {
@@ -15,6 +16,7 @@ struct SupervisorMount: Codable, Equatable, Sendable {
 
     enum State: String, Codable, Sendable {
         case active
+        case inactive
         case failed
         case unknown
     }
@@ -22,16 +24,26 @@ struct SupervisorMount: Codable, Equatable, Sendable {
     let name: String
     let type: MountType
     let usage: Usage
-    let server: String
+    let server: String?
     let share: String?
     let path: String?
     let port: UInt16?
     let username: String?
     let password: String?
     let version: String?
+    let uuid: String?
+    let filesystem: String?
     let readOnly: Bool
 
     static let supportedCIFSVersions: Set<String> = ["2.0", "2.1", "3.0", "3.1.1"]
+
+    var userPath: String? {
+        switch usage {
+        case .media: "/media/\(name)"
+        case .share: "/share/\(name)"
+        case .backup: nil
+        }
+    }
 
     static func validName(_ value: String) -> Bool {
         guard !value.isEmpty, value.utf8.count <= 64 else { return false }
@@ -50,25 +62,44 @@ struct SupervisorMount: Codable, Equatable, Sendable {
     }
 
     func validate() throws {
-        guard Self.validName(name), Self.validServer(server) else {
-            throw SupervisorMountsError.invalidMount("Invalid mount name or server")
+        guard Self.validName(name) else {
+            throw SupervisorMountsError.invalidMount("Invalid mount name")
         }
-        if let port, port == 0 {
-            throw SupervisorMountsError.invalidMount("Invalid mount port")
+        if usage == .backup, readOnly {
+            throw SupervisorMountsError.invalidMount("Backup mounts cannot be read-only")
         }
         switch type {
         case .cifs:
+            guard let server, Self.validServer(server) else {
+                throw SupervisorMountsError.invalidMount("Invalid mount name or server")
+            }
+            if let port, port == 0 {
+                throw SupervisorMountsError.invalidMount("Invalid mount port")
+            }
             guard let share, !share.isEmpty, !share.contains(".."), !share.hasPrefix("/"),
-                  path == nil else {
+                  path == nil, uuid == nil, filesystem == nil else {
                 throw SupervisorMountsError.invalidMount("CIFS mount requires a valid share")
             }
             if let version, !Self.supportedCIFSVersions.contains(version) {
                 throw SupervisorMountsError.invalidMount("Unsupported CIFS version")
             }
         case .nfs:
+            guard let server, Self.validServer(server) else {
+                throw SupervisorMountsError.invalidMount("Invalid mount name or server")
+            }
+            if let port, port == 0 {
+                throw SupervisorMountsError.invalidMount("Invalid mount port")
+            }
             guard let path, path.hasPrefix("/"), !path.contains(".."),
-                  share == nil, username == nil, password == nil, version == nil else {
+                  share == nil, username == nil, password == nil, version == nil,
+                  uuid == nil, filesystem == nil else {
                 throw SupervisorMountsError.invalidMount("NFS mount requires an absolute path")
+            }
+        case .disk:
+            guard let uuid, !uuid.isEmpty,
+                  server == nil, share == nil, path == nil, port == nil,
+                  username == nil, password == nil, version == nil else {
+                throw SupervisorMountsError.invalidMount("Disk mount requires a valid volume UUID")
             }
         }
     }
@@ -78,15 +109,18 @@ struct SupervisorMount: Codable, Equatable, Sendable {
             "name": name,
             "type": type.rawValue,
             "usage": usage.rawValue,
-            "server": server,
             "read_only": readOnly,
             "state": state.rawValue,
+            "user_path": userPath.map { $0 as Any } ?? NSNull(),
         ]
+        if let server { result["server"] = server }
         if let share { result["share"] = share }
         if let path { result["path"] = path }
         if let port { result["port"] = Int(port) }
         if let version { result["version"] = version }
         if let username { result["username"] = username }
+        if let uuid { result["uuid"] = uuid }
+        if let filesystem { result["filesystem"] = filesystem }
         return result
     }
 }
@@ -137,7 +171,8 @@ struct SystemSupervisorMountDriver: SupervisorMountDriver {
                     authority = "\(encodedUser)@"
                 }
             }
-            let hostPart = mount.port.map { "\(mount.server):\($0)" } ?? mount.server
+            let server = mount.server ?? ""
+            let hostPart = mount.port.map { "\(server):\($0)" } ?? server
             let encodedShare = (mount.share ?? "").addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? (mount.share ?? "")
             arguments += ["//\(authority)\(hostPart)/\(encodedShare)", mountPoint.path]
         case .nfs:
@@ -145,7 +180,9 @@ struct SystemSupervisorMountDriver: SupervisorMountDriver {
             var opts: [String] = ["resvport"]
             if mount.readOnly { opts.append("rdonly") }
             if let port = mount.port { opts.append("port=\(port)") }
-            arguments += ["-o", opts.joined(separator: ","), "\(mount.server):\(mount.path ?? "/")", mountPoint.path]
+            arguments += ["-o", opts.joined(separator: ","), "\(mount.server ?? ""):\(mount.path ?? "/")", mountPoint.path]
+        case .disk:
+            return
         }
         try await runProcess(executable: executable, arguments: arguments)
     }
@@ -207,15 +244,21 @@ actor SupervisorMountsEndpoint {
     private let mountsDirectory: URL
     private let stateFile: URL
     private let driver: any SupervisorMountDriver
+    private let discoverDisks: @Sendable () -> [HostDisk]
     private var mounts: [String: SupervisorMount] = [:]
     private var states: [String: SupervisorMount.State] = [:]
     private var defaultBackupMount: String?
 
-    init(directory: URL, driver: any SupervisorMountDriver = SystemSupervisorMountDriver()) throws {
+    init(
+        directory: URL,
+        driver: any SupervisorMountDriver = SystemSupervisorMountDriver(),
+        discoverDisks: @escaping @Sendable () -> [HostDisk] = MacOSExternalDiskDiscovery.discover
+    ) throws {
         self.directory = directory
         self.mountsDirectory = directory.appendingPathComponent("mounts", isDirectory: true)
         self.stateFile = directory.appendingPathComponent("mounts.plist")
         self.driver = driver
+        self.discoverDisks = discoverDisks
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
@@ -241,24 +284,59 @@ actor SupervisorMountsEndpoint {
         mountsDirectory.appendingPathComponent(name, isDirectory: true)
     }
 
+    func claimedDiskUUIDs() -> Set<String> {
+        Set(
+            mounts.values
+                .filter { $0.type == .disk }
+                .compactMap { $0.uuid?.lowercased() }
+        )
+    }
+
     func mountStatus(named name: String) async -> (url: URL, mounted: Bool)? {
-        guard mounts[name] != nil else { return nil }
+        guard let mount = mounts[name] else { return nil }
+        if mount.type == .disk {
+            if let partition = resolveDiskPartition(for: mount) {
+                states[name] = .active
+                return (partition.mountURL, true)
+            }
+            states[name] = states[name] == .failed ? .failed : .inactive
+            return (mountPoint(for: name), false)
+        }
         let url = mountPoint(for: name)
         let mounted = await driver.isMounted(at: url)
         return (url, mounted)
     }
 
     func backupMountURL(named name: String) -> URL? {
-        guard let mount = mounts[name], mount.usage == .backup,
-              states[name] == .active else { return nil }
+        guard let mount = mounts[name], mount.usage == .backup else { return nil }
+        if mount.type == .disk {
+            guard let partition = resolveDiskPartition(for: mount) else {
+                states[name] = states[name] == .failed ? .failed : .inactive
+                return nil
+            }
+            states[name] = .active
+            return partition.mountURL
+        }
+        guard states[name] == .active else { return nil }
         return mountPoint(for: name)
     }
 
     func activeBackupMounts() -> [(name: String, url: URL)] {
-        mounts.values
-            .filter { $0.usage == .backup && states[$0.name] == .active }
-            .sorted { $0.name < $1.name }
-            .map { ($0.name, mountPoint(for: $0.name)) }
+        let disks = discoverDisks()
+        var results: [(name: String, url: URL)] = []
+        for mount in mounts.values.filter({ $0.usage == .backup }).sorted(by: { $0.name < $1.name }) {
+            if mount.type == .disk {
+                if let partition = resolveDiskPartition(for: mount, in: disks) {
+                    states[mount.name] = .active
+                    results.append((mount.name, partition.mountURL))
+                } else {
+                    states[mount.name] = states[mount.name] == .failed ? .failed : .inactive
+                }
+            } else if states[mount.name] == .active {
+                results.append((mount.name, mountPoint(for: mount.name)))
+            }
+        }
+        return results
     }
 
     func currentDefaultBackupMount() -> String? {
@@ -320,11 +398,18 @@ actor SupervisorMountsEndpoint {
     }
 
     private func listMounts() async -> SupervisorHTTPResponse {
+        let disks = mounts.values.contains(where: { $0.type == .disk }) ? discoverDisks() : []
         var list: [[String: Any]] = []
         for name in mounts.keys.sorted() {
             guard let mount = mounts[name] else { continue }
-            let mounted = await driver.isMounted(at: mountPoint(for: name))
-            let state: SupervisorMount.State = mounted ? .active : (states[name] == .failed ? .failed : .unknown)
+            let state: SupervisorMount.State
+            if mount.type == .disk {
+                let connected = resolveDiskPartition(for: mount, in: disks) != nil
+                state = connected ? .active : (states[name] == .failed ? .failed : .inactive)
+            } else {
+                let mounted = await driver.isMounted(at: mountPoint(for: name))
+                state = mounted ? .active : (states[name] == .failed ? .failed : .unknown)
+            }
             states[name] = state
             list.append(mount.jsonRepresentation(state: state))
         }
@@ -337,12 +422,18 @@ actor SupervisorMountsEndpoint {
 
     private func createMount(body: Data) async -> SupervisorHTTPResponse {
         do {
-            let mount = try parseMount(from: body, expectedName: nil)
+            let mount = try parseMount(from: body, expectedName: nil, existing: nil)
             guard mounts[mount.name] == nil else {
                 return .error(409, "Mount \(mount.name) already exists")
             }
-            let target = mountPoint(for: mount.name)
-            try await driver.mount(mount, at: target)
+            if mount.type == .disk {
+                if let uuid = mount.uuid?.lowercased(), claimedDiskUUIDs().contains(uuid) {
+                    return .error(409, "Disk partition \(uuid) is already mounted")
+                }
+            } else {
+                let target = mountPoint(for: mount.name)
+                try await driver.mount(mount, at: target)
+            }
             mounts[mount.name] = mount
             states[mount.name] = .active
             try persist()
@@ -359,15 +450,28 @@ actor SupervisorMountsEndpoint {
             return .error(404, "Mount \(name) not found")
         }
         do {
-            let updated = try parseMount(from: body, expectedName: name)
+            let updated = try parseMount(from: body, expectedName: name, existing: existing)
+            if updated.type == .disk, let uuid = updated.uuid?.lowercased() {
+                let claimedByOther = mounts.values.contains {
+                    $0.name != name && $0.type == .disk && $0.uuid?.lowercased() == uuid
+                }
+                if claimedByOther {
+                    return .error(409, "Disk partition \(uuid) is already mounted")
+                }
+            }
             let target = mountPoint(for: name)
-            try? await driver.unmount(at: target)
-            do {
-                try await driver.mount(updated, at: target)
-            } catch {
-                // Attempt to restore previous mount on failure.
-                try? await driver.mount(existing, at: target)
-                throw error
+            if existing.type != .disk {
+                try? await driver.unmount(at: target)
+            }
+            if updated.type != .disk {
+                do {
+                    try await driver.mount(updated, at: target)
+                } catch {
+                    if existing.type != .disk {
+                        try? await driver.mount(existing, at: target)
+                    }
+                    throw error
+                }
             }
             mounts[name] = updated
             states[name] = .active
@@ -384,13 +488,15 @@ actor SupervisorMountsEndpoint {
     }
 
     private func deleteMount(named name: String) async -> SupervisorHTTPResponse {
-        guard mounts[name] != nil else {
+        guard let mount = mounts[name] else {
             return .error(404, "Mount \(name) not found")
         }
-        let target = mountPoint(for: name)
         do {
-            try await driver.unmount(at: target)
-            try? FileManager.default.removeItem(at: target)
+            if mount.type != .disk {
+                let target = mountPoint(for: name)
+                try await driver.unmount(at: target)
+                try? FileManager.default.removeItem(at: target)
+            }
             mounts.removeValue(forKey: name)
             states.removeValue(forKey: name)
             if defaultBackupMount == name {
@@ -408,6 +514,14 @@ actor SupervisorMountsEndpoint {
     private func reloadMount(named name: String) async -> SupervisorHTTPResponse {
         guard let mount = mounts[name] else {
             return .error(404, "Mount \(name) not found")
+        }
+        if mount.type == .disk {
+            if resolveDiskPartition(for: mount) != nil {
+                states[name] = .active
+                return json(["result": "ok", "data": [String: Any]()])
+            }
+            states[name] = .failed
+            return .error(500, "External disk for mount \(name) is not connected")
         }
         let target = mountPoint(for: name)
         do {
@@ -452,13 +566,18 @@ actor SupervisorMountsEndpoint {
         }
     }
 
-    private func parseMount(from data: Data, expectedName: String?) throws -> SupervisorMount {
+    private func parseMount(
+        from data: Data,
+        expectedName: String?,
+        existing: SupervisorMount?
+    ) throws -> SupervisorMount {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw SupervisorMountsError.invalidMount("Mount payload must be a JSON object")
         }
         let allowedKeys: Set<String> = [
             "name", "type", "usage", "server", "share", "path",
             "port", "username", "password", "version", "read_only",
+            "device", "uuid", "filesystem",
         ]
         guard Set(object.keys).isSubset(of: allowedKeys) else {
             throw SupervisorMountsError.invalidMount("Unsupported mount option")
@@ -478,8 +597,64 @@ actor SupervisorMountsEndpoint {
         guard let rawType = object["type"] as? String,
               let type = SupervisorMount.MountType(rawValue: rawType),
               let rawUsage = object["usage"] as? String,
-              let usage = SupervisorMount.Usage(rawValue: rawUsage),
-              let server = object["server"] as? String else {
+              let usage = SupervisorMount.Usage(rawValue: rawUsage) else {
+            throw SupervisorMountsError.invalidMount("Mount type and usage are required")
+        }
+        var readOnly = false
+        if let rawReadOnly = object["read_only"], !(rawReadOnly is NSNull) {
+            guard let num = rawReadOnly as? NSNumber,
+                  CFGetTypeID(num) == CFBooleanGetTypeID() else {
+                throw SupervisorMountsError.invalidMount("Invalid read_only flag")
+            }
+            readOnly = num.boolValue
+        }
+
+        if type == .disk {
+            let networkKeys: Set<String> = ["server", "share", "path", "port", "username", "password", "version"]
+            if !Set(object.keys).isDisjoint(with: networkKeys) {
+                throw SupervisorMountsError.invalidMount("Disk mount does not accept network mount options")
+            }
+            let rawDevice = (object["device"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let device = (rawDevice?.isEmpty == false) ? rawDevice : nil
+            let rawUUID = (object["uuid"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let providedUUID = (rawUUID?.isEmpty == false) ? rawUUID?.lowercased() : nil
+            let targetUUID = providedUUID ?? (device == nil ? existing?.uuid?.lowercased() : nil)
+
+            guard device != nil || targetUUID != nil else {
+                throw SupervisorMountsError.invalidMount("Disk mount requires device or uuid")
+            }
+
+            let partition = try resolveRequestedPartition(device: device, uuid: targetUUID)
+            if partition.readOnly {
+                if usage == .backup {
+                    throw SupervisorMountsError.invalidMount("Read-only external disk cannot be used for backups")
+                }
+                readOnly = true
+            }
+
+            let mount = SupervisorMount(
+                name: name,
+                type: .disk,
+                usage: usage,
+                server: nil,
+                share: nil,
+                path: nil,
+                port: nil,
+                username: nil,
+                password: nil,
+                version: nil,
+                uuid: partition.uuid.lowercased(),
+                filesystem: partition.filesystem,
+                readOnly: readOnly
+            )
+            try mount.validate()
+            return mount
+        }
+
+        if object["device"] != nil || object["uuid"] != nil || object["filesystem"] != nil {
+            throw SupervisorMountsError.invalidMount("Unsupported mount option")
+        }
+        guard let server = object["server"] as? String else {
             throw SupervisorMountsError.invalidMount("Mount type, usage, and server are required")
         }
         var port: UInt16?
@@ -490,14 +665,6 @@ actor SupervisorMountsEndpoint {
                 throw SupervisorMountsError.invalidMount("Invalid port")
             }
             port = UInt16(intVal)
-        }
-        var readOnly = false
-        if let rawReadOnly = object["read_only"], !(rawReadOnly is NSNull) {
-            guard let num = rawReadOnly as? NSNumber,
-                  CFGetTypeID(num) == CFBooleanGetTypeID() else {
-                throw SupervisorMountsError.invalidMount("Invalid read_only flag")
-            }
-            readOnly = num.boolValue
         }
         let mount = SupervisorMount(
             name: name,
@@ -510,10 +677,38 @@ actor SupervisorMountsEndpoint {
             username: object["username"] as? String,
             password: object["password"] as? String,
             version: object["version"] as? String,
+            uuid: nil,
+            filesystem: nil,
             readOnly: readOnly
         )
         try mount.validate()
         return mount
+    }
+
+    private func resolveRequestedPartition(device: String?, uuid: String?) throws -> HostDiskPartition {
+        let partitions = discoverDisks().flatMap(\.partitions).filter(\.mountable)
+        if let uuid {
+            guard let match = partitions.first(where: { $0.uuid.lowercased() == uuid }) else {
+                throw SupervisorMountsError.invalidMount("External disk partition \(uuid) not found")
+            }
+            if let device, match.device != device {
+                throw SupervisorMountsError.invalidMount("Device \(device) does not match partition UUID \(uuid)")
+            }
+            return match
+        }
+        if let device {
+            guard let match = partitions.first(where: { $0.device == device }) else {
+                throw SupervisorMountsError.invalidMount("External disk device \(device) not found")
+            }
+            return match
+        }
+        throw SupervisorMountsError.invalidMount("Disk mount requires device or uuid")
+    }
+
+    private func resolveDiskPartition(for mount: SupervisorMount, in disks: [HostDisk]? = nil) -> HostDiskPartition? {
+        guard mount.type == .disk, let uuid = mount.uuid?.lowercased() else { return nil }
+        let source = disks ?? discoverDisks()
+        return source.flatMap(\.partitions).first { $0.mountable && $0.uuid.lowercased() == uuid }
     }
 
     private func persist() throws {

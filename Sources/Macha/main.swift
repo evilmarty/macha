@@ -1,5 +1,6 @@
 import AppKit
 import MachaCore
+import QuartzCore
 
 private struct ConsoleLogError: LocalizedError {
     let errorDescription: String?
@@ -21,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var launchError: String?
     private var displayedError: String?
     private(set) var displayedStatusBarIcon: StatusBarIcon?
+    private(set) var isStatusBarIconPulsing = false
+    static let pulseAnimationKey = "macha.statusBarIcon.pulse"
     init(logs: LogStore? = nil,
          defaults: UserDefaults = .standard,
          dataDirectory: URL? = nil,
@@ -230,16 +233,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return .coreStopped
     }
 
+    func shouldPulseStatusBarIcon(for state: CoreState?,
+                                  installedApps: [InstalledApp] = [],
+                                  activeProgress: [Double] = []) -> Bool {
+        guard aggregatedProgress(for: state, installedApps: installedApps,
+                                 activeProgress: activeProgress) == nil else {
+            return false
+        }
+        switch state {
+        case .starting, .stopping:
+            return true
+        case .stopped, .downloading, .running, .failed, nil:
+            return false
+        }
+    }
+
     private func updateStatusBarIcon(state: CoreState?,
                                      installedApps: [InstalledApp],
                                      activeProgress: [Double]) {
         let resolved = statusBarIcon(for: state, installedApps: installedApps,
                                      activeProgress: activeProgress)
-        if resolved == displayedStatusBarIcon, item.button?.image != nil {
+        if resolved != displayedStatusBarIcon || item.button?.image == nil {
+            displayedStatusBarIcon = resolved
+            item.button?.image = resolved.image
+        }
+        updateStatusBarIconPulse(shouldPulseStatusBarIcon(for: state,
+                                                          installedApps: installedApps,
+                                                          activeProgress: activeProgress))
+    }
+
+    private func updateStatusBarIconPulse(_ pulsing: Bool) {
+        guard let button = item.button else {
+            isStatusBarIconPulsing = false
             return
         }
-        displayedStatusBarIcon = resolved
-        item.button?.image = resolved.image
+        if pulsing == isStatusBarIconPulsing {
+            if !pulsing || button.layer?.animation(forKey: Self.pulseAnimationKey) != nil {
+                return
+            }
+        }
+        isStatusBarIconPulsing = pulsing
+        if pulsing {
+            button.wantsLayer = true
+            let animation = CABasicAnimation(keyPath: "opacity")
+            animation.fromValue = 1.0
+            animation.toValue = 0.25
+            animation.duration = 0.8
+            animation.autoreverses = true
+            animation.repeatCount = .infinity
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animation.isRemovedOnCompletion = false
+            button.layer?.add(animation, forKey: Self.pulseAnimationKey)
+        } else {
+            button.layer?.removeAnimation(forKey: Self.pulseAnimationKey)
+        }
     }
 
     func tooltip(for state: CoreState?) -> String {

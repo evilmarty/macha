@@ -906,4 +906,65 @@ final class MenuTests: XCTestCase {
         XCTAssertLessThan(coverage[1], coverage[2])
         XCTAssertLessThan(coverage[2], coverage[3])
     }
+
+    func testStatusBarIconPulsesOnlyWhileStartingOrStoppingWithoutProgress() throws {
+        _ = NSApplication.shared
+        let delegate = AppDelegate()
+        defer { NSStatusBar.system.removeStatusItem(delegate.item) }
+
+        let nonPulsingStates: [CoreState?] = [
+            nil,
+            .stopped,
+            .running(["http://127.0.0.1:8123"]),
+            .failed("Core failed")
+        ]
+        for state in nonPulsingStates {
+            delegate.updateMenu(state: state, launchError: nil, logsAvailable: false)
+            XCTAssertFalse(delegate.isStatusBarIconPulsing)
+            XCTAssertNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
+        }
+
+        // Starting up attaches a repeating opacity pulse animation
+        delegate.updateMenu(state: .starting("Preparing Core"), launchError: nil, logsAvailable: false)
+        XCTAssertTrue(delegate.isStatusBarIconPulsing)
+        let startAnimation = try XCTUnwrap(
+            delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey) as? CABasicAnimation
+        )
+        XCTAssertEqual(startAnimation.keyPath, "opacity")
+        XCTAssertTrue(startAnimation.autoreverses)
+        XCTAssertEqual(startAnimation.repeatCount, .infinity)
+        XCTAssertFalse(startAnimation.isRemovedOnCompletion)
+
+        // Updating startup detail keeps pulsing
+        delegate.updateMenu(state: .starting("Waiting for Home Assistant"), launchError: nil, logsAvailable: false)
+        XCTAssertTrue(delegate.isStatusBarIconPulsing)
+        XCTAssertNotNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
+
+        // Active download progress replaces pulse with radial progress icon
+        delegate.updateMenu(state: .downloading("Downloading Home Assistant Core", 0.5),
+                            launchError: nil, logsAvailable: false)
+        XCTAssertFalse(delegate.isStatusBarIconPulsing)
+        XCTAssertNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
+
+        // Active job progress during startup also suppresses pulse
+        delegate.updateMenu(state: .starting("Restoring backup"), launchError: nil, logsAvailable: false,
+                            activeProgress: [0.4])
+        XCTAssertFalse(delegate.isStatusBarIconPulsing)
+        XCTAssertNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
+
+        // Running stops pulsing
+        delegate.updateMenu(state: .running(["http://127.0.0.1:8123"]), launchError: nil, logsAvailable: true)
+        XCTAssertFalse(delegate.isStatusBarIconPulsing)
+        XCTAssertNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
+
+        // Shutting down pulses again
+        delegate.updateMenu(state: .stopping, launchError: nil, logsAvailable: true)
+        XCTAssertTrue(delegate.isStatusBarIconPulsing)
+        XCTAssertNotNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
+
+        // Stopped clears the pulse animation
+        delegate.updateMenu(state: .stopped, launchError: nil, logsAvailable: true)
+        XCTAssertFalse(delegate.isStatusBarIconPulsing)
+        XCTAssertNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
+    }
 }

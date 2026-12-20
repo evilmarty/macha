@@ -794,4 +794,116 @@ final class MenuTests: XCTestCase {
         controller.triggerWiFiLocationAction()
         XCTAssertEqual(openSettingsCount, 2)
     }
+
+    func testStatusBarIconReflectsCoreRunningState() throws {
+        _ = NSApplication.shared
+        let delegate = AppDelegate()
+        defer { NSStatusBar.system.removeStatusItem(delegate.item) }
+
+        let nonRunningStates: [CoreState?] = [
+            nil,
+            .stopped,
+            .starting("Preparing Core"),
+            .stopping,
+            .failed("Core failed")
+        ]
+        for state in nonRunningStates {
+            delegate.updateMenu(state: state, launchError: nil, logsAvailable: false)
+            XCTAssertEqual(delegate.displayedStatusBarIcon, .coreStopped)
+            let image = try XCTUnwrap(delegate.item.button?.image)
+            XCTAssertTrue(image.isTemplate)
+            XCTAssertEqual(image.accessibilityDescription, "macHA")
+        }
+
+        delegate.updateMenu(state: .running(["http://127.0.0.1:8123"]), launchError: nil, logsAvailable: true)
+        XCTAssertEqual(delegate.displayedStatusBarIcon, .coreRunning)
+        let runningImage = try XCTUnwrap(delegate.item.button?.image)
+        XCTAssertTrue(runningImage.isTemplate)
+        XCTAssertEqual(runningImage.accessibilityDescription, "macHA")
+    }
+
+    func testStatusBarIconAggregatesProgressAndReturnsToHouseIcon() throws {
+        _ = NSApplication.shared
+        let delegate = AppDelegate()
+        defer { NSStatusBar.system.removeStatusItem(delegate.item) }
+
+        // Core downloading alone
+        delegate.updateMenu(state: .downloading("Downloading Home Assistant Core", 0.25),
+                            launchError: nil, logsAvailable: false)
+        XCTAssertEqual(delegate.displayedStatusBarIcon, .progress(0.25))
+        XCTAssertEqual(delegate.item.button?.image?.accessibilityDescription, "macHA — 25%")
+
+        // Two apps with concurrent progress (30% and 40% -> 35% average)
+        let downloadingApp = InstalledApp(slug: "core_mosquitto", name: "Mosquitto", state: .starting, progress: 0.30)
+        let backingUpApp = InstalledApp(slug: "core_mariadb", name: "MariaDB", state: .running, progress: 0.40)
+        let idleApp = InstalledApp(slug: "core_duckdns", name: "Duck DNS", state: .running)
+        delegate.updateMenu(state: .running(["http://127.0.0.1:8123"]),
+                            launchError: nil, logsAvailable: true,
+                            installedApps: [downloadingApp, backingUpApp, idleApp])
+        if case .progress(let combined) = delegate.displayedStatusBarIcon {
+            XCTAssertEqual(combined, 0.35, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected aggregated progress icon")
+        }
+        XCTAssertEqual(delegate.indicator(for: downloadingApp), .downloading(0.30))
+        XCTAssertEqual(delegate.indicator(for: backingUpApp), .downloading(0.40))
+
+        // Core downloading + app progress + active job progress (0.20, 0.40, 0.60 -> 0.40)
+        delegate.updateMenu(state: .downloading("Downloading Home Assistant Core", 0.20),
+                            launchError: nil, logsAvailable: false,
+                            installedApps: [backingUpApp],
+                            activeProgress: [0.60])
+        if case .progress(let combined) = delegate.displayedStatusBarIcon {
+            XCTAssertEqual(combined, 0.40, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected aggregated progress icon")
+        }
+
+        // Clamping and non-finite filtering
+        let clamped = try XCTUnwrap(delegate.aggregatedProgress(
+            for: .running([]),
+            installedApps: [InstalledApp(slug: "a", name: "A", state: .running, progress: 1.5)],
+            activeProgress: [-0.5, .nan, .infinity]
+        ))
+        XCTAssertEqual(clamped, 0.5, accuracy: 0.0001)
+
+        // Returns to solid house when Core is running and all progress completes
+        delegate.updateMenu(state: .running(["http://127.0.0.1:8123"]),
+                            launchError: nil, logsAvailable: true,
+                            installedApps: [idleApp],
+                            activeProgress: [])
+        XCTAssertEqual(delegate.displayedStatusBarIcon, .coreRunning)
+
+        // Returns to outline house when Core is stopped and all progress completes
+        delegate.updateMenu(state: .stopped, launchError: nil, logsAvailable: false,
+                            installedApps: [idleApp], activeProgress: [])
+        XCTAssertEqual(delegate.displayedStatusBarIcon, .coreStopped)
+    }
+
+    func testStatusBarRadialProgressImageRendersTemplateWithIncreasingCoverage() throws {
+        _ = NSApplication.shared
+        let values = [0.0, 0.25, 0.5, 1.0]
+        let images = try values.map { progress -> (NSImage, NSBitmapImageRep) in
+            let image = try XCTUnwrap(AppDelegate.StatusBarIcon.progress(progress).image)
+            XCTAssertTrue(image.isTemplate)
+            let data = try XCTUnwrap(image.tiffRepresentation)
+            return (image, try XCTUnwrap(NSBitmapImageRep(data: data)))
+        }
+        XCTAssertEqual(images[0].0.accessibilityDescription, "macHA — 0%")
+        XCTAssertEqual(images[1].0.accessibilityDescription, "macHA — 25%")
+        XCTAssertEqual(images[2].0.accessibilityDescription, "macHA — 50%")
+        XCTAssertEqual(images[3].0.accessibilityDescription, "macHA — 100%")
+
+        let coverage = images.map { _, bitmap in
+            (0..<bitmap.pixelsHigh).reduce(0.0) { total, y in
+                total + (0..<bitmap.pixelsWide).reduce(0.0) { row, x in
+                    row + (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0)
+                }
+            }
+        }
+        XCTAssertGreaterThan(coverage[0], 0)
+        XCTAssertLessThan(coverage[0], coverage[1])
+        XCTAssertLessThan(coverage[1], coverage[2])
+        XCTAssertLessThan(coverage[2], coverage[3])
+    }
 }

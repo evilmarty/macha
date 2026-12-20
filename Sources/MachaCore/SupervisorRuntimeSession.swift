@@ -217,6 +217,12 @@ actor SupervisorRuntimeSession {
                 report: { message in
                     do { try log.record(message) }
                     catch { NSLog("macha: unable to write app networking warning") }
+                },
+                onImagePullProgress: { progress in
+                    Task {
+                        _ = await jobs.updateActiveProgress(Int((min(max(progress, 0), 1) * 100).rounded()),
+                                                            stage: "downloading")
+                    }
                 }
             )
             let appRuntime = SupervisorAppRuntime(

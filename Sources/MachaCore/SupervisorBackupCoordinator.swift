@@ -121,6 +121,7 @@ actor SupervisorBackupCoordinator {
             }
             let addonStageRoot = workspace.appendingPathComponent("addons-stage", isDirectory: true)
             do {
+                _ = await self.jobs.updateProgress(job.id, progress: 15, stage: "staging")
                 var stagedAddons: [SupervisorAppBackup.StagedApp] = []
                 if !addonDescriptors.isEmpty {
                     try FileManager.default.createDirectory(
@@ -132,6 +133,7 @@ actor SupervisorBackupCoordinator {
                     }
                 }
                 defer { try? FileManager.default.removeItem(at: addonStageRoot) }
+                _ = await self.jobs.updateProgress(job.id, progress: 40, stage: "archiving")
                 try await SupervisorBackupPipeline.create(
                     job: job, slug: slug, storage: storage, location: location, coreSocket: coreSocket, image: image,
                     config: config, ssl: ssl, folders: folders, addons: stagedAddons,
@@ -141,6 +143,7 @@ actor SupervisorBackupCoordinator {
                     validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
                 )
                 if !additionalLocations.isEmpty {
+                    _ = await self.jobs.updateProgress(job.id, progress: 85, stage: "copying")
                     try await storage.copyBackup(
                         slug: slug, from: location, to: additionalLocations,
                         maxArchiveBytes: maxArchiveBytes

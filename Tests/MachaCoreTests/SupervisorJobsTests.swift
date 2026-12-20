@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 @testable import MachaCore
 
@@ -58,6 +59,31 @@ final class SupervisorJobsTests: XCTestCase {
         XCTAssertEqual(loaded, finished)
         let next = try await reopened.start(.restore)
         XCTAssertEqual(next.state, .running)
+    }
+
+    func testProgressUpdatesNotifyObserverAndClearOnCompletion() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let events = OSAllocatedUnfairLock<[(Int?, String?)]>(initialState: [])
+        let jobs = try SupervisorJobs(directory: directory, onProgressChange: { job in
+            events.withLock {
+                $0.append((job?.progress, job?.stage))
+            }
+        })
+        let job = try await jobs.start(.backup)
+        _ = await jobs.updateProgress(job.id, progress: 40, stage: "archiving")
+        _ = await jobs.updateProgress(job.id, progress: 40, stage: "archiving")
+        _ = await jobs.updateActiveProgress(85, stage: "copying")
+        _ = try await jobs.succeed(job.id, reference: "12345678")
+
+        let recorded = events.withLock { $0 }
+        XCTAssertEqual(recorded.count, 3)
+        XCTAssertEqual(recorded[0].0, 40)
+        XCTAssertEqual(recorded[0].1, "archiving")
+        XCTAssertEqual(recorded[1].0, 85)
+        XCTAssertEqual(recorded[1].1, "copying")
+        XCTAssertNil(recorded[2].0)
+        XCTAssertNil(recorded[2].1)
     }
 
     func testInterruptedJobBlocksUntilExplicitRecovery() async throws {

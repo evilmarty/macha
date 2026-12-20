@@ -17,11 +17,13 @@ public struct InstalledApp: Equatable, Sendable {
     public let sharedFolders: Set<SharedFolder>
     public let updateAvailable: Bool
     public let latestVersion: String?
+    public let progress: Double?
 
     public init(slug: String, name: String, state: State,
                 hasIngress: Bool = false, webUI: String? = nil,
                 sharedFolders: Set<SharedFolder> = [],
-                updateAvailable: Bool = false, latestVersion: String? = nil) {
+                updateAvailable: Bool = false, latestVersion: String? = nil,
+                progress: Double? = nil) {
         self.slug = slug
         self.name = name
         self.state = state
@@ -30,6 +32,7 @@ public struct InstalledApp: Equatable, Sendable {
         self.sharedFolders = sharedFolders
         self.updateAvailable = updateAvailable
         self.latestVersion = latestVersion
+        self.progress = progress
     }
 
     public func uiURL(coreAddress: String?) -> URL? {

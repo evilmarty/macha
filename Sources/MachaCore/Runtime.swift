@@ -7,6 +7,7 @@ import Network
 public enum RuntimeEvent: Sendable {
     case progress(String)
     case downloadProgress(String, Double)
+    case operationProgress([Double])
     case endpoints([String])
     case installedApps([InstalledApp])
     case coreUpdateAvailable(String?)
@@ -276,10 +277,16 @@ public actor MachaRuntime: SupervisorRuntime {
                     try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true,
                                                             attributes: [.posixPermissions: 0o700])
                 }
-                let jobs = try SupervisorJobs(directory: jobsDirectory) { message in
-                    do { try self.supervisorLog.record(message) }
-                    catch { NSLog("macha: unable to write Supervisor job log") }
-                }
+                let jobs = try SupervisorJobs(
+                    directory: jobsDirectory,
+                    report: { message in
+                        do { try self.supervisorLog.record(message) }
+                        catch { NSLog("macha: unable to write Supervisor job log") }
+                    },
+                    onProgressChange: { [weak self] job in
+                        Task { await self?.reportJobProgress(job) }
+                    }
+                )
                 let storage = try SupervisorBackupStorage(directory: backupDirectory)
                 report(.progress("Preparing the Linux kernel"))
                 let kernel = try await GuestArtifacts.kernel(in: directory)
@@ -1201,6 +1208,18 @@ public actor MachaRuntime: SupervisorRuntime {
 
     private func reportInstalledApps(_ installed: [InstalledApp]) {
         reportEvent?(.installedApps(installed))
+    }
+
+    private func reportJobProgress(_ job: SupervisorJob?) {
+        guard let job, job.state == .running, let progress = job.progress else {
+            reportEvent?(.operationProgress([]))
+            return
+        }
+        if job.kind == .coreUpdate && job.stage == "downloading" {
+            reportEvent?(.operationProgress([]))
+            return
+        }
+        reportEvent?(.operationProgress([Double(min(max(progress, 0), 100)) / 100.0]))
     }
 
     public func startApp(_ slug: String) async throws {

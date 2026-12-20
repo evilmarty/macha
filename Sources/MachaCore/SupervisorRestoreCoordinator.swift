@@ -142,6 +142,7 @@ actor SupervisorRestoreCoordinator {
         finalizationInFlight.insert(job.id)
         defer { finalizationInFlight.remove(job.id) }
         do {
+            _ = await jobs.updateProgress(job.id, progress: 15, stage: "validating")
             archive = try await validate(job)
         } catch SupervisorRestorePipeline.Error.recoveryRequired {
             await requireManualAttention(job, stage: .validation)
@@ -167,8 +168,10 @@ actor SupervisorRestoreCoordinator {
             if needsCoreLifecycle {
                 try await stopCore(job)
             }
+            _ = await jobs.updateProgress(job.id, progress: 45, stage: "restoring")
             try await restore(job, archive)
             if needsCoreLifecycle {
+                _ = await jobs.updateProgress(job.id, progress: 80, stage: "restarting")
                 try await restartCore(job)
             }
         } catch {
@@ -178,6 +181,7 @@ actor SupervisorRestoreCoordinator {
 
         let completed: SupervisorJob
         do {
+            _ = await jobs.updateProgress(job.id, progress: 95, stage: "finalizing")
             completed = try await jobs.succeedRestoreForFinalization(job.id)
         } catch {
             do {

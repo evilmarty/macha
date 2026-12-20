@@ -51,6 +51,7 @@ private actor FakeRuntime: SupervisorRuntime {
     func reportDiscoveryWarning() { report?(.discoveryWarning("Discovery unavailable")) }
     func reportWaiting() { report?(.progress("Waiting for Core to respond")) }
     func reportDownload(_ progress: Double) { report?(.downloadProgress("Downloading Core", progress)) }
+    func reportOperationProgress(_ progress: [Double]) { report?(.operationProgress(progress)) }
     func reportEndpoints(_ addresses: [String]) { report?(.endpoints(addresses)) }
     func reportInstalledApps(_ apps: [InstalledApp]) {
         storedApps = apps
@@ -379,5 +380,28 @@ final class SupervisorTests: XCTestCase {
             XCTFail("Quit should be rejected while a job is running")
         } catch is SupervisorLifecycleError {}
         XCTAssertEqual(supervisor.state, .running(["http://127.0.0.1:8123"]))
+    }
+
+    func testOperationProgressPropagatesAndClearsOnStop() async throws {
+        let runtime = FakeRuntime()
+        let supervisor = Supervisor(runtime: runtime)
+        var observed: [[Double]] = []
+        supervisor.onProgressChange = { observed.append($0) }
+        supervisor.start()
+        try await waitUntil { if case .running = supervisor.state { true } else { false } }
+
+        await runtime.reportOperationProgress([0.4])
+        try await waitUntil { supervisor.activeProgress == [0.4] }
+        XCTAssertEqual(observed, [[0.4]])
+
+        await runtime.reportOperationProgress([])
+        try await waitUntil { supervisor.activeProgress.isEmpty }
+        XCTAssertEqual(observed, [[0.4], []])
+
+        await runtime.reportOperationProgress([0.75])
+        try await waitUntil { supervisor.activeProgress == [0.75] }
+        supervisor.stop()
+        try await waitUntil { supervisor.state == .stopped }
+        XCTAssertTrue(supervisor.activeProgress.isEmpty)
     }
 }

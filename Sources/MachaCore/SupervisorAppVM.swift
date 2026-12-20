@@ -27,6 +27,29 @@ struct SupervisorAppVMFactory: Sendable {
     let selfInfo: @Sendable (SupervisorAppRecord, SupervisorAPIVersion) async -> SupervisorHTTPResponse
     let selfOptions: @Sendable (SupervisorAppRecord) async -> SupervisorHTTPResponse
     let report: @Sendable (String) -> Void
+    var onImagePullProgress: (@Sendable (Double) -> Void)? = nil
+
+    private actor ImagePullProgressTracker {
+        private let report: @Sendable (Double) -> Void
+        private var downloaded: Int64 = 0
+        private var total: Int64 = 0
+
+        init(report: @escaping @Sendable (Double) -> Void) {
+            self.report = report
+        }
+
+        func record(_ events: [ProgressEvent]) {
+            for event in events {
+                switch event {
+                case .addSize(let value): downloaded += max(0, value)
+                case .addTotalSize(let value): total += max(0, value)
+                case .addItems, .addTotalItems: break
+                }
+            }
+            let progress = total > 0 ? min(Double(downloaded) / Double(total), 1) : 0
+            report(progress)
+        }
+    }
 
     func resolve(_ definition: SupervisorAppDefinition) async throws -> String {
         let image: Image
@@ -38,6 +61,12 @@ struct SupervisorAppVMFactory: Sendable {
             }
         } else if let existing = try await store.getOrNil(reference: definition.image) {
             image = existing
+        } else if let onImagePullProgress {
+            let tracker = ImagePullProgressTracker(report: onImagePullProgress)
+            onImagePullProgress(0)
+            image = try await store.pull(reference: definition.image, platform: .current) { events in
+                await tracker.record(events)
+            }
         } else {
             image = try await store.pull(reference: definition.image, platform: .current)
         }

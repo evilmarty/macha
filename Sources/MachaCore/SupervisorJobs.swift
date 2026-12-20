@@ -84,6 +84,7 @@ actor SupervisorJobs {
 
     private let directoryFD: Int32
     private let report: @Sendable (String) -> Void
+    private let onProgressChange: @Sendable (SupervisorJob?) -> Void
     private var jobs: [UUID: SupervisorJob]
     private var ignoreConditions: [String]
     private var activeID: UUID?
@@ -92,7 +93,9 @@ actor SupervisorJobs {
     private var storageFailed = false
 
     // The caller must durably create this private directory before opening it.
-    init(directory: URL, report: @escaping @Sendable (String) -> Void = { _ in }) throws {
+    init(directory: URL,
+         report: @escaping @Sendable (String) -> Void = { _ in },
+         onProgressChange: @escaping @Sendable (SupervisorJob?) -> Void = { _ in }) throws {
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw Self.posixError() }
         do {
@@ -163,6 +166,7 @@ actor SupervisorJobs {
             }
             directoryFD = fd
             self.report = report
+            self.onProgressChange = onProgressChange
             jobs = loaded
             ignoreConditions = loadedOptions
             activeID = active
@@ -227,10 +231,20 @@ actor SupervisorJobs {
 
     func updateProgress(_ id: UUID, progress: Int, stage: String? = nil) -> SupervisorJob? {
         guard activeID == id, var job = jobs[id], job.state == .running else { return nil }
-        job.progress = min(max(progress, 0), 100)
+        let clamped = min(max(progress, 0), 100)
+        if job.progress == clamped && job.stage == stage {
+            return job
+        }
+        job.progress = clamped
         job.stage = stage
         jobs[id] = job
+        onProgressChange(job)
         return job
+    }
+
+    func updateActiveProgress(_ progress: Int, stage: String? = nil) -> SupervisorJob? {
+        guard let activeID else { return nil }
+        return updateProgress(activeID, progress: progress, stage: stage)
     }
 
     func get(_ id: UUID) throws -> SupervisorJob? {
@@ -379,6 +393,7 @@ actor SupervisorJobs {
         }
         activeID = nil
         recoveryRequired = false
+        onProgressChange(nil)
     }
 
     func completeRestoreFinalizationIfHeld(_ id: UUID) throws {
@@ -432,7 +447,10 @@ actor SupervisorJobs {
         guard Self.valid(job) else { throw SupervisorJobError.invalidTransition }
         try save(job, recovering: recovering)
         jobs[id] = job
-        if !holdSlot { activeID = nil }
+        if !holdSlot {
+            activeID = nil
+            onProgressChange(nil)
+        }
         recoveryRequired = false
         report("Supervisor job \(id.uuidString.lowercased()) \(job.kind.rawValue) \(state.rawValue).")
         return job

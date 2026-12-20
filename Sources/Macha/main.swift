@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var logs: LogStore?
     private var launchError: String?
     private var displayedError: String?
+    private(set) var displayedStatusBarIcon: StatusBarIcon?
     init(logs: LogStore? = nil,
          defaults: UserDefaults = .standard,
          dataDirectory: URL? = nil,
@@ -55,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        item.button?.image = NSImage(systemSymbolName: "house", accessibilityDescription: "macHA")
+        updateStatusBarIcon(state: nil, installedApps: [], activeProgress: [])
         do {
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                       appropriateFor: nil, create: true)
@@ -81,6 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 )
             }
             supervisor.onCoreUpdateChange = { [weak self] _ in
+                self?.updateMenu()
+            }
+            supervisor.onProgressChange = { [weak self] _ in
                 self?.updateMenu()
             }
             supervisor.onDiscoveryWarning = { message in
@@ -146,7 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateMenu() {
         updateMenu(state: supervisor?.state, launchError: launchError,
                    logsAvailable: coreLogAvailable, installedApps: supervisor?.installedApps ?? [],
-                   coreUpdateAvailable: supervisor?.coreUpdateVersion != nil)
+                   coreUpdateAvailable: supervisor?.coreUpdateVersion != nil,
+                   activeProgress: supervisor?.activeProgress ?? [])
     }
 
     private var coreLogAvailable: Bool {
@@ -178,7 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func updateMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
-                    installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false) {
+                    installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false,
+                    activeProgress: [Double] = []) {
         if let menu = item.menu {
             updateMenu(menu, state: state, launchError: launchError,
                        logsAvailable: logsAvailable, installedApps: installedApps,
@@ -189,6 +195,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                  coreUpdateAvailable: coreUpdateAvailable)
         }
         item.button?.toolTip = tooltip(for: state)
+        updateStatusBarIcon(state: state, installedApps: installedApps, activeProgress: activeProgress)
+    }
+
+    func aggregatedProgress(for state: CoreState?,
+                            installedApps: [InstalledApp] = [],
+                            activeProgress: [Double] = []) -> Double? {
+        var values: [Double] = []
+        if case .downloading(_, let progress) = state, progress.isFinite {
+            values.append(min(max(progress, 0), 1))
+        }
+        for app in installedApps {
+            if let progress = app.progress, progress.isFinite {
+                values.append(min(max(progress, 0), 1))
+            }
+        }
+        for progress in activeProgress where progress.isFinite {
+            values.append(min(max(progress, 0), 1))
+        }
+        guard !values.isEmpty else { return nil }
+        return values.reduce(0, +) / Double(values.count)
+    }
+
+    func statusBarIcon(for state: CoreState?,
+                       installedApps: [InstalledApp] = [],
+                       activeProgress: [Double] = []) -> StatusBarIcon {
+        if let progress = aggregatedProgress(for: state, installedApps: installedApps,
+                                             activeProgress: activeProgress) {
+            return .progress(progress)
+        }
+        if case .running = state {
+            return .coreRunning
+        }
+        return .coreStopped
+    }
+
+    private func updateStatusBarIcon(state: CoreState?,
+                                     installedApps: [InstalledApp],
+                                     activeProgress: [Double]) {
+        let resolved = statusBarIcon(for: state, installedApps: installedApps,
+                                     activeProgress: activeProgress)
+        if resolved == displayedStatusBarIcon, item.button?.image != nil {
+            return
+        }
+        displayedStatusBarIcon = resolved
+        item.button?.image = resolved.image
     }
 
     func tooltip(for state: CoreState?) -> String {
@@ -238,6 +289,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func indicator(for app: InstalledApp) -> CoreStatusIndicator {
+        if let progress = app.progress, progress.isFinite {
+            return .downloading(min(max(progress, 0), 1))
+        }
         if app.updateAvailable {
             switch app.state {
             case .running, .stopped: return .attention
@@ -469,6 +523,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let logsItem = submenu.items[offset + 3]
         logsItem.representedObject = app.slug
         logsItem.isEnabled = appLogAvailable(for: app.slug)
+    }
+
+    enum StatusBarIcon: Equatable {
+        case coreStopped
+        case coreRunning
+        case progress(Double)
+
+        var image: NSImage? {
+            switch self {
+            case .coreStopped:
+                let image = NSImage(systemSymbolName: "house", accessibilityDescription: "macHA")
+                image?.isTemplate = true
+                return image
+            case .coreRunning:
+                let image = NSImage(systemSymbolName: "house.fill", accessibilityDescription: "macHA")
+                image?.isTemplate = true
+                return image
+            case .progress(let progress):
+                let clamped = min(max(progress, 0), 1)
+                let percent = Int((clamped * 100).rounded())
+                let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { bounds in
+                    let center = NSPoint(x: bounds.midX, y: bounds.midY)
+                    let outline = NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2))
+                    outline.lineWidth = 1.5
+                    NSColor.black.setStroke()
+                    outline.stroke()
+
+                    if clamped > 0 {
+                        let radius: CGFloat = 5
+                        let fill = NSBezierPath()
+                        if clamped >= 1 {
+                            fill.appendOval(in: bounds.insetBy(dx: 4, dy: 4))
+                        } else {
+                            fill.move(to: center)
+                            fill.appendArc(withCenter: center, radius: radius, startAngle: 90,
+                                           endAngle: 90 - 360 * clamped, clockwise: true)
+                            fill.close()
+                        }
+                        NSColor.black.setFill()
+                        fill.fill()
+                    }
+                    return true
+                }
+                image.isTemplate = true
+                image.accessibilityDescription = "macHA — \(percent)%"
+                return image
+            }
+        }
     }
 
     enum CoreStatusIndicator: Equatable {

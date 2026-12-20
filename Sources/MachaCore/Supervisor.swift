@@ -81,9 +81,17 @@ public final class Supervisor {
             }
         }
     }
+    public private(set) var activeProgress: [Double] = [] {
+        didSet {
+            if oldValue != activeProgress {
+                onProgressChange?(activeProgress)
+            }
+        }
+    }
     public var onChange: (@MainActor (CoreState) -> Void)?
     public var onAppsChange: (@MainActor ([InstalledApp]) -> Void)?
     public var onCoreUpdateChange: (@MainActor (String?) -> Void)?
+    public var onProgressChange: (@MainActor ([Double]) -> Void)?
     public var onDiscoveryWarning: (@MainActor (String) -> Void)?
     public var onActionError: (@MainActor (String) -> Void)?
     public var onAppActionError: (@MainActor (String) -> Void)?
@@ -211,6 +219,7 @@ public final class Supervisor {
             do {
                 try await runtime.stop()
                 installedApps = await runtime.installedApps()
+                activeProgress = []
                 state = .stopped
             } catch {
                 if quitting { operationFailure = error }
@@ -218,7 +227,10 @@ public final class Supervisor {
                     if case .stopping = state { state = previous }
                     onActionError?(error.localizedDescription)
                 }
-                else { state = .failed(error.localizedDescription) }
+                else {
+                    activeProgress = []
+                    state = .failed(error.localizedDescription)
+                }
             }
             operation = nil
         }
@@ -262,6 +274,7 @@ public final class Supervisor {
             let stopping = Task { try await runtime.stop() }
             try await waitForShutdown(stopping, until: deadline)
             if let operationFailure { throw operationFailure }
+            activeProgress = []
             state = .stopped
         } catch {
             quitting = false
@@ -322,8 +335,11 @@ public final class Supervisor {
                         self.installedApps = apps
                     case .coreUpdateAvailable(let version):
                         self.coreUpdateVersion = version
+                    case .operationProgress(let progress):
+                        self.activeProgress = progress
                     case .failed(let message):
                         self.generation = UUID()
+                        self.activeProgress = []
                         self.state = .failed(message)
                     case .discoveryWarning(let message):
                         self.record("Discovery warning: \(message)")
@@ -338,6 +354,7 @@ public final class Supervisor {
                 operationFailure = error
             }
             guard generation == current, !quitting else { return }
+            activeProgress = []
             state = .failed(error.localizedDescription)
         }
     }

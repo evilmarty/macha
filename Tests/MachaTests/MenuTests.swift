@@ -870,29 +870,40 @@ final class MenuTests: XCTestCase {
         )
         defer { controller.close() }
 
-        XCTAssertEqual(controller.wifiLocationStatusText, "Wi-Fi network names: Not allowed")
+        XCTAssertTrue(controller.isWiFiLocationBannerVisible)
+        XCTAssertEqual(controller.wifiLocationBannerTitle, "Location Services needed for Wi-Fi network names")
+        XCTAssertTrue(controller.wifiLocationBannerDescription.contains("Location Services"))
         XCTAssertTrue(controller.isWiFiLocationButtonVisible)
         XCTAssertEqual(controller.wifiLocationButtonTitle, "Grant Location Access…")
+
+        let contentView = try XCTUnwrap(controller.window?.contentView)
+        let mainStack = try XCTUnwrap(contentView.subviews.first as? NSStackView)
+        XCTAssertTrue(mainStack.arrangedSubviews.first is NSBox)
+        let heightWithBanner = contentView.frame.height
+
         controller.triggerWiFiLocationAction()
         XCTAssertEqual(requestCount, 1)
         XCTAssertEqual(openSettingsCount, 0)
 
         controller.updateWiFiLocationStatus(.authorized)
-        XCTAssertEqual(controller.wifiLocationStatusText, "Wi-Fi network names: Allowed")
+        XCTAssertFalse(controller.isWiFiLocationBannerVisible)
         XCTAssertFalse(controller.isWiFiLocationButtonVisible)
+        XCTAssertLessThan(contentView.frame.height, heightWithBanner)
         controller.triggerWiFiLocationAction()
         XCTAssertEqual(requestCount, 1)
         XCTAssertEqual(openSettingsCount, 0)
 
         controller.updateWiFiLocationStatus(.denied)
-        XCTAssertEqual(controller.wifiLocationStatusText, "Wi-Fi network names: Denied")
+        XCTAssertTrue(controller.isWiFiLocationBannerVisible)
+        XCTAssertEqual(controller.wifiLocationBannerTitle, "Location Services denied for Wi-Fi network names")
         XCTAssertTrue(controller.isWiFiLocationButtonVisible)
         XCTAssertEqual(controller.wifiLocationButtonTitle, "Open Location Settings…")
         controller.triggerWiFiLocationAction()
         XCTAssertEqual(openSettingsCount, 1)
 
         controller.updateWiFiLocationStatus(.restricted)
-        XCTAssertEqual(controller.wifiLocationStatusText, "Wi-Fi network names: Restricted")
+        XCTAssertTrue(controller.isWiFiLocationBannerVisible)
+        XCTAssertEqual(controller.wifiLocationBannerTitle, "Location Services restricted for Wi-Fi network names")
         XCTAssertTrue(controller.isWiFiLocationButtonVisible)
         XCTAssertEqual(controller.wifiLocationButtonTitle, "Open Location Settings…")
         controller.triggerWiFiLocationAction()

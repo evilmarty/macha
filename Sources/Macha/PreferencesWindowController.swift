@@ -65,7 +65,8 @@ final class PreferencesWindowController: NSWindowController {
     private let hostPowerDisclaimerLabel = NSTextField(
         wrappingLabelWithString: "Ensure macHA is configured to launch on boot (for example, in System Settings > General > Login Items). Otherwise, rebooting will make Home Assistant unavailable until you log in and open macHA manually."
     )
-    private let wifiLocationStatusLabel = NSTextField(labelWithString: "")
+    private let wifiLocationBanner = NSBox()
+    private let wifiLocationTitleLabel = NSTextField(wrappingLabelWithString: "")
     private let wifiLocationButton = NSButton(title: "", target: nil, action: nil)
     private let wifiLocationDescriptionLabel = NSTextField(
         wrappingLabelWithString: "macOS requires Location Services permission to expose Wi-Fi network names (SSIDs) to Home Assistant."
@@ -79,8 +80,10 @@ final class PreferencesWindowController: NSWindowController {
     var isRestartSpinnerVisible: Bool { !restartSpinner.isHidden }
     var isHostPowerControlEnabled: Bool { hostPowerCheckbox.state == .on }
     var hostPowerDisclaimerText: String { hostPowerDisclaimerLabel.stringValue }
-    var wifiLocationStatusText: String { wifiLocationStatusLabel.stringValue }
-    var isWiFiLocationButtonVisible: Bool { !wifiLocationButton.isHidden }
+    var isWiFiLocationBannerVisible: Bool { !wifiLocationBanner.isHidden }
+    var wifiLocationBannerTitle: String { wifiLocationTitleLabel.stringValue }
+    var wifiLocationBannerDescription: String { wifiLocationDescriptionLabel.stringValue }
+    var isWiFiLocationButtonVisible: Bool { !wifiLocationBanner.isHidden && !wifiLocationButton.isHidden }
     var wifiLocationButtonTitle: String { wifiLocationButton.title }
 
     private var pendingCoreRestart: Bool {
@@ -488,29 +491,52 @@ final class PreferencesWindowController: NSWindowController {
         hostStack.alignment = .leading
         hostStack.spacing = 4
 
-        let wifiSeparator = NSBox()
-        wifiSeparator.boxType = .separator
+        wifiLocationBanner.boxType = .custom
+        wifiLocationBanner.cornerRadius = 8
+        wifiLocationBanner.borderWidth = 1
+        wifiLocationBanner.fillColor = NSColor.systemOrange.withAlphaComponent(0.12)
+        wifiLocationBanner.borderColor = NSColor.systemOrange.withAlphaComponent(0.35)
+        wifiLocationBanner.contentViewMargins = .zero
 
-        wifiLocationStatusLabel.font = .systemFont(ofSize: 13)
-        wifiLocationStatusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let bannerIconConfig = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        let bannerIconView = NSImageView()
+        bannerIconView.image = NSImage(
+            systemSymbolName: "exclamationmark.triangle.fill",
+            accessibilityDescription: "Warning"
+        )?.withSymbolConfiguration(bannerIconConfig)
+        bannerIconView.contentTintColor = .systemOrange
+        bannerIconView.setContentHuggingPriority(.required, for: .horizontal)
+        bannerIconView.setContentHuggingPriority(.required, for: .vertical)
 
-        wifiLocationButton.target = self
-        wifiLocationButton.action = #selector(triggerWiFiLocationAction)
-        wifiLocationButton.controlSize = .regular
-        wifiLocationButton.setContentHuggingPriority(.required, for: .horizontal)
-
-        let wifiRow = NSStackView(views: [wifiLocationStatusLabel, wifiLocationButton])
-        wifiRow.orientation = .horizontal
-        wifiRow.alignment = .centerY
-        wifiRow.spacing = 8
+        wifiLocationTitleLabel.font = .boldSystemFont(ofSize: 12)
+        wifiLocationTitleLabel.textColor = .labelColor
+        wifiLocationTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         wifiLocationDescriptionLabel.font = .systemFont(ofSize: 11)
         wifiLocationDescriptionLabel.textColor = .secondaryLabelColor
+        wifiLocationDescriptionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let wifiStack = NSStackView(views: [wifiRow, wifiLocationDescriptionLabel])
-        wifiStack.orientation = .vertical
-        wifiStack.alignment = .leading
-        wifiStack.spacing = 4
+        wifiLocationButton.target = self
+        wifiLocationButton.action = #selector(triggerWiFiLocationAction)
+        wifiLocationButton.controlSize = .small
+        wifiLocationButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        let wifiBannerTextStack = NSStackView(views: [
+            wifiLocationTitleLabel,
+            wifiLocationDescriptionLabel,
+            wifiLocationButton
+        ])
+        wifiBannerTextStack.orientation = .vertical
+        wifiBannerTextStack.alignment = .leading
+        wifiBannerTextStack.spacing = 4
+        wifiBannerTextStack.setCustomSpacing(8, after: wifiLocationDescriptionLabel)
+
+        let wifiBannerRow = NSStackView(views: [bannerIconView, wifiBannerTextStack])
+        wifiBannerRow.orientation = .horizontal
+        wifiBannerRow.alignment = .top
+        wifiBannerRow.spacing = 10
+        wifiBannerRow.translatesAutoresizingMaskIntoConstraints = false
+        wifiLocationBanner.contentView?.addSubview(wifiBannerRow)
 
         let serialSeparator = NSBox()
         serialSeparator.boxType = .separator
@@ -589,6 +615,7 @@ final class PreferencesWindowController: NSWindowController {
         noticeStack.spacing = 8
 
         let mainStack = NSStackView(views: [
+            wifiLocationBanner,
             foldersHeaderStack,
             grid,
             errorLabel,
@@ -596,8 +623,6 @@ final class PreferencesWindowController: NSWindowController {
             serialStack,
             separator,
             hostStack,
-            wifiSeparator,
-            wifiStack,
             restartSeparator,
             noticeStack
         ])
@@ -607,11 +632,14 @@ final class PreferencesWindowController: NSWindowController {
         mainStack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(mainStack)
 
-        NSLayoutConstraint.activate([
+        var constraints: [NSLayoutConstraint] = [
             mainStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 20),
             mainStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
             mainStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
             mainStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20),
+            wifiLocationBanner.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            wifiLocationTitleLabel.widthAnchor.constraint(equalTo: wifiBannerTextStack.widthAnchor),
+            wifiLocationDescriptionLabel.widthAnchor.constraint(equalTo: wifiBannerTextStack.widthAnchor),
             foldersHeaderStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             foldersSubtitleLabel.widthAnchor.constraint(equalTo: foldersHeaderStack.widthAnchor),
             grid.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
@@ -626,10 +654,6 @@ final class PreferencesWindowController: NSWindowController {
                 constant: max(checkboxTitleInset, 18)
             ),
             hostPowerDisclaimerLabel.trailingAnchor.constraint(equalTo: disclaimerContainer.trailingAnchor),
-            wifiSeparator.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            wifiStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            wifiRow.widthAnchor.constraint(equalTo: wifiStack.widthAnchor),
-            wifiLocationDescriptionLabel.widthAnchor.constraint(equalTo: wifiStack.widthAnchor),
             serialSeparator.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             serialStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             serialHeaderRow.widthAnchor.constraint(equalTo: serialStack.widthAnchor),
@@ -641,26 +665,39 @@ final class PreferencesWindowController: NSWindowController {
             restartNoticeLabel.widthAnchor.constraint(equalTo: noticeStack.widthAnchor),
             restartSpinner.leadingAnchor.constraint(equalTo: restartButton.leadingAnchor, constant: 10),
             restartSpinner.centerYAnchor.constraint(equalTo: restartButton.centerYAnchor)
-        ])
+        ]
+        if let bannerContentView = wifiLocationBanner.contentView {
+            constraints.append(contentsOf: [
+                wifiBannerRow.topAnchor.constraint(equalTo: bannerContentView.topAnchor, constant: 10),
+                wifiBannerRow.bottomAnchor.constraint(equalTo: bannerContentView.bottomAnchor, constant: -10),
+                wifiBannerRow.leadingAnchor.constraint(equalTo: bannerContentView.leadingAnchor, constant: 12),
+                wifiBannerRow.trailingAnchor.constraint(equalTo: bannerContentView.trailingAnchor, constant: -12)
+            ])
+        }
+        NSLayoutConstraint.activate(constraints)
     }
 
     private func refreshUI() {
         hostPowerCheckbox.state = allowHostPowerControl ? .on : .off
         switch wifiLocationStatus {
         case .notDetermined:
-            wifiLocationStatusLabel.stringValue = "Wi-Fi network names: Not allowed"
+            wifiLocationBanner.isHidden = false
+            wifiLocationTitleLabel.stringValue = "Location Services needed for Wi-Fi network names"
             wifiLocationButton.title = "Grant Location Access…"
             wifiLocationButton.isHidden = false
         case .authorized:
-            wifiLocationStatusLabel.stringValue = "Wi-Fi network names: Allowed"
+            wifiLocationBanner.isHidden = true
+            wifiLocationTitleLabel.stringValue = ""
             wifiLocationButton.title = ""
             wifiLocationButton.isHidden = true
         case .denied:
-            wifiLocationStatusLabel.stringValue = "Wi-Fi network names: Denied"
+            wifiLocationBanner.isHidden = false
+            wifiLocationTitleLabel.stringValue = "Location Services denied for Wi-Fi network names"
             wifiLocationButton.title = "Open Location Settings…"
             wifiLocationButton.isHidden = false
         case .restricted:
-            wifiLocationStatusLabel.stringValue = "Wi-Fi network names: Restricted"
+            wifiLocationBanner.isHidden = false
+            wifiLocationTitleLabel.stringValue = "Location Services restricted for Wi-Fi network names"
             wifiLocationButton.title = "Open Location Settings…"
             wifiLocationButton.isHidden = false
         }

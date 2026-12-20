@@ -87,7 +87,8 @@ Open **Preferences…** from the macHA menu bar icon to configure:
 - **Folders**: Map `/media`, `/share`, and `/backup` to custom host directories (or reset to defaults under `~/Library/Application Support/macha/`). Custom folders must be real directories owned by your user without group/world write permissions (`700` for `/ssl`). Changes require restarting Core or affected apps.
 - **Serial Ports**: Choose a baud rate for detected macOS `/dev/cu.*` serial devices to bridge them into `uart`-enabled apps, or leave them **Disabled**. Changes require restarting affected apps.
 - **Host power control**: Optionally allow Home Assistant to reboot and shut down your Mac (`/host/reboot` and `/host/shutdown`). If enabled, configure macHA to launch on boot (for example, in Login Items) so Home Assistant remains available after a reboot.
-- **Wi-Fi network names**: Grant macOS Location Services permission to expose Wi-Fi SSIDs to Home Assistant.
+
+If macOS Location Services permission has not been granted, a banner at the top of Preferences prompts you to allow access so Wi-Fi network names (SSIDs) can be exposed to Home Assistant. Once granted, the banner disappears.
 
 #### Advanced (`defaults`)
 

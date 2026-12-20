@@ -1,5 +1,37 @@
+import CoreFoundation
+import CoreServices
 import Darwin
 import Foundation
+
+enum HostPowerAction: String, Sendable {
+    case reboot
+    case shutdown
+}
+
+enum HostPowerError: LocalizedError, Sendable {
+    case appleEventFailed(HostPowerAction, OSStatus)
+
+    var errorDescription: String? {
+        switch self {
+        case .appleEventFailed(let action, let status):
+            "macOS rejected the host \(action.rawValue) request (OSStatus \(status))."
+        }
+    }
+}
+
+private actor PowerActionGate {
+    private var inProgress = false
+
+    func begin() -> Bool {
+        guard !inProgress else { return false }
+        inProgress = true
+        return true
+    }
+
+    func finish() {
+        inProgress = false
+    }
+}
 
 struct SupervisorHostEndpoint: Sendable {
     static let defaultIdentifier = "macha"
@@ -7,15 +39,69 @@ struct SupervisorHostEndpoint: Sendable {
     private let logs: SupervisorLogEndpoint
     private let bootID: @Sendable () -> String
     private let hostname: @Sendable () -> String
+    private let isPowerControlEnabled: @Sendable () async -> Bool
+    private let performPowerAction: (@Sendable (HostPowerAction) async throws -> Void)?
+    private let powerGate = PowerActionGate()
 
     init(
         logs: SupervisorLogEndpoint,
         bootID: @escaping @Sendable () -> String = SupervisorHostEndpoint.currentBootID,
-        hostname: @escaping @Sendable () -> String = { Host.current().localizedName ?? "macha" }
+        hostname: @escaping @Sendable () -> String = { Host.current().localizedName ?? "macha" },
+        isPowerControlEnabled: @escaping @Sendable () async -> Bool = { false },
+        performPowerAction: (@Sendable (HostPowerAction) async throws -> Void)? = nil
     ) {
         self.logs = logs
         self.bootID = bootID
         self.hostname = hostname
+        self.isPowerControlEnabled = isPowerControlEnabled
+        self.performPowerAction = performPowerAction
+    }
+
+    static func sendLoginWindowPowerEvent(_ action: HostPowerAction) throws {
+        let bundleID = "com.apple.loginwindow"
+        var target = AEAddressDesc()
+        let targetStatus = bundleID.utf8CString.withUnsafeBufferPointer { buffer in
+            AECreateDesc(
+                DescType(typeApplicationBundleID),
+                buffer.baseAddress,
+                max(0, buffer.count - 1),
+                &target
+            )
+        }
+        guard targetStatus == noErr else {
+            throw HostPowerError.appleEventFailed(action, OSStatus(targetStatus))
+        }
+        defer { AEDisposeDesc(&target) }
+
+        let eventID: AEEventID = switch action {
+        case .reboot: AEEventID(kAERestart)
+        case .shutdown: AEEventID(kAEShutDown)
+        }
+        var event = AppleEvent()
+        let createStatus = AECreateAppleEvent(
+            AEEventClass(kCoreEventClass),
+            eventID,
+            &target,
+            AEReturnID(kAutoGenerateReturnID),
+            AETransactionID(kAnyTransactionID),
+            &event
+        )
+        guard createStatus == noErr else {
+            throw HostPowerError.appleEventFailed(action, OSStatus(createStatus))
+        }
+        defer { AEDisposeDesc(&event) }
+
+        var reply = AppleEvent()
+        let sendStatus = AESendMessage(
+            &event,
+            &reply,
+            AESendMode(kAENoReply),
+            Int(kAEDefaultTimeout)
+        )
+        if sendStatus != noErr {
+            throw HostPowerError.appleEventFailed(action, sendStatus)
+        }
+        AEDisposeDesc(&reply)
     }
 
     static func currentBootID() -> String {
@@ -64,11 +150,9 @@ struct SupervisorHostEndpoint: Sendable {
             guard validEmptyBody(request.body) else { return .error(400, "Invalid host reload request") }
             return json(["result": "ok", "data": [:] as [String: Any]])
         case ["host", "reboot"]:
-            guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            return .error(400, "Host reboot is not supported in macha")
+            return await handlePowerAction(.reboot, request: request)
         case ["host", "shutdown"]:
-            guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            return .error(400, "Host shutdown is not supported in macha")
+            return await handlePowerAction(.shutdown, request: request)
         case ["host", "services"]:
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
             guard validEmptyBody(request.body) else { return .error(400, "Invalid host services request") }
@@ -164,6 +248,41 @@ struct SupervisorHostEndpoint: Sendable {
             }
         }
         return json(["result": "ok", "data": [:] as [String: Any]])
+    }
+
+    private func handlePowerAction(_ action: HostPowerAction, request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+        guard request.method == "POST" else { return .error(405, "Method not allowed") }
+        guard validPowerActionBody(request.body) else {
+            return .error(400, "Invalid host \(action.rawValue) request")
+        }
+        guard await isPowerControlEnabled(), let performPowerAction else {
+            return .error(400, "Host \(action.rawValue) is disabled in macha Preferences")
+        }
+        guard await powerGate.begin() else {
+            return .error(400, "A host power action is already in progress")
+        }
+        let gate = powerGate
+        Task {
+            do {
+                try await performPowerAction(action)
+            } catch {
+                await gate.finish()
+                NSLog("macha: host %@ failed: %@", action.rawValue, error.localizedDescription)
+            }
+        }
+        return json(["result": "ok", "data": [:] as [String: Any]])
+    }
+
+    private func validPowerActionBody(_ body: Data) -> Bool {
+        if body.isEmpty { return true }
+        guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
+        guard Set(object.keys).isSubset(of: ["force"]) else { return false }
+        if let force = object["force"] {
+            guard let number = force as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                return false
+            }
+        }
+        return true
     }
 
     private func validEmptyBody(_ body: Data) -> Bool {

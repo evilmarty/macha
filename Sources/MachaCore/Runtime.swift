@@ -131,6 +131,7 @@ public actor MachaRuntime: SupervisorRuntime {
     private let hostPortOverride: UInt16?
     private let preferences: MachaPreferences?
     private var sharedFolderOrigins: SharedFolderOrigins
+    private var allowHostPowerControl: Bool
     public nonisolated let logs: LogStore
     private nonisolated let coreLog: SupervisorLog
     public nonisolated let supervisorLog: SupervisorLog
@@ -169,6 +170,7 @@ public actor MachaRuntime: SupervisorRuntime {
         self.hostPortOverride = hostPortOverride
         self.preferences = preferences
         self.sharedFolderOrigins = preferences?.sharedFolderOrigins ?? .default
+        self.allowHostPowerControl = preferences?.allowHostPowerControl ?? false
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent("macha.lock").path, O_CREAT | O_RDWR, 0o600)
@@ -207,6 +209,10 @@ public actor MachaRuntime: SupervisorRuntime {
 
     public func updateSharedFolderOrigins(_ origins: SharedFolderOrigins) {
         sharedFolderOrigins = origins
+    }
+
+    public func updateAllowHostPowerControl(_ allow: Bool) {
+        allowHostPowerControl = allow
     }
 
     public func start(report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String] {
@@ -297,6 +303,13 @@ public actor MachaRuntime: SupervisorRuntime {
                     logGenerations: preferences?.logGenerations ?? 3,
                     sharedFolderOrigins: { [weak self] in
                         await self?.sharedFolderOrigins ?? .default
+                    },
+                    isHostPowerControlEnabled: { [weak self] in
+                        await self?.allowHostPowerControl ?? false
+                    },
+                    performHostPowerAction: { [weak self] action in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        try await self.performHostPowerAction(action)
                     },
                     core: { [weak self] in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
@@ -603,7 +616,23 @@ public actor MachaRuntime: SupervisorRuntime {
                      architecture: "aarch64", port: 8123, ssl: false, diskFree: free / gib,
                      diskTotal: total / gib, diskUsed: (total - free) / gib,
                      healthy: cleanupFailure == nil, internetAvailable: false,
-                     addons: summary.addons, addonsRepositories: summary.repositories)
+                     addons: summary.addons, addonsRepositories: summary.repositories,
+                     features: allowHostPowerControl ? ["reboot", "shutdown"] : [])
+    }
+
+    private func performHostPowerAction(_ action: HostPowerAction) async throws {
+        do { try supervisorLog.record("Host \(action.rawValue) requested by Home Assistant") }
+        catch { NSLog("macha: unable to write host power log") }
+        try? await Task.sleep(for: .milliseconds(250))
+        do {
+            try await stop()
+            try SupervisorHostEndpoint.sendLoginWindowPowerEvent(action)
+        } catch {
+            do { try supervisorLog.record("Host \(action.rawValue) failed: \(error.localizedDescription)") }
+            catch { NSLog("macha: unable to write host power failure log") }
+            reportEvent?(.failed(error.localizedDescription))
+            throw error
+        }
     }
 
     private func notifyCore(_ job: SupervisorJob, image: Image) async throws {

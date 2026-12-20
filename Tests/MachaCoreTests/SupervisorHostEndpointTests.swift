@@ -103,6 +103,83 @@ final class SupervisorHostEndpointTests: XCTestCase {
         XCTAssertEqual(disksRes.status, 400)
     }
 
+    func testHostPowerControlWhenEnabledAndDisabled() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        actor Recorder {
+            var enabled = false
+            var shouldFail = false
+            var actions: [HostPowerAction] = []
+            func setEnabled(_ value: Bool) { enabled = value }
+            func setShouldFail(_ value: Bool) { shouldFail = value }
+            func isEnabled() -> Bool { enabled }
+            func record(_ action: HostPowerAction) throws {
+                actions.append(action)
+                if shouldFail {
+                    throw HostPowerError.appleEventFailed(action, -1743)
+                }
+            }
+            func recorded() -> [HostPowerAction] { actions }
+        }
+
+        let log = try SupervisorLog(directory: dir)
+        let recorder = Recorder()
+        let endpoint = SupervisorHostEndpoint(
+            logs: SupervisorLogEndpoint(log: log),
+            bootID: { "bootid123" },
+            hostname: { "mac-mini" },
+            isPowerControlEnabled: { await recorder.isEnabled() },
+            performPowerAction: { action in
+                try await recorder.record(action)
+            }
+        )
+
+        // Disabled by default
+        let disabledReboot = await endpoint.response(to: .init(method: "POST", target: "/host/reboot", range: nil, body: Data()))
+        XCTAssertEqual(disabledReboot.status, 400)
+        let disabledShutdown = await endpoint.response(to: .init(method: "POST", target: "/host/shutdown", range: nil, body: Data()))
+        XCTAssertEqual(disabledShutdown.status, 400)
+
+        // Enable power control
+        await recorder.setEnabled(true)
+
+        // Reject wrong method and invalid body
+        let getReboot = await endpoint.response(to: .init(method: "GET", target: "/host/reboot", range: nil, body: Data()))
+        XCTAssertEqual(getReboot.status, 405)
+        let badBody = try JSONSerialization.data(withJSONObject: ["force": "yes"])
+        let invalidReboot = await endpoint.response(to: .init(method: "POST", target: "/host/reboot", range: nil, body: badBody))
+        XCTAssertEqual(invalidReboot.status, 400)
+        let unknownKeyBody = try JSONSerialization.data(withJSONObject: ["delay": 5])
+        let unknownKeyShutdown = await endpoint.response(to: .init(method: "POST", target: "/host/shutdown", range: nil, body: unknownKeyBody))
+        XCTAssertEqual(unknownKeyShutdown.status, 400)
+
+        // Failed power action releases the gate so a subsequent request can proceed
+        await recorder.setShouldFail(true)
+        let forceBody = try JSONSerialization.data(withJSONObject: ["force": true])
+        let failedReboot = await endpoint.response(to: .init(method: "POST", target: "/host/reboot", range: nil, body: forceBody))
+        XCTAssertEqual(failedReboot.status, 200)
+        for _ in 0..<50 {
+            if await recorder.recorded().count == 1 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        await recorder.setShouldFail(false)
+
+        // Successful shutdown triggers handler and blocks duplicate power requests
+        let shutdownRes = await endpoint.response(to: .init(method: "POST", target: "/host/shutdown", range: nil, body: Data()))
+        XCTAssertEqual(shutdownRes.status, 200)
+        for _ in 0..<50 {
+            if await recorder.recorded().count == 2 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let recorded = await recorder.recorded()
+        XCTAssertEqual(recorded, [.reboot, .shutdown])
+
+        let duplicate = await endpoint.response(to: .init(method: "POST", target: "/host/reboot", range: nil, body: Data()))
+        XCTAssertEqual(duplicate.status, 400)
+    }
+
     func testRouterPreservesHostInfoAndDispatchesOtherHostRoutes() async throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

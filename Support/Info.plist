@@ -22,6 +22,8 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>macha sends system events to reboot or shut down your Mac when requested by Home Assistant.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>macha makes Home Assistant accessible on your local network.</string>
 </dict>

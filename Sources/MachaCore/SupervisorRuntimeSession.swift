@@ -58,6 +58,8 @@ actor SupervisorRuntimeSession {
         log: SupervisorLog, coreLog: SupervisorLog? = nil, status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
         logMaxBytes: UInt64 = 1_048_576, logGenerations: Int = 3,
         sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)? = nil,
+        isHostPowerControlEnabled: @escaping @Sendable () async -> Bool = { false },
+        performHostPowerAction: (@Sendable (HostPowerAction) async throws -> Void)? = nil,
         core: @escaping @Sendable () async throws -> LinuxContainer,
         store: ImageStore, image: Image, snapshots: SnapshotManager, kernel: Kernel, initfs: Mount,
         limits: SupervisorBackupService.Limits, output: any Writer, errors: any Writer,
@@ -123,7 +125,11 @@ actor SupervisorRuntimeSession {
             let resolution = SupervisorResolutionEndpoint(directory: directory)
             let security = SupervisorSecurityEndpoint(directory: directory)
             let time = SupervisorTimeEndpoint(status: status)
-            let host = SupervisorHostEndpoint(logs: SupervisorLogEndpoint(log: log))
+            let host = SupervisorHostEndpoint(
+                logs: SupervisorLogEndpoint(log: log),
+                isPowerControlEnabled: isHostPowerControlEnabled,
+                performPowerAction: performHostPowerAction
+            )
             let network = SupervisorNetworkEndpoint(status: status)
             let hardware = SupervisorHardwareEndpoint()
             let platformPlugins = SupervisorPlatformPluginsEndpoint()

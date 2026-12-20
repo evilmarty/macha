@@ -21,9 +21,11 @@ final class PreferencesWindowController: NSWindowController {
     private let defaults: UserDefaults
     private let chooseFolder: (SharedFolder, URL) -> URL?
     private let onOriginsChange: (SharedFolderOrigins) -> Void
+    private let onAllowHostPowerControlChange: (Bool) -> Void
     private let onRestart: (_ restartCore: Bool, _ appSlugs: [String]) -> Void
 
     private(set) var origins: SharedFolderOrigins
+    private(set) var allowHostPowerControl: Bool
     private(set) var validationError: String?
     private var coreState: CoreState?
     private var installedApps: [InstalledApp] = []
@@ -37,9 +39,19 @@ final class PreferencesWindowController: NSWindowController {
 
     private var rows: [SharedFolder: FolderRow] = [:]
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
+    private let restartSeparator = NSBox()
+    private let noticeStack = NSStackView()
     private let restartNoticeLabel = NSTextField(wrappingLabelWithString: "")
     private let restartButton = NSButton(title: "Restart", target: nil, action: nil)
     private let restartSpinner = NSProgressIndicator()
+    private let hostPowerCheckbox = NSButton(
+        checkboxWithTitle: "Allow Home Assistant to reboot and shut down this Mac",
+        target: nil,
+        action: nil
+    )
+    private let hostPowerDisclaimerLabel = NSTextField(
+        wrappingLabelWithString: "Ensure macHA is configured to launch on boot (for example, in System Settings > General > Login Items). Otherwise, rebooting will make Home Assistant unavailable until you log in and open macHA manually."
+    )
 
     var restartNoticeText: String { restartNoticeLabel.stringValue }
     var isRestartNoticeVisible: Bool { !restartNoticeLabel.isHidden }
@@ -47,6 +59,8 @@ final class PreferencesWindowController: NSWindowController {
     var canRestartAffected: Bool { !restartButton.isHidden && restartButton.isEnabled }
     var restartButtonTitle: String { restartButton.title }
     var isRestartSpinnerVisible: Bool { !restartSpinner.isHidden }
+    var isHostPowerControlEnabled: Bool { hostPowerCheckbox.state == .on }
+    var hostPowerDisclaimerText: String { hostPowerDisclaimerLabel.stringValue }
 
     private var pendingCoreRestart: Bool {
         guard !restartingCore, case .running = coreState, let baseline = coreRunningOrigins else {
@@ -80,15 +94,18 @@ final class PreferencesWindowController: NSWindowController {
         dataDirectory: URL,
         defaults: UserDefaults = .standard,
         initialOrigins: SharedFolderOrigins,
+        initialAllowHostPowerControl: Bool = false,
         coreState: CoreState? = nil,
         installedApps: [InstalledApp] = [],
         chooseFolder: ((SharedFolder, URL) -> URL?)? = nil,
         onOriginsChange: @escaping (SharedFolderOrigins) -> Void,
+        onAllowHostPowerControlChange: @escaping (Bool) -> Void = { _ in },
         onRestart: @escaping (_ restartCore: Bool, _ appSlugs: [String]) -> Void
     ) {
         self.dataDirectory = dataDirectory
         self.defaults = defaults
         self.origins = initialOrigins
+        self.allowHostPowerControl = initialAllowHostPowerControl
         self.coreState = coreState
         self.installedApps = installedApps
         if case .running = coreState {
@@ -99,6 +116,7 @@ final class PreferencesWindowController: NSWindowController {
         }
         self.chooseFolder = chooseFolder ?? Self.presentOpenPanel
         self.onOriginsChange = onOriginsChange
+        self.onAllowHostPowerControlChange = onAllowHostPowerControlChange
         self.onRestart = onRestart
 
         let window = NSWindow(
@@ -236,6 +254,14 @@ final class PreferencesWindowController: NSWindowController {
         persistAndNotify(changed: [folder])
     }
 
+    func setAllowHostPowerControl(_ allow: Bool) {
+        guard allowHostPowerControl != allow else { return }
+        allowHostPowerControl = allow
+        MachaPreferences.saveAllowHostPowerControl(allow, to: defaults)
+        onAllowHostPowerControlChange(allow)
+        refreshUI()
+    }
+
     private func persistAndNotify(changed: Set<SharedFolder>) {
         MachaPreferences.saveSharedFolderOrigins(origins, to: defaults)
         hasChangedFolders = true
@@ -248,6 +274,17 @@ final class PreferencesWindowController: NSWindowController {
 
         let titleLabel = NSTextField(labelWithString: "Folders")
         titleLabel.font = .boldSystemFont(ofSize: 13)
+
+        let foldersSubtitleLabel = NSTextField(
+            wrappingLabelWithString: "Changes to folders take effect after restarting Core or affected apps."
+        )
+        foldersSubtitleLabel.font = .systemFont(ofSize: 11)
+        foldersSubtitleLabel.textColor = .secondaryLabelColor
+
+        let foldersHeaderStack = NSStackView(views: [titleLabel, foldersSubtitleLabel])
+        foldersHeaderStack.orientation = .vertical
+        foldersHeaderStack.alignment = .leading
+        foldersHeaderStack.spacing = 4
 
         let grid = NSGridView(views: Self.displayedFolders.enumerated().map { index, folder in
             let nameLabel = NSTextField(labelWithString: "\(folder.displayName):")
@@ -274,6 +311,30 @@ final class PreferencesWindowController: NSWindowController {
         errorLabel.textColor = .systemRed
         errorLabel.isHidden = true
 
+        let separator = NSBox()
+        separator.boxType = .separator
+
+        hostPowerCheckbox.target = self
+        hostPowerCheckbox.action = #selector(hostPowerControlChanged(_:))
+
+        hostPowerDisclaimerLabel.font = .systemFont(ofSize: 11)
+        hostPowerDisclaimerLabel.textColor = .secondaryLabelColor
+        hostPowerDisclaimerLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let checkboxTitleInset = hostPowerCheckbox.cell?.titleRect(
+            forBounds: NSRect(origin: .zero, size: hostPowerCheckbox.fittingSize)
+        ).minX ?? 20
+        let disclaimerContainer = NSView()
+        disclaimerContainer.translatesAutoresizingMaskIntoConstraints = false
+        disclaimerContainer.addSubview(hostPowerDisclaimerLabel)
+
+        let hostStack = NSStackView(views: [hostPowerCheckbox, disclaimerContainer])
+        hostStack.orientation = .vertical
+        hostStack.alignment = .leading
+        hostStack.spacing = 4
+
+        restartSeparator.boxType = .separator
+
         restartNoticeLabel.font = .systemFont(ofSize: 11)
         restartNoticeLabel.textColor = .secondaryLabelColor
 
@@ -291,19 +352,18 @@ final class PreferencesWindowController: NSWindowController {
         restartSpinner.translatesAutoresizingMaskIntoConstraints = false
         restartButton.addSubview(restartSpinner)
 
-        let noticeStack = NSStackView(views: [restartButton, restartNoticeLabel])
+        noticeStack.setViews([restartButton, restartNoticeLabel], in: .leading)
         noticeStack.orientation = .vertical
         noticeStack.alignment = .leading
         noticeStack.spacing = 8
 
-        let separator = NSBox()
-        separator.boxType = .separator
-
         let mainStack = NSStackView(views: [
-            titleLabel,
+            foldersHeaderStack,
             grid,
             errorLabel,
             separator,
+            hostStack,
+            restartSeparator,
             noticeStack
         ])
         mainStack.orientation = .vertical
@@ -317,9 +377,21 @@ final class PreferencesWindowController: NSWindowController {
             mainStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
             mainStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
             mainStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20),
+            foldersHeaderStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            foldersSubtitleLabel.widthAnchor.constraint(equalTo: foldersHeaderStack.widthAnchor),
             grid.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             errorLabel.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             separator.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            hostStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            disclaimerContainer.widthAnchor.constraint(equalTo: hostStack.widthAnchor),
+            hostPowerDisclaimerLabel.topAnchor.constraint(equalTo: disclaimerContainer.topAnchor),
+            hostPowerDisclaimerLabel.bottomAnchor.constraint(equalTo: disclaimerContainer.bottomAnchor),
+            hostPowerDisclaimerLabel.leadingAnchor.constraint(
+                equalTo: disclaimerContainer.leadingAnchor,
+                constant: max(checkboxTitleInset, 18)
+            ),
+            hostPowerDisclaimerLabel.trailingAnchor.constraint(equalTo: disclaimerContainer.trailingAnchor),
+            restartSeparator.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             noticeStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             restartButton.widthAnchor.constraint(equalTo: noticeStack.widthAnchor),
             restartNoticeLabel.widthAnchor.constraint(equalTo: noticeStack.widthAnchor),
@@ -329,6 +401,7 @@ final class PreferencesWindowController: NSWindowController {
     }
 
     private func refreshUI() {
+        hostPowerCheckbox.state = allowHostPowerControl ? .on : .off
         for folder in Self.displayedFolders {
             guard let row = rows[folder] else { continue }
             rebuildPopUp(row.popUpButton, for: folder)
@@ -348,6 +421,8 @@ final class PreferencesWindowController: NSWindowController {
         let isRestarting = restartingCore || !restartingApps.isEmpty
 
         if needsCore || needsApps {
+            restartSeparator.isHidden = false
+            noticeStack.isHidden = false
             restartButton.isHidden = false
             restartButton.isEnabled = true
             restartSpinner.stopAnimation(nil)
@@ -372,6 +447,8 @@ final class PreferencesWindowController: NSWindowController {
                     "Restart affected apps for updated folder mappings to take effect."
             }
         } else if isRestarting {
+            restartSeparator.isHidden = false
+            noticeStack.isHidden = false
             restartButton.isHidden = false
             restartButton.isEnabled = false
             restartButton.title = "Restarting…"
@@ -384,15 +461,19 @@ final class PreferencesWindowController: NSWindowController {
             restartButton.isEnabled = false
             restartSpinner.stopAnimation(nil)
             restartSpinner.isHidden = true
-            restartNoticeLabel.isHidden = false
             if hasChangedFolders {
+                restartSeparator.isHidden = false
+                noticeStack.isHidden = false
+                restartNoticeLabel.isHidden = false
                 restartNoticeLabel.stringValue =
                     "Updated folder mappings will take effect the next time Core or an app starts."
+                restartNoticeLabel.textColor = .secondaryLabelColor
             } else {
-                restartNoticeLabel.stringValue =
-                    "Changes to folders take effect after restarting Core or affected apps."
+                restartSeparator.isHidden = true
+                noticeStack.isHidden = true
+                restartNoticeLabel.stringValue = ""
+                restartNoticeLabel.isHidden = true
             }
-            restartNoticeLabel.textColor = .secondaryLabelColor
         }
 
         if let window, let contentView = window.contentView {
@@ -479,6 +560,10 @@ final class PreferencesWindowController: NSWindowController {
                 refreshUI()
             }
         }
+    }
+
+    @objc private func hostPowerControlChanged(_ sender: NSButton) {
+        setAllowHostPowerControl(sender.state == .on)
     }
 
     @objc func restartAffected() {

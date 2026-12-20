@@ -22,6 +22,7 @@ actor SupervisorStatusEndpoint {
         let internetAvailable: Bool
         let addons: [SupervisorAppsEndpoint.Summary.Addon]
         let addonsRepositories: [SupervisorAppsEndpoint.Summary.Repository]
+        let features: [String]
 
         init(supervisorVersion: String, coreVersion: String, image: String,
              guestAddress: String, gateway: String, subnet: String,
@@ -29,7 +30,8 @@ actor SupervisorStatusEndpoint {
              port: Int, ssl: Bool, diskFree: Double, diskTotal: Double,
              diskUsed: Double, healthy: Bool, internetAvailable: Bool,
              addons: [SupervisorAppsEndpoint.Summary.Addon] = [],
-             addonsRepositories: [SupervisorAppsEndpoint.Summary.Repository] = []) {
+             addonsRepositories: [SupervisorAppsEndpoint.Summary.Repository] = [],
+             features: [String] = []) {
             self.supervisorVersion = supervisorVersion
             self.coreVersion = coreVersion
             self.image = image
@@ -48,6 +50,7 @@ actor SupervisorStatusEndpoint {
             self.internetAvailable = internetAvailable
             self.addons = addons
             self.addonsRepositories = addonsRepositories
+            self.features = features
         }
     }
 
@@ -263,7 +266,7 @@ actor SupervisorStatusEndpoint {
                 data = [
                     "supervisor": facts.supervisorVersion, "homeassistant": facts.coreVersion,
                     "hassos": null, "docker": "not installed", "hostname": facts.hostname,
-                    "operating_system": facts.operatingSystem, "features": [String](),
+                    "operating_system": facts.operatingSystem, "features": facts.features,
                     "machine": null, "machine_id": null, "arch": facts.architecture,
                     "state": "running", "supported_arch": [facts.architecture],
                     "supported": false, "channel": channel, "logging": logging, "timezone": timezone
@@ -321,7 +324,7 @@ actor SupervisorStatusEndpoint {
                     "agent_version": null, "apparmor_version": null, "chassis": null,
                     "virtualization": "Apple Virtualization", "cpe": null, "deployment": null,
                     "disk_free": facts.diskFree, "disk_total": facts.diskTotal, "disk_used": facts.diskUsed,
-                    "disk_life_time": null, "features": [String](), "hostname": facts.hostname,
+                    "disk_life_time": null, "features": facts.features, "hostname": facts.hostname,
                     "llmnr_hostname": null, "kernel": null, "operating_system": facts.operatingSystem,
                     "timezone": timezone,
                     "dt_utc": SupervisorTimeEndpoint.formatISO8601(now(), timeZone: .gmt),

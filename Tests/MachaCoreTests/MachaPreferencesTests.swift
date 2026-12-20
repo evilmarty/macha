@@ -9,15 +9,18 @@ final class MachaPreferencesTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let initial = try MachaPreferences(defaults: defaults)
         XCTAssertTrue(initial.startCoreAutomatically)
+        XCTAssertFalse(initial.allowHostPowerControl)
         XCTAssertEqual(initial.logMaxBytes, 1_048_576)
         XCTAssertEqual(initial.logGenerations, 3)
         XCTAssertNil(defaults.object(forKey: "AppRepositories"))
         XCTAssertNil(defaults.object(forKey: "CoreImage"))
         defaults.set(false, forKey: "StartCoreAutomatically")
+        MachaPreferences.saveAllowHostPowerControl(true, to: defaults)
         defaults.set(4096, forKey: "LogMaxBytes")
         defaults.set(5, forKey: "LogGenerations")
         let configured = try MachaPreferences(defaults: defaults)
         XCTAssertFalse(configured.startCoreAutomatically)
+        XCTAssertTrue(configured.allowHostPowerControl)
         XCTAssertEqual(configured.logMaxBytes, 4096)
         XCTAssertEqual(configured.logGenerations, 5)
     }
@@ -31,6 +34,9 @@ final class MachaPreferencesTests: XCTestCase {
             XCTAssertThrowsError(try MachaPreferences(defaults: defaults))
             defaults.removeObject(forKey: key)
         }
+        defaults.set("yes", forKey: MachaPreferences.allowHostPowerControlKey)
+        XCTAssertThrowsError(try MachaPreferences(defaults: defaults))
+        defaults.removeObject(forKey: MachaPreferences.allowHostPowerControlKey)
         defaults.set(67_108_864, forKey: "LogMaxBytes")
         XCTAssertThrowsError(try MachaPreferences(defaults: defaults))
     }

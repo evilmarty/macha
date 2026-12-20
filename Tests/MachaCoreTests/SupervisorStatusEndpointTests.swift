@@ -11,6 +11,9 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         XCTAssertEqual(root["docker"] as? String, "not installed")
         XCTAssertEqual(root["supported"] as? Bool, false)
         XCTAssertEqual(root["hostname"] as? String, "test-host")
+        XCTAssertEqual(root["features"] as? [String], [])
+        let host = try await data(endpoint, "/host/info")
+        XCTAssertEqual(host["features"] as? [String], [])
         let core = try await data(endpoint, "/core/info")
         XCTAssertEqual(core["ip_address"] as? String, "192.0.2.2")
         XCTAssertEqual(core["port"] as? Int, 9999)
@@ -28,6 +31,22 @@ final class SupervisorStatusEndpointTests: XCTestCase {
             SupervisorStatusEndpoint.hostOperatingSystemString(.init(majorVersion: 15, minorVersion: 3, patchVersion: 1)),
             "macOS 15.3.1"
         )
+    }
+
+    func testStatusReportsHostPowerFeaturesWhenEnabled() async throws {
+        let factsWithPower = SupervisorStatusEndpoint.Facts(
+            supervisorVersion: "0.1.0", coreVersion: "2026.12.2", image: "example/core",
+            guestAddress: "192.0.2.2", gateway: "192.0.2.1", subnet: "192.0.2.0/24",
+            hostname: "test-host", operatingSystem: "macOS 26.2", architecture: "aarch64",
+            port: 9999, ssl: false, diskFree: 10, diskTotal: 100, diskUsed: 90,
+            healthy: true, internetAvailable: true,
+            features: ["reboot", "shutdown"]
+        )
+        let endpoint = SupervisorStatusEndpoint(timezone: "UTC") { factsWithPower }
+        let root = try await data(endpoint, "/info")
+        XCTAssertEqual(root["features"] as? [String], ["reboot", "shutdown"])
+        let host = try await data(endpoint, "/host/info")
+        XCTAssertEqual(host["features"] as? [String], ["reboot", "shutdown"])
     }
 
     func testOptionsAreValidatedBeforeUpdatingStatus() async throws {

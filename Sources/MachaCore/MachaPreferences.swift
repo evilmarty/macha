@@ -128,9 +128,11 @@ public struct MachaPreferences: Sendable {
     public let logMaxBytes: UInt64
     public let logGenerations: Int
     public let sharedFolderOrigins: SharedFolderOrigins
+    public let allowHostPowerControl: Bool
 
     public static let domain = "app.macha.supervisor"
     public static let sharedFolderOriginsKey = "SharedFolderOrigins"
+    public static let allowHostPowerControlKey = "AllowHostPowerControl"
 
     public init(defaults: UserDefaults = .standard) throws {
         func invalid(_ key: String) -> RuntimeError {
@@ -145,14 +147,15 @@ public struct MachaPreferences: Sendable {
             }
             return result
         }
-        if let value = defaults.object(forKey: "StartCoreAutomatically") {
+        func boolean(_ key: String, default fallback: Bool) throws -> Bool {
+            guard let value = defaults.object(forKey: key) else { return fallback }
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
-                throw invalid("StartCoreAutomatically")
+                throw invalid(key)
             }
-            startCoreAutomatically = number.boolValue
-        } else {
-            startCoreAutomatically = true
+            return number.boolValue
         }
+        startCoreAutomatically = try boolean("StartCoreAutomatically", default: true)
+        allowHostPowerControl = try boolean(Self.allowHostPowerControlKey, default: false)
         logMaxBytes = UInt64(try integer("LogMaxBytes", default: 1_048_576, range: 1...67_108_864))
         logGenerations = try integer("LogGenerations", default: 3, range: 1...100)
         guard logMaxBytes * UInt64(logGenerations) <= 67_108_864 else {
@@ -178,12 +181,19 @@ public struct MachaPreferences: Sendable {
         }
         let initialValues: [String: Any] = [
             "StartCoreAutomatically": startCoreAutomatically,
+            Self.allowHostPowerControlKey: allowHostPowerControl,
             "LogMaxBytes": logMaxBytes,
             "LogGenerations": logGenerations
         ]
         for (key, value) in initialValues where defaults.object(forKey: key) == nil {
             defaults.set(value, forKey: key)
         }
+    }
+
+    public static func saveAllowHostPowerControl(
+        _ allow: Bool, to defaults: UserDefaults = .standard
+    ) {
+        defaults.set(allow, forKey: allowHostPowerControlKey)
     }
 
     public static func saveSharedFolderOrigins(

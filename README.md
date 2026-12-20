@@ -16,7 +16,7 @@ macHA runs Home Assistant Core and each app in lightweight, isolated Linux virtu
 
 - **Hardware & device passthrough**: USB, serial/UART, GPIO, audio, video, and other direct device passthrough (not exposed to guest VMs by Apple's `containerization` runtime).
 - **Host-level & privileged apps**: Apps requiring host networking, Docker API access, privileged/full access, or non-ARM64 (`aarch64`) images.
-- **HAOS, Docker, & host-control APIs**: Home Assistant OS management, Docker engine/registry management, host reboot/shutdown/disk/service control, and modifying macOS network or NTP settings.
+- **HAOS, Docker, & host-control APIs**: Home Assistant OS management, Docker engine/registry management, host disk/service control, and modifying macOS network or NTP settings. Host reboot and shutdown are optional and disabled by default in **Preferences…**.
 - **App & shared-folder backups**: Backups currently cover Home Assistant Core and `ssl` only—app data, `share`, and `media` are not yet included.
 - **Full host networking & IPv6**: No host networking, no IPv6 connectivity from Core, and no SSDP or guest-to-LAN service advertisements.
 - **Intel Macs**: Requires Apple silicon and macOS 26 or later.
@@ -76,18 +76,20 @@ Optional end-to-end VM integration tests in `SupervisorAppVMIntegrationTests` ar
 
 ### Preferences
 
-Open **Preferences…** from the macHA menu bar icon to configure custom host origin folders for `/media`, `/share`, and `/backup`, or reset them to their defaults under `~/Library/Application Support/macha/`. Custom folders must be real directories owned by your user without group/world write permissions (and owner-only `700` permissions for `/ssl`). Restart Core or affected apps for updated folder mappings to take effect.
+Open **Preferences…** from the macHA menu bar icon to configure custom host origin folders for `/media`, `/share`, and `/backup`, reset them to their defaults under `~/Library/Application Support/macha/`, or allow Home Assistant to reboot and shut down your Mac. Custom folders must be real directories owned by your user without group/world write permissions (and owner-only `700` permissions for `/ssl`). Restart Core or affected apps for updated folder mappings to take effect. If you enable host reboot and shutdown, ensure macHA is configured to launch on boot (for example, in Login Items), otherwise rebooting will make Home Assistant unavailable until you log in and open macHA manually.
 
 Preferences are stored in the `app.macha.supervisor` domain (`StartCoreAutomatically`, `LogMaxBytes`, and `LogGenerations` are read on launch):
 
 ```sh
 defaults read app.macha.supervisor
 defaults write app.macha.supervisor StartCoreAutomatically -bool false
+defaults write app.macha.supervisor AllowHostPowerControl -bool true
 defaults write app.macha.supervisor LogMaxBytes -int 1048576
 defaults write app.macha.supervisor LogGenerations -int 3
 ```
 
 - `StartCoreAutomatically` defaults to `true`.
+- `AllowHostPowerControl` defaults to `false`. When enabled, Home Assistant can trigger `/host/reboot` and `/host/shutdown` (and macHA advertises `reboot` and `shutdown` in `/host/info` and `/info` features).
 - `LogMaxBytes` accepts `1`–`67108864` bytes and `LogGenerations` accepts `1`–`100` files (their product must not exceed `67108864` bytes). These limits apply to captured Core, Supervisor, and app logs, not Home Assistant's own log.
 - `SharedFolderOrigins` stores custom folder overrides keyed by `media`, `share`, `backup`, and (via `defaults`) `ssl` and `app_configs`.
 - Use `defaults delete app.macha.supervisor <key>` to restore a default.

@@ -650,4 +650,39 @@ final class MenuTests: XCTestCase {
         XCTAssertNotNil(delegate.preferencesWindowController)
         XCTAssertEqual(delegate.preferencesWindowController?.window?.title, "Preferences")
     }
+
+    func testPreferencesHostPowerControlTogglePersistsAndShowsDisclaimer() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var observedPowerChanges: [Bool] = []
+        let controller = PreferencesWindowController(
+            dataDirectory: root,
+            defaults: defaults,
+            initialOrigins: .default,
+            initialAllowHostPowerControl: false,
+            onOriginsChange: { _ in },
+            onAllowHostPowerControlChange: { observedPowerChanges.append($0) },
+            onRestart: { _, _ in }
+        )
+        defer { controller.close() }
+
+        XCTAssertFalse(controller.isHostPowerControlEnabled)
+        XCTAssertTrue(controller.hostPowerDisclaimerText.localizedCaseInsensitiveContains("launch on boot"))
+        XCTAssertTrue(controller.hostPowerDisclaimerText.localizedCaseInsensitiveContains("unavailable"))
+
+        controller.setAllowHostPowerControl(true)
+        XCTAssertTrue(controller.isHostPowerControlEnabled)
+        XCTAssertEqual(observedPowerChanges, [true])
+        XCTAssertTrue(try MachaPreferences(defaults: defaults).allowHostPowerControl)
+
+        controller.setAllowHostPowerControl(false)
+        XCTAssertFalse(controller.isHostPowerControlEnabled)
+        XCTAssertEqual(observedPowerChanges, [true, false])
+        XCTAssertFalse(try MachaPreferences(defaults: defaults).allowHostPowerControl)
+    }
 }

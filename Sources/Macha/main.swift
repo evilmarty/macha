@@ -497,16 +497,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             controller = existing
         } else {
             let directory = resolvedDataDirectory()
-            let initialOrigins = (try? MachaPreferences(defaults: defaults).sharedFolderOrigins) ?? .default
+            let loadedPreferences = try? MachaPreferences(defaults: defaults)
+            let initialOrigins = loadedPreferences?.sharedFolderOrigins ?? .default
+            let initialAllowHostPowerControl = loadedPreferences?.allowHostPowerControl ?? false
             controller = PreferencesWindowController(
                 dataDirectory: directory,
                 defaults: defaults,
                 initialOrigins: initialOrigins,
+                initialAllowHostPowerControl: initialAllowHostPowerControl,
                 coreState: supervisor?.state,
                 installedApps: supervisor?.installedApps ?? [],
                 onOriginsChange: { [weak self] origins in
                     guard let runtime = self?.runtime else { return }
                     Task { await runtime.updateSharedFolderOrigins(origins) }
+                },
+                onAllowHostPowerControlChange: { [weak self] allow in
+                    guard let runtime = self?.runtime else { return }
+                    Task { await runtime.updateAllowHostPowerControl(allow) }
                 },
                 onRestart: { [weak self] restartCore, appSlugs in
                     guard let supervisor = self?.supervisor else { return }

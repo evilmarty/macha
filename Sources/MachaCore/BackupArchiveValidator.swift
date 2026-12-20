@@ -25,11 +25,13 @@ enum BackupArchiveValidator {
     }
 
     static func validateWithTimeout(workspace: URL, seal: SupervisorRestorePipeline.Seal, password: String?,
-                                    maxEntries: Int, maxBytes: Int64) async throws -> Result {
+                                    maxEntries: Int, maxBytes: Int64,
+                                    currentCoreVersion: String = CoreVersion.minimumSupportedString) async throws -> Result {
         try await withThrowingTaskGroup(of: Result.self) { group in
             group.addTask {
                 try validate(workspace: workspace, seal: seal, password: password,
-                             maxEntries: maxEntries, maxBytes: maxBytes)
+                             maxEntries: maxEntries, maxBytes: maxBytes,
+                             currentCoreVersion: currentCoreVersion)
             }
             group.addTask {
                 try await Task.sleep(for: .seconds(600))
@@ -42,13 +44,16 @@ enum BackupArchiveValidator {
     }
 
     static func validate(workspace: URL, seal: SupervisorRestorePipeline.Seal, password: String?,
-                         maxEntries: Int, maxBytes: Int64) throws -> Result {
+                         maxEntries: Int, maxBytes: Int64,
+                         currentCoreVersion: String = CoreVersion.minimumSupportedString) throws -> Result {
         guard maxEntries > 0, maxBytes >= 0 else { throw SupervisorRestorePipeline.Error.invalidLimits }
         let document = try BackupMetadataReader.read(workspace: workspace, seal: seal)
         let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: document)
         guard metadata.protected == (password != nil) else { throw invalid("incorrect password state") }
         if let homeassistant = metadata.homeassistant {
-            guard supportedVersion(homeassistant.version) else { throw invalid("unsupported Home Assistant version") }
+            guard supportedVersion(homeassistant.version, currentCoreVersion: currentCoreVersion) else {
+                throw invalid("unsupported Home Assistant version")
+            }
         }
         let metadataFolders = Set(metadata.folders.compactMap(SupervisorBackupFolder.init(rawValue:)))
         guard metadataFolders.count == metadata.folders.count else { throw invalid("unsupported folder") }
@@ -377,7 +382,7 @@ enum BackupArchiveValidator {
         }
     }
 
-    private static func supportedVersion(_ version: String) -> Bool {
+    private static func supportedVersion(_ version: String, currentCoreVersion: String) -> Bool {
         let pattern = #"^[vV]?([0-9]+(?:\.[0-9]+)*)(?:[._-]?(?:alpha|beta|preview|post|rev|pre|rc|dev|a|b|c|r)[0-9]+(?:[._-]?dev[0-9]+)?(?:\+[A-Za-z0-9.-]+)?|[-+][A-Za-z0-9.-]+(?:\+[A-Za-z0-9.-]+)?)?$"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: version, range: NSRange(version.startIndex..., in: version)),
@@ -389,8 +394,8 @@ enum BackupArchiveValidator {
             let prerelease = #"^-(?:alpha|beta|preview|post|rev|pre|rc|dev|a|b|c|r)[0-9]+(?:\+[A-Za-z0-9.-]+)?$"#
             guard suffix.range(of: prerelease, options: .regularExpression) != nil else { return false }
         }
-        let current = MachaRuntime.supervisedCoreVersion.split(separator: ".").compactMap { UInt64($0) }
-        guard current.count == MachaRuntime.supervisedCoreVersion.split(separator: ".").count else { return false }
+        let current = currentCoreVersion.split(separator: ".").compactMap { UInt64($0) }
+        guard current.count == currentCoreVersion.split(separator: ".").count else { return false }
         for index in 0..<max(parts.count, current.count) {
             let left = index < parts.count ? parts[index] : 0
             let right = index < current.count ? current[index] : 0

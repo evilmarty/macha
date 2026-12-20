@@ -85,7 +85,9 @@ enum SupervisorRestorePipeline {
 
     static func stageAndValidate(
         job: SupervisorJob, slug: String, options: SupervisorRestoreRequest,
-        storage: SupervisorBackupStorage, image: Image, maxEntries: Int, maxBytes: Int64,
+        storage: SupervisorBackupStorage, image: Image,
+        currentCoreVersion: String = CoreVersion.minimumSupportedString,
+        maxEntries: Int, maxBytes: Int64,
         maxArchiveBytes: UInt64
     ) async throws -> PreparedArchive {
         let stored = try await storage.metadata(slug: slug, location: options.location)
@@ -109,7 +111,8 @@ enum SupervisorRestorePipeline {
             }
             let archive = try await validate(
                 job: job, slug: slug, image: image, archive: output,
-                password: options.password, maxEntries: maxEntries, maxBytes: maxBytes,
+                password: options.password, currentCoreVersion: currentCoreVersion,
+                maxEntries: maxEntries, maxBytes: maxBytes,
                 maxArchiveBytes: maxArchiveBytes
             )
             guard archive.seal == inspection.seal else { throw Error.changedArchive }
@@ -157,6 +160,7 @@ enum SupervisorRestorePipeline {
     // unchanged and exclusively owned until restore or recovery finishes.
     static func validate(
         job: SupervisorJob, slug: String, image: Image, archive: URL, password: String?,
+        currentCoreVersion: String = CoreVersion.minimumSupportedString,
         maxEntries: Int, maxBytes: Int64, maxArchiveBytes: UInt64
     ) async throws -> ValidatedArchive {
         guard job.kind == .restore, job.state == .running else { throw Error.invalidJob }
@@ -165,9 +169,10 @@ enum SupervisorRestorePipeline {
         let request = try validationInput(password: password, maxEntries: maxEntries, maxBytes: maxBytes)
         guard request.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
         let imageDigest = try await image.descriptor(for: .current).digest
-        guard imageDigest == ArchiveHelper.supportedImageDigest else { throw ArchiveHelper.Error.unsupportedImage }
         let result = try await BackupArchiveValidator.validateWithTimeout(
-            workspace: archive, seal: before, password: password, maxEntries: maxEntries, maxBytes: maxBytes)
+            workspace: archive, seal: before, password: password,
+            maxEntries: maxEntries, maxBytes: maxBytes,
+            currentCoreVersion: currentCoreVersion)
         guard result.slug == slug else {
             throw Error.unexpectedBackup
         }

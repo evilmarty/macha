@@ -38,7 +38,8 @@ struct SupervisorAppDefinition: Sendable {
     let bootConfig: SupervisorAppBootConfig
     let watchdogURL: String?
 
-    init(slug: String, configuration: [String: Any], sourceDirectory: URL? = nil) throws {
+    init(slug: String, configuration: [String: Any], sourceDirectory: URL? = nil,
+         currentCoreVersion: String = CoreVersion.minimumSupportedString) throws {
         guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppDefinitionError.invalid("slug") }
         guard let architectures = configuration["arch"] as? [String] else {
             throw SupervisorAppDefinitionError.invalid("architecture")
@@ -253,7 +254,7 @@ struct SupervisorAppDefinition: Sendable {
                   minimum.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }) else {
                 throw SupervisorAppDefinitionError.unsupported("Home Assistant version requirement")
             }
-            guard minimum.compare(MachaRuntime.supervisedCoreVersion, options: .numeric) != .orderedDescending else {
+            guard minimum.compare(currentCoreVersion, options: .numeric) != .orderedDescending else {
                 throw SupervisorAppDefinitionError.unsupported("Home Assistant \(minimum)")
             }
         }

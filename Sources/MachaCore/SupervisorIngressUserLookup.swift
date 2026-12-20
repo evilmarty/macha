@@ -14,10 +14,10 @@ enum SupervisorIngressUserLookup {
     }
 
     static func resolve(_ id: String, core: @Sendable () async throws -> LinuxContainer,
-                        socket: URL, imageDigest: String) async throws -> SupervisorIngressUser? {
+                        socket: URL) async throws -> SupervisorIngressUser? {
         _ = try await core()
         let request = try JSONSerialization.data(withJSONObject: ["operation": "ingress_user", "user_id": id])
-        let output = try await CoreSupervisorControl.run(socket: socket, imageDigest: imageDigest, request: request)
+        let output = try await CoreSupervisorControl.run(socket: socket, request: request)
         guard let user = try JSONDecoder().decode(Result.self, from: output).user else { return nil }
         return SupervisorIngressUser(id: user.id, name: user.name, username: user.username,
                                      groups: user.group_ids, active: user.is_active,

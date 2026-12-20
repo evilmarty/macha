@@ -55,22 +55,14 @@ struct SupervisorBackupService: Sendable {
             jobs: jobs,
             freezeCore: {
                 _ = try await core()
-                let imageDigest = try await image.descriptor(for: .current).digest
-                guard imageDigest == ArchiveHelper.supportedImageDigest else {
-                    throw ArchiveHelper.Error.unsupportedImage
-                }
                 _ = try await CoreSupervisorControl.run(
-                    socket: coreSocket, imageDigest: imageDigest,
+                    socket: coreSocket,
                     request: Data(#"{"operation":"start"}"#.utf8)
                 )
             },
             thawCore: {
-                let imageDigest = try await image.descriptor(for: .current).digest
-                guard imageDigest == ArchiveHelper.supportedImageDigest else {
-                    throw ArchiveHelper.Error.unsupportedImage
-                }
                 _ = try await CoreSupervisorControl.run(
-                    socket: coreSocket, imageDigest: imageDigest,
+                    socket: coreSocket,
                     request: Data(#"{"operation":"end"}"#.utf8)
                 )
             }
@@ -102,18 +94,21 @@ struct SupervisorBackupService: Sendable {
             coreLogs: coreLog.map { SupervisorLogEndpoint(log: $0) },
             listings: SupervisorBackupListingEndpoint(storage: storage),
             createBackup: SupervisorBackupCreateEndpoint { options in
-                try await backups.startBackup(
+                let coreVersion = await status.currentCoreVersion()
+                return try await backups.startBackup(
                     options: options, storage: storage, core: core, coreSocket: coreSocket,
                     image: image, config: config, ssl: ssl, directory: directory,
-                    apps: apps,
+                    apps: apps, coreVersion: coreVersion,
                     maxEntries: limits.entries, maxBytes: limits.expandedBytes,
                     maxArchiveBytes: limits.archiveBytes
                 )
             },
             restoreBackup: SupervisorBackupRestoreEndpoint { slug, options in
-                try await restores.startRestore(
+                let coreVersion = await status.currentCoreVersion()
+                return try await restores.startRestore(
                     slug: slug, options: options, storage: storage, directory: directory,
-                    image: image, maxEntries: limits.entries, maxBytes: limits.expandedBytes,
+                    image: image, currentCoreVersion: coreVersion,
+                    maxEntries: limits.entries, maxBytes: limits.expandedBytes,
                     maxArchiveBytes: limits.archiveBytes,
                     apps: apps,
                     stopCore: stopCore, restartCore: restartCore, finalize: finalizeRestore

@@ -27,6 +27,8 @@ enum SupervisorSetup {
     struct Options: Codable, Equatable, Sendable {
         var timezone: String?
         var country: String?
+        var coreVersion: String?
+        var coreImageDigest: String?
         var coreBoot: Bool?
         var coreImage: String?
         var corePort: Int?
@@ -83,6 +85,21 @@ enum SupervisorSetup {
         defer { close(root) }
         try checkPrivate(root)
         let existing = try readRecord(root)
+        var merged = options
+        if merged.coreVersion == nil { merged.coreVersion = existing?.options?.coreVersion }
+        if merged.coreImageDigest == nil { merged.coreImageDigest = existing?.options?.coreImageDigest }
+        let record = Record(version: 1, state: existing?.state ?? .ready, options: merged)
+        try replaceRecord(record, root: root)
+    }
+
+    static func saveCoreImage(version: String, digest: String, directory: URL) throws {
+        let root = try openDirectory(directory.path)
+        defer { close(root) }
+        try checkPrivate(root)
+        let existing = try readRecord(root)
+        var options = existing?.options ?? Options()
+        options.coreVersion = version
+        options.coreImageDigest = digest
         let record = Record(version: 1, state: existing?.state ?? .ready, options: options)
         try replaceRecord(record, root: root)
     }

@@ -20,7 +20,9 @@ actor SupervisorRestoreCoordinator {
 
     func startRestore(
         slug: String, options: SupervisorRestoreRequest, storage: SupervisorBackupStorage,
-        directory: URL, image: Image, maxEntries: Int, maxBytes: Int64, maxArchiveBytes: UInt64,
+        directory: URL, image: Image,
+        currentCoreVersion: String = CoreVersion.minimumSupportedString,
+        maxEntries: Int, maxBytes: Int64, maxArchiveBytes: UInt64,
         apps: SupervisorAppsEndpoint? = nil,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
@@ -31,6 +33,7 @@ actor SupervisorRestoreCoordinator {
             validate: { job in
                 try await SupervisorRestorePipeline.stageAndValidate(
                     job: job, slug: slug, options: options, storage: storage, image: image,
+                    currentCoreVersion: currentCoreVersion,
                     maxEntries: maxEntries, maxBytes: maxBytes, maxArchiveBytes: maxArchiveBytes
                 )
             },

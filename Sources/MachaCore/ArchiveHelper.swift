@@ -1,8 +1,6 @@
 import Foundation
 
 enum ArchiveHelper {
-    static let supportedImageDigest = "sha256:4003b64579a9a0a585f141ae49a4213d92fa808af47813c8ea7f40bffeba824f"
-
     enum Error: LocalizedError {
         case requestTooLarge
         case unsupportedImage

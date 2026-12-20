@@ -6,6 +6,8 @@ actor SupervisorStatusEndpoint {
     struct Facts: Sendable {
         let supervisorVersion: String
         let coreVersion: String
+        let coreVersionLatest: String?
+        let coreUpdateAvailable: Bool
         let image: String
         let guestAddress: String
         let gateway: String
@@ -24,7 +26,9 @@ actor SupervisorStatusEndpoint {
         let addonsRepositories: [SupervisorAppsEndpoint.Summary.Repository]
         let features: [String]
 
-        init(supervisorVersion: String, coreVersion: String, image: String,
+        init(supervisorVersion: String, coreVersion: String,
+             coreVersionLatest: String? = nil, coreUpdateAvailable: Bool? = nil,
+             image: String,
              guestAddress: String, gateway: String, subnet: String,
              hostname: String, operatingSystem: String, architecture: String,
              port: Int, ssl: Bool, diskFree: Double, diskTotal: Double,
@@ -34,6 +38,10 @@ actor SupervisorStatusEndpoint {
              features: [String] = []) {
             self.supervisorVersion = supervisorVersion
             self.coreVersion = coreVersion
+            self.coreVersionLatest = coreVersionLatest
+            self.coreUpdateAvailable = coreUpdateAvailable ?? (coreVersionLatest.map {
+                CoreVersion.isNewer($0, than: coreVersion)
+            } ?? false)
             self.image = image
             self.guestAddress = guestAddress
             self.gateway = gateway
@@ -164,6 +172,7 @@ actor SupervisorStatusEndpoint {
     }
 
     var currentTimezone: String { timezone }
+    var currentChannel: String { channel }
     var currentCorePort: Int? { corePort }
     var currentCoreSSL: Bool? { coreSSL }
 
@@ -215,7 +224,7 @@ actor SupervisorStatusEndpoint {
     }
 
     func currentCoreVersion() async -> String {
-        (try? await readFacts().coreVersion) ?? MachaRuntime.supervisedCoreVersion
+        (try? await readFacts().coreVersion) ?? CoreVersion.minimumSupportedString
     }
 
     func currentFacts() async throws -> Facts {
@@ -273,7 +282,9 @@ actor SupervisorStatusEndpoint {
                 ]
             case "/core/info":
                 data = [
-                    "version": facts.coreVersion, "version_latest": null, "update_available": false,
+                    "version": facts.coreVersion,
+                    "version_latest": facts.coreVersionLatest as Any? ?? null,
+                    "update_available": facts.coreUpdateAvailable,
                     "machine": null, "ip_address": facts.guestAddress, "arch": facts.architecture,
                     "image": coreImage ?? facts.image, "boot": coreBoot, "port": corePort ?? facts.port,
                     "ssl": coreSSL ?? facts.ssl,
@@ -300,8 +311,18 @@ actor SupervisorStatusEndpoint {
                 }
                 data = info
             case "/available_updates":
+                var updates: [[String: Any]] = []
+                if facts.coreUpdateAvailable {
+                    updates.append([
+                        "update_type": "core",
+                        "name": "Home Assistant Core",
+                        "icon": null,
+                        "panel_path": "/update-available/core",
+                        "version_latest": facts.coreVersionLatest as Any? ?? null
+                    ])
+                }
                 let updateType = version == .v2 ? "app" : "addon"
-                let updates: [[String: Any]] = facts.addons
+                updates.append(contentsOf: facts.addons
                     .filter(\.updateAvailable)
                     .map { addon in
                         [
@@ -311,7 +332,7 @@ actor SupervisorStatusEndpoint {
                             "panel_path": "/hassio/addon/\(addon.slug)",
                             "version_latest": addon.versionLatest as Any? ?? null
                         ]
-                    }
+                    })
                 data = ["available_updates": updates]
             case "/os/info":
                 data = [

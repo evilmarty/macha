@@ -21,32 +21,32 @@ enum SupervisorBackupPipeline {
         folders: [SupervisorBackupFolder: URL] = [:],
         addons: [SupervisorAppBackup.StagedApp] = [],
         includeHomeAssistant: Bool = true,
+        coreVersion: String = CoreVersion.minimumSupportedString,
         request: Data, maxArchiveBytes: UInt64
     ) async throws {
-        let imageDigest = try await image.descriptor(for: .current).digest
-        guard imageDigest == ArchiveHelper.supportedImageDigest else { throw ArchiveHelper.Error.unsupportedImage }
+        _ = try await image.descriptor(for: .current).digest
         guard request.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
         if !includeHomeAssistant {
             try await BackupArchiveCreator.createWithTimeout(
                 workspace: workspace, source: config, ssl: ssl, folders: folders,
-                addons: addons, request: request, maximumBytes: maxArchiveBytes)
+                addons: addons, coreVersion: coreVersion, request: request, maximumBytes: maxArchiveBytes)
             return
         }
         try await SupervisorBackupHooks.perform(
             start: {
                 _ = try await CoreSupervisorControl.run(
-                    socket: coreSocket, imageDigest: imageDigest,
+                    socket: coreSocket,
                     request: Data(#"{"operation":"start"}"#.utf8)
                 )
             },
             archive: {
                 try await BackupArchiveCreator.createWithTimeout(
                     workspace: workspace, source: config, ssl: ssl, folders: folders,
-                    addons: addons, request: request, maximumBytes: maxArchiveBytes)
+                    addons: addons, coreVersion: coreVersion, request: request, maximumBytes: maxArchiveBytes)
             },
             end: {
                 _ = try await CoreSupervisorControl.run(
-                    socket: coreSocket, imageDigest: imageDigest,
+                    socket: coreSocket,
                     request: Data(#"{"operation":"end"}"#.utf8)
                 )
             }
@@ -62,6 +62,7 @@ enum SupervisorBackupPipeline {
         folders: [SupervisorBackupFolder: URL] = [:],
         addons: [SupervisorAppBackup.StagedApp] = [],
         includeHomeAssistant: Bool = true,
+        coreVersion: String = CoreVersion.minimumSupportedString,
         archiveRequest: Data, validationRequest: Data,
         maxArchiveBytes: UInt64
     ) async throws {
@@ -71,13 +72,15 @@ enum SupervisorBackupPipeline {
         try await archive(coreSocket: coreSocket, image: image, workspace: archiveWorkspace, config: config,
                           ssl: ssl, folders: folders, addons: addons,
                           includeHomeAssistant: includeHomeAssistant,
+                          coreVersion: coreVersion,
                           request: archiveRequest, maxArchiveBytes: maxArchiveBytes)
         let seal = try SupervisorRestorePipeline.seal(archiveWorkspace, maximumBytes: maxArchiveBytes)
         guard validationRequest.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
         let request = try JSONDecoder().decode(SupervisorRestorePipeline.ValidationRequest.self, from: validationRequest)
         let result = try await BackupArchiveValidator.validateWithTimeout(
             workspace: archiveWorkspace, seal: seal, password: request.password,
-            maxEntries: request.maxEntries, maxBytes: request.maxBytes)
+            maxEntries: request.maxEntries, maxBytes: request.maxBytes,
+            currentCoreVersion: coreVersion)
         guard result.slug == slug else {
             throw Error.invalidValidationResult
         }

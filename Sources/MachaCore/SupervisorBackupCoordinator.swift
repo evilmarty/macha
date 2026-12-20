@@ -39,6 +39,7 @@ actor SupervisorBackupCoordinator {
         coreSocket: URL,
         image: Image, config: URL, ssl: URL? = nil, directory: URL? = nil,
         apps: SupervisorAppsEndpoint? = nil,
+        coreVersion: String = CoreVersion.minimumSupportedString,
         maxEntries: Int, maxBytes: Int64, maxArchiveBytes: UInt64
     ) async throws -> SupervisorJob {
         let slug = String(UUID().uuidString.lowercased().prefix(8))
@@ -86,6 +87,7 @@ actor SupervisorBackupCoordinator {
             image: image, config: config, ssl: ssl, folders: folders,
             addonDescriptors: snapshot.descriptors, apps: apps,
             includeHomeAssistant: options.includeHomeAssistant,
+            coreVersion: coreVersion,
             archiveRequest: archiveRequest,
             validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
         )
@@ -102,6 +104,7 @@ actor SupervisorBackupCoordinator {
         addonDescriptors: [SupervisorAppBackup.Descriptor] = [],
         apps: SupervisorAppsEndpoint? = nil,
         includeHomeAssistant: Bool = true,
+        coreVersion: String = CoreVersion.minimumSupportedString,
         archiveRequest: Data,
         validationRequest: Data, maxArchiveBytes: UInt64
     ) async throws -> SupervisorJob {
@@ -133,6 +136,7 @@ actor SupervisorBackupCoordinator {
                     job: job, slug: slug, storage: storage, location: location, coreSocket: coreSocket, image: image,
                     config: config, ssl: ssl, folders: folders, addons: stagedAddons,
                     includeHomeAssistant: includeHomeAssistant,
+                    coreVersion: coreVersion,
                     archiveRequest: archiveRequest,
                     validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
                 )

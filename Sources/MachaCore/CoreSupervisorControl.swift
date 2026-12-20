@@ -31,11 +31,8 @@ enum CoreSupervisorControlError: LocalizedError {
 }
 
 enum CoreSupervisorControl {
-    static func run(socket: URL, imageDigest: String, request: Data,
+    static func run(socket: URL, request: Data,
                     timeoutSeconds: Int64 = 90) async throws -> Data {
-        guard imageDigest == ArchiveHelper.supportedImageDigest else {
-            throw CoreSupervisorControlError.unsupportedImage
-        }
         let command = try CoreControlCommand(request: request)
         guard timeoutSeconds > 0 else { throw CoreSupervisorControlError.invalidRequest }
         try Task.checkCancellation()
@@ -274,7 +271,7 @@ private final class CoreControlOperation: @unchecked Sendable {
             if phase == .greeting {
                 guard message["type"] as? String == "auth_ok" else { throw CoreSupervisorControlError.rejected }
                 if let version = message["ha_version"] as? String,
-                   version != MachaRuntime.supervisedCoreVersion {
+                   !CoreVersion.isSupported(version) {
                     throw CoreSupervisorControlError.unsupportedImage
                 }
                 switch command {

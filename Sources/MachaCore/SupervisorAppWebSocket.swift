@@ -14,7 +14,7 @@ struct SupervisorAppWebSocketConfiguration: Sendable {
     let guest: String
     let token: String
     let socket: URL
-    var coreVersion: @Sendable () async -> String = { MachaRuntime.supervisedCoreVersion }
+    var coreVersion: @Sendable () async -> String = { CoreVersion.minimumSupportedString }
     var heartbeatInterval: TimeAmount = .seconds(30)
 
     func upgrader() -> NIOWebSocketServerUpgrader {

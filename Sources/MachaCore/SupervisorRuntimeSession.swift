@@ -90,8 +90,7 @@ actor SupervisorRuntimeSession {
         let coreSocket = socketDirectory.appendingPathComponent("core.sock")
         let coreProxy = SupervisorCoreAPIProxy(socket: coreSocket)
         let ingress = SupervisorIngress { id in
-            try await SupervisorIngressUserLookup.resolve(id, core: core, socket: coreSocket,
-                                                           imageDigest: ArchiveHelper.supportedImageDigest)
+            try await SupervisorIngressUserLookup.resolve(id, core: core, socket: coreSocket)
         }
         let auth = SupervisorAuthEndpoint(
             directory: directory,
@@ -100,7 +99,7 @@ actor SupervisorRuntimeSession {
                 _ = try await core()
                 let request = try JSONSerialization.data(withJSONObject: ["operation": "auth_list"])
                 let output = try await CoreSupervisorControl.run(
-                    socket: coreSocket, imageDigest: ArchiveHelper.supportedImageDigest, request: request
+                    socket: coreSocket, request: request
                 )
                 struct Payload: Decodable { let users: [SupervisorAuthEndpoint.User] }
                 return try JSONDecoder().decode(Payload.self, from: output).users

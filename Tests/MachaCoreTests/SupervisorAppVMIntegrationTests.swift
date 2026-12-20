@@ -151,7 +151,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
             guard ready else { throw RuntimeError.startup("Disposable Core did not become ready") }
             let router = try await runtime.supervisorRouterForTesting()
             _ = try await CoreSupervisorControl.run(
-                socket: runtime.supervisorCoreSocketForTesting(), imageDigest: ArchiveHelper.supportedImageDigest,
+                socket: runtime.supervisorCoreSocketForTesting(),
                 request: Data(#"{"operation":"wait_running"}"#.utf8), timeoutSeconds: 180)
             let body = Data("""
             {"name":"Fixture","password":"fixture-password","compressed":true,"background":true,
@@ -853,7 +853,7 @@ final class SupervisorAppVMIntegrationTests: XCTestCase {
         try large.write(to: config.appendingPathComponent("fixture-密碼.bin"))
         try Data("fixture certificate".utf8).write(to: ssl.appendingPathComponent("cert.pem"))
         let store = try ImageStore(path: directory.appendingPathComponent("images"))
-        let reference = "ghcr.io/home-assistant/home-assistant@\(ArchiveHelper.supportedImageDigest)"
+        let reference = MachaRuntime.imageReference
         let image = try await store.get(reference: reference)
         for (name, password) in [("plain", nil), ("encrypted", "test-密碼")] as [(String, String?)] {
             let work = directory.appendingPathComponent("helper-backup-\(name)/job/output")

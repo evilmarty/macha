@@ -56,11 +56,6 @@ final class MachaPreferencesTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("logs/core.1.log").path))
     }
 
-    func testCoreImageMustHaveSupportedDigest() throws {
-        XCTAssertNoThrow(try MachaRuntime.validateSupervisedImageDigest(ArchiveHelper.supportedImageDigest))
-        XCTAssertThrowsError(try MachaRuntime.validateSupervisedImageDigest("sha256:unsupported"))
-    }
-
     func testReadsValuesWrittenByDefaultsCommand() throws {
         let suite = "app.macha.test.\(UUID().uuidString)"
         let process = Process()

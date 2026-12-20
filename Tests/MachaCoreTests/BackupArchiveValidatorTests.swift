@@ -68,7 +68,8 @@ final class BackupArchiveValidatorTests: XCTestCase {
         XCTAssertEqual(chmod(url.path, 0o600), 0)
         let seal = try SupervisorRestorePipeline.seal(directory, maximumBytes: 2_000_000)
         return try BackupArchiveValidator.validate(workspace: directory, seal: seal, password: password,
-                                                   maxEntries: maxEntries, maxBytes: maxBytes)
+                                                   maxEntries: maxEntries, maxBytes: maxBytes,
+                                                   currentCoreVersion: "2026.12.2")
     }
 
     func testReadsCompressedAndEncryptedUpstreamFixtures() throws {

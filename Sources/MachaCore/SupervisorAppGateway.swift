@@ -32,7 +32,7 @@ actor SupervisorAppGateway {
                       discovery: [String] = [],
                       socketDirectory: URL? = nil,
                       coreSocket: URL? = nil,
-                      coreVersion: @escaping @Sendable () async -> String = { MachaRuntime.supervisedCoreVersion },
+                      coreVersion: @escaping @Sendable () async -> String = { CoreVersion.minimumSupportedString },
                       coreHandler: @escaping SupervisorHTTPTransport.Handler = { _ in
                           .error(503, "Home Assistant API is unavailable")
                       },

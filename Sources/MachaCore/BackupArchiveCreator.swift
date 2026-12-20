@@ -25,11 +25,12 @@ enum BackupArchiveCreator {
     static func createWithTimeout(workspace: URL, source: URL, ssl: URL? = nil,
                                   folders: [SupervisorBackupFolder: URL] = [:],
                                   addons: [SupervisorAppBackup.StagedApp] = [],
+                                  coreVersion: String = CoreVersion.minimumSupportedString,
                                   request: Data, maximumBytes: UInt64) async throws {
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
                 try create(workspace: workspace, source: source, ssl: ssl, folders: folders,
-                           addons: addons, request: request, maximumBytes: maximumBytes)
+                           addons: addons, coreVersion: coreVersion, request: request, maximumBytes: maximumBytes)
             }
             group.addTask {
                 try await Task.sleep(for: .seconds(600))
@@ -148,6 +149,7 @@ enum BackupArchiveCreator {
     static func create(workspace: URL, source: URL, ssl: URL? = nil,
                        folders: [SupervisorBackupFolder: URL] = [:],
                        addons: [SupervisorAppBackup.StagedApp] = [],
+                       coreVersion: String = CoreVersion.minimumSupportedString,
                        request: Data, maximumBytes: UInt64) throws {
         guard request.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
         let input = try JSONDecoder().decode(Request.self, from: request)
@@ -207,7 +209,7 @@ enum BackupArchiveCreator {
         do {
             let output = Output(fd: fd, limit: maximumBytes)
             let homeassistantMetadata: Any = input.includeHomeAssistant
-                ? ["exclude_database": !input.includeDatabase, "version": MachaRuntime.supervisedCoreVersion]
+                ? ["exclude_database": !input.includeDatabase, "version": coreVersion]
                 : NSNull()
             let addonsMetadata: [[String: Any]] = addonDescriptors.map { addon, _, sizeMB in
                 [

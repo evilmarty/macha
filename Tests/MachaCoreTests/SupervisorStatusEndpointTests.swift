@@ -392,6 +392,29 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         XCTAssertEqual(v2Updates.status, 404)
     }
 
+    func testCoreInfoAndAvailableUpdatesIncludeCoreUpdate() async throws {
+        let factsWithCoreUpdate = SupervisorStatusEndpoint.Facts(
+            supervisorVersion: "0.0.0+macha", coreVersion: "2026.12.0",
+            coreVersionLatest: "2026.12.4",
+            image: "example/core", guestAddress: "192.0.2.2", gateway: "192.0.2.1",
+            subnet: "192.0.2.0/24", hostname: "test-host", operatingSystem: "macOS 26.2",
+            architecture: "aarch64", port: 9999, ssl: false, diskFree: 1, diskTotal: 3,
+            diskUsed: 2, healthy: true, internetAvailable: true
+        )
+        let endpoint = SupervisorStatusEndpoint(timezone: "UTC") { factsWithCoreUpdate }
+        let core = try await data(endpoint, "/core/info")
+        XCTAssertEqual(core["version"] as? String, "2026.12.0")
+        XCTAssertEqual(core["version_latest"] as? String, "2026.12.4")
+        XCTAssertEqual(core["update_available"] as? Bool, true)
+
+        let updates = try await data(endpoint, "/available_updates")
+        let list = try XCTUnwrap(updates["available_updates"] as? [[String: Any]])
+        XCTAssertEqual(list.count, 1)
+        XCTAssertEqual(list[0]["update_type"] as? String, "core")
+        XCTAssertEqual(list[0]["version_latest"] as? String, "2026.12.4")
+        XCTAssertEqual(list[0]["panel_path"] as? String, "/update-available/core")
+    }
+
     private func decodeData(_ response: SupervisorHTTPResponse) throws -> [String: Any] {
         XCTAssertEqual(response.status, 200)
         guard case .data(let body) = response.body,

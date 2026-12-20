@@ -119,17 +119,17 @@ private struct ActiveInstance {
 }
 
 public actor MachaRuntime: SupervisorRuntime {
-    static let supervisedCoreVersion = "2026.12.2"
+    static let minimumCoreVersion = CoreVersion.minimumSupportedString
     public static let imageReference = "ghcr.io/home-assistant/home-assistant:stable"
     private static let supervisorEnabled = true
-    private static let supervisedImageReference =
-        "ghcr.io/home-assistant/home-assistant@\(ArchiveHelper.supportedImageDigest)"
     private let directory: URL
     private let lockFD: Int32
     private let session: URLSession
     private let supervisedActivation: Bool
     private let hostPortOverride: UInt16?
     private let preferences: MachaPreferences?
+    private let coreUpdateChecker: CoreUpdateChecker
+    private var installedCoreVersion: String = CoreVersion.minimumSupportedString
     private var sharedFolderOrigins: SharedFolderOrigins
     private var allowHostPowerControl: Bool
     public nonisolated let logs: LogStore
@@ -186,9 +186,14 @@ public actor MachaRuntime: SupervisorRuntime {
                 directory.appendingPathComponent("config/home-assistant.log")
             })
             coreLog = try SupervisorLog(store: logs)
-            supervisorLog = try SupervisorLog(directory: directory.appendingPathComponent("logs"),
-                                              maxBytes: preferences?.logMaxBytes ?? 1_048_576,
-                                              generations: preferences?.logGenerations ?? 3)
+            let supervisorLog = try SupervisorLog(directory: directory.appendingPathComponent("logs"),
+                                                  maxBytes: preferences?.logMaxBytes ?? 1_048_576,
+                                                  generations: preferences?.logGenerations ?? 3)
+            self.supervisorLog = supervisorLog
+            coreUpdateChecker = CoreUpdateChecker(report: { message in
+                do { try supervisorLog.record(message) }
+                catch { NSLog("macha: unable to write Core update warning") }
+            })
             lockFD = fd
             let settings = URLSessionConfiguration.ephemeral
             settings.timeoutIntervalForRequest = 2
@@ -275,8 +280,27 @@ public actor MachaRuntime: SupervisorRuntime {
                 let store = try ImageStore(path: directory.appendingPathComponent("images"))
                 report(.progress("Preparing the guest runtime"))
                 let initfs = try await GuestArtifacts.initFilesystem(store: store, directory: directory)
-                let image = try await installedImage(store: store, reference: Self.supervisedImageReference,
-                                                     requireSupported: true, report: report)
+                let savedOptions = try SupervisorSetup.readOptions(directory: directory)
+                let channel = savedOptions.channel ?? "stable"
+                let repository = savedOptions.coreImage ?? CoreUpdateChecker.defaultImageRepository
+                let latestCoreVersion = await coreUpdateChecker.refreshBestEffort(channel: channel)
+                let resolvedReference: String
+                if let savedVersion = savedOptions.coreVersion, CoreVersion.isSupported(savedVersion) {
+                    installedCoreVersion = savedVersion
+                    resolvedReference = CoreUpdateChecker.imageReference(for: savedVersion, repository: repository)
+                } else if let latestCoreVersion {
+                    installedCoreVersion = latestCoreVersion
+                    resolvedReference = CoreUpdateChecker.imageReference(for: latestCoreVersion, repository: repository)
+                } else {
+                    installedCoreVersion = CoreVersion.minimumSupportedString
+                    resolvedReference = Self.imageReference
+                }
+                let image = try await installedImage(store: store, reference: resolvedReference, report: report)
+                let imageDigest = try await image.descriptor(for: .current).digest
+                if savedOptions.coreVersion != installedCoreVersion || savedOptions.coreImageDigest != imageDigest {
+                    try? SupervisorSetup.saveCoreImage(version: installedCoreVersion, digest: imageDigest,
+                                                       directory: directory)
+                }
                 let snapshots = try SnapshotManager(path: directory.appendingPathComponent("snapshots"),
                                                     capacityInBytes: 16 * 1024 * 1024 * 1024)
                 _ = try await snapshots.unpack(image)
@@ -290,7 +314,10 @@ public actor MachaRuntime: SupervisorRuntime {
                     reconcileRepositories: { sources in
                         try await apps.reconcileRepositories(sources)
                     },
-                    refreshUpdates: {
+                    refreshUpdates: { [weak self] in
+                        if let self {
+                            await self.refreshCoreUpdates()
+                        }
                         try await apps.refreshUpdates()
                     }
                 ) { [weak self] in
@@ -393,7 +420,7 @@ public actor MachaRuntime: SupervisorRuntime {
                 _ = try await launchSupervisedGuest(session, generation: generation, initializing: true, restore: nil)
                 _ = try currentCore()
                 _ = try await CoreSupervisorControl.run(
-                    socket: session.coreSocket, imageDigest: ArchiveHelper.supportedImageDigest,
+                    socket: session.coreSocket,
                     request: Data(#"{"operation":"initialize_backup"}"#.utf8),
                     timeoutSeconds: 210
                 )
@@ -425,7 +452,7 @@ public actor MachaRuntime: SupervisorRuntime {
             if restore != nil {
                 _ = try currentCore()
                 _ = try await CoreSupervisorControl.run(
-                    socket: session.coreSocket, imageDigest: ArchiveHelper.supportedImageDigest,
+                    socket: session.coreSocket,
                     request: Data(#"{"operation":"wait_running"}"#.utf8),
                     timeoutSeconds: 210
                 )
@@ -600,6 +627,16 @@ public actor MachaRuntime: SupervisorRuntime {
         return instance.container
     }
 
+    private func refreshCoreUpdates() async {
+        let channel: String
+        if let session = supervisorSession {
+            channel = await session.status.currentChannel
+        } else {
+            channel = (try? SupervisorSetup.readOptions(directory: directory).channel) ?? "stable"
+        }
+        _ = await coreUpdateChecker.refreshBestEffort(channel: channel)
+    }
+
     private func supervisorFacts(image: Image, apps: SupervisorAppsEndpoint) async throws -> SupervisorStatusEndpoint.Facts {
         guard let network = supervisorNetwork else { throw RuntimeError.exitedDuringStartup }
         let filesystem = try FileManager.default.attributesOfFileSystem(forPath: directory.path)
@@ -608,14 +645,17 @@ public actor MachaRuntime: SupervisorRuntime {
             throw RuntimeError.startup("Unable to read storage capacity.")
         }
         let summary = try await apps.supervisorSummary()
+        let latestCoreVersion = await coreUpdateChecker.currentLatestVersion()
+        let internet = await coreUpdateChecker.internetAvailable()
         let gib = Double(1024 * 1024 * 1024)
-        return .init(supervisorVersion: "0.1.0", coreVersion: Self.supervisedCoreVersion, image: image.digest,
+        return .init(supervisorVersion: "0.1.0", coreVersion: installedCoreVersion,
+                     coreVersionLatest: latestCoreVersion, image: image.digest,
                      guestAddress: network.guest, gateway: network.gateway, subnet: network.subnet,
                      hostname: Host.current().localizedName ?? "macha",
                      operatingSystem: SupervisorStatusEndpoint.hostOperatingSystemString(),
                      architecture: "aarch64", port: 8123, ssl: false, diskFree: free / gib,
                      diskTotal: total / gib, diskUsed: (total - free) / gib,
-                     healthy: cleanupFailure == nil, internetAvailable: false,
+                     healthy: cleanupFailure == nil, internetAvailable: internet,
                      addons: summary.addons, addonsRepositories: summary.repositories,
                      features: allowHostPowerControl ? ["reboot", "shutdown"] : [])
     }
@@ -636,10 +676,9 @@ public actor MachaRuntime: SupervisorRuntime {
     }
 
     private func notifyCore(_ job: SupervisorJob, image: Image) async throws {
-        let digest = try await image.descriptor(for: .current).digest
         _ = try currentCore()
         guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
-        _ = try await CoreSupervisorControl.run(socket: session.coreSocket, imageDigest: digest,
+        _ = try await CoreSupervisorControl.run(socket: session.coreSocket,
                                                 request: SupervisorJobEndpoint.event(for: job))
     }
 
@@ -1163,18 +1202,15 @@ public actor MachaRuntime: SupervisorRuntime {
 
     func installedImage(
         store: ImageStore, reference: String = MachaRuntime.imageReference,
-        requireSupported: Bool = false,
         report: @escaping @Sendable (RuntimeEvent) -> Void
     ) async throws -> Image {
         try? FileManager.default.removeItem(at: directory.appendingPathComponent("installed-image.plist"))
         if let image = try await store.getOrNil(reference: reference) {
             report(.progress("Preparing Home Assistant Core"))
-            if requireSupported { try Self.validateSupervisedImageDigest(await image.descriptor(for: .current).digest) }
             return image
         }
         let image = try await pullImage(store: store, reference: reference, report: report)
         report(.progress("Preparing Home Assistant Core"))
-        if requireSupported { try Self.validateSupervisedImageDigest(await image.descriptor(for: .current).digest) }
         return image
     }
 
@@ -1188,10 +1224,6 @@ public actor MachaRuntime: SupervisorRuntime {
         return try await store.pull(reference: reference, platform: .current) { events in
             await tracker.record(events)
         }
-    }
-
-    static func validateSupervisedImageDigest(_ digest: String) throws {
-        guard digest == ArchiveHelper.supportedImageDigest else { throw RuntimeError.imageChanged }
     }
 
     private func configuredPorts() throws -> [UInt16]? {

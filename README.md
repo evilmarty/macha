@@ -35,7 +35,7 @@ Build the release app bundle and launch it:
 
 ```sh
 sh scripts/build-app.sh
-open dist/macha.app
+open dist/macHA.app
 ```
 
 The build script automatically selects a valid Apple Development signing identity when exactly one is available. If none or several are installed, list your identities with `security find-identity -v -p codesigning` and pass `CODE_SIGN_IDENTITY` explicitly:

@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CFBundleDisplayName</key>
+    <string>macHA</string>
     <key>CFBundleExecutable</key>
     <string>macha</string>
     <key>CFBundleIconFile</key>
@@ -11,7 +13,7 @@
     <key>CFBundleIdentifier</key>
     <string>app.macha.supervisor</string>
     <key>CFBundleName</key>
-    <string>macha</string>
+    <string>macHA</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -25,10 +27,10 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>macha sends system events to reboot or shut down your Mac when requested by Home Assistant.</string>
+    <string>macHA sends system events to reboot or shut down your Mac when requested by Home Assistant.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>macha makes Home Assistant accessible on your local network.</string>
+    <string>macHA makes Home Assistant accessible on your local network.</string>
     <key>NSLocationUsageDescription</key>
-    <string>macha reads Wi-Fi network names to display host network status in Home Assistant.</string>
+    <string>macHA reads Wi-Fi network names to display host network status in Home Assistant.</string>
 </dict>
 </plist>

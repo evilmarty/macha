@@ -136,7 +136,7 @@ public struct MachaPreferences: Sendable {
 
     public init(defaults: UserDefaults = .standard) throws {
         func invalid(_ key: String) -> RuntimeError {
-            .startup("Invalid macha preference \(key).")
+            .startup("Invalid macHA preference \(key).")
         }
         func integer(_ key: String, default fallback: Int, range: ClosedRange<Int>) throws -> Int {
             guard let value = defaults.object(forKey: key) else { return fallback }

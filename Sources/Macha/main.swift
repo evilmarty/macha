@@ -55,7 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        item.button?.image = NSImage(systemSymbolName: "house", accessibilityDescription: "macha")
+        item.button?.image = NSImage(systemSymbolName: "house", accessibilityDescription: "macHA")
         do {
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                       appropriateFor: nil, create: true)
@@ -630,7 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showError() {
         guard let displayedError else { return }
         let alert = NSAlert()
-        alert.messageText = "macha could not run Core"
+        alert.messageText = "macHA could not run Core"
         alert.informativeText = displayedError
         alert.alertStyle = .warning
         alert.runModal()

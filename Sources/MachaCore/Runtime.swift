@@ -60,7 +60,7 @@ enum RuntimeError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .alreadyRunning: "Core is already running or starting."
-        case .anotherInstance: "Another macha process is using this data directory."
+        case .anotherInstance: "Another macHA process is using this data directory."
         case .imageChanged: "The stored Core image no longer matches the installed image identity."
         case .imageConfiguration: "The Core image does not contain a process configuration."
         case .missingInterface: "The guest network interface could not be created."

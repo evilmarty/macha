@@ -16,7 +16,7 @@ enum CoreHTTPPortError: LocalizedError {
         case .ambiguous:
             "Home Assistant responded on multiple configured ports; the active port cannot be determined."
         case .localNetworkDenied:
-            "macOS denied local network access. Allow macha in System Settings > Privacy & Security > Local Network, then restart Core."
+            "macOS denied local network access. Allow macHA in System Settings > Privacy & Security > Local Network, then restart Core."
         }
     }
 }

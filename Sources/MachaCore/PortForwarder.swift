@@ -150,7 +150,7 @@ private final class TCPRelay: @unchecked Sendable {
         outgoing.stateUpdateHandler = { [weak self] state in
             guard let self, case .waiting = state,
                   self.outgoing.currentPath?.unsatisfiedReason == .localNetworkDenied else { return }
-            self.onFailure("macOS denied local network access. Allow macha in System Settings > Privacy & Security > Local Network, then restart Core.")
+            self.onFailure("macOS denied local network access. Allow macHA in System Settings > Privacy & Security > Local Network, then restart Core.")
             self.cancel()
         }
         incoming.start(queue: queue)
@@ -213,7 +213,7 @@ private final class UDPRelay: @unchecked Sendable {
         outgoing.stateUpdateHandler = { [weak self] state in
             guard let self, case .waiting = state,
                   self.outgoing.currentPath?.unsatisfiedReason == .localNetworkDenied else { return }
-            self.onFailure("macOS denied local network access. Allow macha in System Settings > Privacy & Security > Local Network, then restart Core.")
+            self.onFailure("macOS denied local network access. Allow macHA in System Settings > Privacy & Security > Local Network, then restart Core.")
             self.cancel()
         }
         incoming.start(queue: queue)

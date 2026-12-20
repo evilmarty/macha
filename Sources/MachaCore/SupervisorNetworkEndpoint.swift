@@ -260,7 +260,7 @@ actor SupervisorNetworkEndpoint {
                     return interfaceInfo(named: name, version: .v1)
                 case "update":
                     guard request.method == "POST" else { return .error(405, "Method not allowed") }
-                    return .error(400, "Modifying macOS network interfaces is not supported in macha")
+                    return .error(400, "Modifying macOS network interfaces is not supported in macHA")
                 case "accesspoints":
                     guard request.method == "GET" else { return .error(405, "Method not allowed") }
                     guard validEmptyBody(request.body) else { return .error(400, "Invalid accesspoints request") }
@@ -271,7 +271,7 @@ actor SupervisorNetworkEndpoint {
             }
             if parts.count == 5, action == "vlan" {
                 guard request.method == "POST" else { return .error(405, "Method not allowed") }
-                return .error(400, "Creating VLAN interfaces is not supported in macha")
+                return .error(400, "Creating VLAN interfaces is not supported in macHA")
             }
         }
 
@@ -289,7 +289,7 @@ actor SupervisorNetworkEndpoint {
                     guard currentInterfaces().contains(where: { $0.interface == name }) else {
                         return .error(404, "Interface \(name) does not exist")
                     }
-                    return .error(400, "Modifying macOS network interfaces is not supported in macha")
+                    return .error(400, "Modifying macOS network interfaces is not supported in macHA")
                 case "accesspoints":
                     guard request.method == "GET" else { return .error(405, "Method not allowed") }
                     guard validEmptyBody(request.body) else { return .error(400, "Invalid accesspoints request") }

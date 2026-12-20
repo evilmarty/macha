@@ -209,7 +209,7 @@ struct SupervisorCoreControlEndpoint: Sendable {
             }
         }
         guard let update else {
-            return .error(400, "Core updates are not available in macha")
+            return .error(400, "Core updates are not available in macHA")
         }
         if let checkState, await isOfflineDatabaseMigrationInProgress(checkState) {
             report("Core update rejected: offline database migration in progress.")

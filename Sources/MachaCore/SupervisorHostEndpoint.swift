@@ -260,7 +260,7 @@ struct SupervisorHostEndpoint: Sendable {
                 return .error(400, "Invalid hostname")
             }
             guard requested == hostname() else {
-                return .error(400, "Changing the macOS host hostname is not supported in macha")
+                return .error(400, "Changing the macOS host hostname is not supported in macHA")
             }
         }
         return json(["result": "ok", "data": [:] as [String: Any]])
@@ -272,7 +272,7 @@ struct SupervisorHostEndpoint: Sendable {
             return .error(400, "Invalid host \(action.rawValue) request")
         }
         guard await isPowerControlEnabled(), let performPowerAction else {
-            return .error(400, "Host \(action.rawValue) is disabled in macha Preferences")
+            return .error(400, "Host \(action.rawValue) is disabled in macHA Preferences")
         }
         guard await powerGate.begin() else {
             return .error(400, "A host power action is already in progress")

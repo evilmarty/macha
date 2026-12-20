@@ -43,7 +43,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         case "observer":
             return handleObserver(parts: parts, request: request, version: version)
         case "app":
-            return .error(404, "Supervisor standalone panel is not bundled in macha")
+            return .error(404, "Supervisor standalone panel is not bundled in macHA")
         default:
             return .error(404, "Not Found")
         }
@@ -79,17 +79,17 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                 guard validEmptyBody(request.body) else { return .error(400, "Invalid docker request") }
                 return json(["result": "ok", "data": [String: Any]()])
             case "POST":
-                return .error(400, "Docker registry management is not supported in macha")
+                return .error(400, "Docker registry management is not supported in macHA")
             default:
                 return .error(405, "Method not allowed")
             }
         case ["docker", "options"], ["docker", "migrate-storage-driver"]:
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            return .error(400, "Docker engine management is not supported in macha")
+            return .error(400, "Docker engine management is not supported in macHA")
         default:
             if parts.count == 3, parts[1] == "registries" {
                 guard request.method == "DELETE" else { return .error(405, "Method not allowed") }
-                return .error(400, "Docker registry management is not supported in macha")
+                return .error(400, "Docker registry management is not supported in macHA")
             }
             return .error(404, "Not Found")
         }
@@ -118,7 +118,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
             return pluginStats(request, version: version)
         case ["dns", "update"], ["dns", "restart"], ["dns", "options"], ["dns", "reset"]:
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            return .error(400, "Supervisor DNS plugin is not used in macha")
+            return .error(400, "Supervisor DNS plugin is not used in macHA")
         default:
             return .error(404, "Not Found")
         }
@@ -174,7 +174,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
             return pluginStats(request, version: version)
         case ["cli", "update"]:
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            return .error(400, "Supervisor CLI plugin is not used in macha")
+            return .error(400, "Supervisor CLI plugin is not used in macHA")
         default:
             return .error(404, "Not Found")
         }
@@ -197,7 +197,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
             return pluginStats(request, version: version)
         case ["multicast", "update"], ["multicast", "restart"]:
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            return .error(400, "Supervisor Multicast plugin is managed by macha's built-in mDNS relay")
+            return .error(400, "Supervisor Multicast plugin is managed by macHA's built-in mDNS relay")
         default:
             return .error(404, "Not Found")
         }
@@ -221,7 +221,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
             return pluginStats(request, version: version)
         case ["observer", "update"]:
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            return .error(400, "Supervisor Observer plugin is not used in macha")
+            return .error(400, "Supervisor Observer plugin is not used in macHA")
         default:
             return .error(404, "Not Found")
         }

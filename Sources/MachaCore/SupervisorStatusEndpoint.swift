@@ -239,11 +239,11 @@ actor SupervisorStatusEndpoint {
         }
         if target.path == "/supervisor/update" {
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            return .error(400, "Supervisor updates are not available in macha")
+            return .error(400, "Supervisor updates are not available in macHA")
         }
         if target.path == "/supervisor/restart" {
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            return .error(400, "Supervisor restart is not supported in macha")
+            return .error(400, "Supervisor restart is not supported in macHA")
         }
         if target.path == "/supervisor/reload" || target.path == "/refresh_updates" || target.path == "/reload_updates" {
             return await handleRefreshAction(request)

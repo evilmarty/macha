@@ -96,7 +96,7 @@ actor SupervisorTimeEndpoint {
                 return .error(400, "Invalid use_ntp option")
             }
             guard number.boolValue == usesNTP() else {
-                return .error(400, "Modifying NTP settings is not supported in macha")
+                return .error(400, "Modifying NTP settings is not supported in macHA")
             }
         }
         if let rawTimezone = body["timezone"] {

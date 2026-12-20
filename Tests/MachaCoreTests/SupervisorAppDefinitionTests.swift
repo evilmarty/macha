@@ -338,4 +338,65 @@ final class SupervisorAppDefinitionTests: XCTestCase {
             XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_caps", configuration: invalid))
         }
     }
+
+    func testMachineCompatibilityFiltering() throws {
+        let base: [String: Any] = ["version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"]
+
+        // Empty or omitted machine list is compatible
+        let omitted = try SupervisorAppDefinition(slug: "core_test", configuration: base)
+        XCTAssertEqual(omitted.machine, [])
+
+        var empty = base
+        empty["machine"] = [String]()
+        XCTAssertEqual(try SupervisorAppDefinition(slug: "core_test", configuration: empty).machine, [])
+
+        // Exclusion-only lists that do not exclude macHA are accepted
+        var exclusionsOnly = base
+        exclusionsOnly["machine"] = ["!raspberrypi3", "!armv7"]
+        let excludedDef = try SupervisorAppDefinition(slug: "core_test", configuration: exclusionsOnly)
+        XCTAssertEqual(excludedDef.machine, ["!raspberrypi3", "!armv7"])
+
+        // Hardware-specific allowlists and mixed allowlist + exclusion are rejected when macHA has no SBC machine ID
+        for rules in [
+            ["raspberrypi4-64"],
+            ["raspberrypi4-64", "odroid-n2"],
+            ["raspberrypi4-64", "!raspberrypi3"]
+        ] {
+            var config = base
+            config["machine"] = rules
+            XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: config))
+        }
+
+        // Explicit machine evaluation supports allowlists and exclusion precedence
+        var rpiOnly = base
+        rpiOnly["machine"] = ["raspberrypi4-64"]
+        XCTAssertNoThrow(try SupervisorAppDefinition(slug: "core_test", configuration: rpiOnly,
+                                                     currentMachine: "raspberrypi4-64"))
+        XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: rpiOnly,
+                                                         currentMachine: "raspberrypi3"))
+
+        XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: exclusionsOnly,
+                                                         currentMachine: "raspberrypi3"))
+        XCTAssertNoThrow(try SupervisorAppDefinition(slug: "core_test", configuration: exclusionsOnly,
+                                                     currentMachine: "raspberrypi4-64"))
+
+        var conflicting = base
+        conflicting["machine"] = ["raspberrypi4-64", "!raspberrypi4-64"]
+        XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: conflicting,
+                                                         currentMachine: "raspberrypi4-64"))
+
+        // Invalid machine metadata is rejected
+        for invalid in [
+            "raspberrypi4-64" as Any,
+            [123] as Any,
+            [""] as Any,
+            ["!"] as Any,
+            ["!!raspberrypi3"] as Any,
+            ["rpi 4"] as Any
+        ] {
+            var config = base
+            config["machine"] = invalid
+            XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: config))
+        }
+    }
 }

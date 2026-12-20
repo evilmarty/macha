@@ -1904,6 +1904,84 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         try await runtime.suspend()
     }
 
+    func testMachineCompatibilityInStoreAvailabilityAndInstall() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let catalogDirectory = directory.appendingPathComponent("catalog")
+        let repoRoot = catalogDirectory.appendingPathComponent("repositories/core", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoRoot.appendingPathComponent(".git", isDirectory: true),
+                                                withIntermediateDirectories: true)
+
+        let excludedDir = repoRoot.appendingPathComponent("excluded", isDirectory: true)
+        try FileManager.default.createDirectory(at: excludedDir, withIntermediateDirectories: true)
+        try Data("""
+        name: Exclusion Only App
+        slug: excluded
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/excluded
+        machine:
+          - "!raspberrypi3"
+          - "!armv7"
+        """.utf8).write(to: excludedDir.appendingPathComponent("config.yaml"))
+
+        let rpiDir = repoRoot.appendingPathComponent("rpionly", isDirectory: true)
+        try FileManager.default.createDirectory(at: rpiDir, withIntermediateDirectories: true)
+        try Data("""
+        name: Raspberry Pi App
+        slug: rpionly
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/rpionly
+        machine:
+          - raspberrypi4-64
+        """.utf8).write(to: rpiDir.appendingPathComponent("config.yaml"))
+
+        let endpoint = try SupervisorAppsEndpoint(directory: catalogDirectory) { _ in }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData, launch: { _, _ in EndpointAppGuest() },
+            resolve: { _ in "sha256:" + String(repeating: "c", count: 64) }, report: { _ in }
+        )
+        try await runtime.activate()
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
+
+        let excludedStoreResp = await endpoint.response(to: request("/store/addons/core_excluded"))
+        let excludedStore = try XCTUnwrap(try data(excludedStoreResp)["data"] as? [String: Any])
+        XCTAssertEqual(excludedStore["available"] as? Bool, true)
+
+        let excludedAvailability = await endpoint.response(to: request("/store/addons/core_excluded/availability"))
+        XCTAssertEqual(excludedAvailability.status, 200)
+
+        let rpiStoreResp = await endpoint.response(to: request("/store/addons/core_rpionly"))
+        let rpiStore = try XCTUnwrap(try data(rpiStoreResp)["data"] as? [String: Any])
+        XCTAssertEqual(rpiStore["available"] as? Bool, false)
+
+        let rpiAvailability = await endpoint.response(to: request("/store/addons/core_rpionly/availability"))
+        XCTAssertEqual(rpiAvailability.status, 409)
+        XCTAssertEqual(try data(rpiAvailability)["message"] as? String, "App is not available for this machine")
+
+        let rpiInfoResp = await endpoint.response(to: request("/addons/core_rpionly/info"))
+        let rpiInfo = try XCTUnwrap(try data(rpiInfoResp)["data"] as? [String: Any])
+        XCTAssertEqual(rpiInfo["machine"] as? [String], ["raspberrypi4-64"])
+        XCTAssertEqual(rpiInfo["available"] as? Bool, false)
+
+        let rpiInstall = await endpoint.response(to: request("/store/addons/core_rpionly/install", method: "POST"))
+        XCTAssertEqual(rpiInstall.status, 400)
+
+        let excludedInstall = await endpoint.response(to: request("/store/addons/core_excluded/install", method: "POST"))
+        XCTAssertEqual(excludedInstall.status, 200)
+
+        try await runtime.suspend()
+    }
+
     private func makeEndpoint() throws -> SupervisorAppsEndpoint {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }

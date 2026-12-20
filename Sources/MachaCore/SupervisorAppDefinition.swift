@@ -35,12 +35,17 @@ struct SupervisorAppDefinition: Sendable {
     let ulimits: [SupervisorAppUlimit]
     let journald: Bool
     let degradedCapabilities: [String]
+    let machine: [String]
     let mappings: [SupervisorAppMapping]
     let bootConfig: SupervisorAppBootConfig
     let watchdogURL: String?
 
+    /// macHA runs on macOS without a Home Assistant OS SBC machine identifier (matching `"machine": null` in Supervisor status).
+    static let currentMachine: String? = nil
+
     init(slug: String, configuration: [String: Any], sourceDirectory: URL? = nil,
-         currentCoreVersion: String = CoreVersion.minimumSupportedString) throws {
+         currentCoreVersion: String = CoreVersion.minimumSupportedString,
+         currentMachine: String? = SupervisorAppDefinition.currentMachine) throws {
         guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppDefinitionError.invalid("slug") }
         guard let architectures = configuration["arch"] as? [String] else {
             throw SupervisorAppDefinitionError.invalid("architecture")
@@ -91,11 +96,15 @@ struct SupervisorAppDefinition: Sendable {
                 degradedCapabilities.append(field)
             }
         }
-        for field in ["devices", "privileged", "machine"] {
+        for field in ["devices", "privileged"] {
             if let value = configuration[field] {
                 guard let list = value as? [Any] else { throw SupervisorAppDefinitionError.invalid(field) }
                 if !list.isEmpty { throw SupervisorAppDefinitionError.unsupported(field) }
             }
+        }
+        let machine = try Self.validateMachine(configuration["machine"])
+        guard Self.isMachineCompatible(machine, machine: currentMachine) else {
+            throw SupervisorAppDefinitionError.unsupported("machine")
         }
         var discovery: [String] = []
         if let value = configuration["discovery"] {
@@ -334,6 +343,7 @@ struct SupervisorAppDefinition: Sendable {
         self.ulimits = ulimits
         journald = try Self.boolean("journald", in: configuration, default: false)
         self.degradedCapabilities = degradedCapabilities
+        self.machine = machine
         self.mappings = mappings
         self.bootConfig = bootConfig
         self.watchdogURL = watchdogURL
@@ -380,6 +390,51 @@ struct SupervisorAppDefinition: Sendable {
             return port
         }
         return SupervisorAppIngress.dynamicPortRange.lowerBound
+    }
+
+    static func validateMachine(_ value: Any?) throws -> [String] {
+        guard let value else { return [] }
+        guard let list = value as? [String] else {
+            throw SupervisorAppDefinitionError.invalid("machine")
+        }
+        for entry in list {
+            let name = entry.hasPrefix("!") ? entry.dropFirst() : entry[...]
+            guard !name.isEmpty, name.utf8.count <= 128,
+                  name.utf8.allSatisfy({
+                      (48...57).contains($0) || (65...90).contains($0) ||
+                          (97...122).contains($0) || $0 == 45 || $0 == 95
+                  }) else {
+                throw SupervisorAppDefinitionError.invalid("machine")
+            }
+        }
+        return list
+    }
+
+    static func isMachineCompatible(_ rules: [String], machine: String? = currentMachine) -> Bool {
+        guard !rules.isEmpty else { return true }
+        var allowlist: Set<String> = []
+        var exclusions: Set<String> = []
+        for entry in rules {
+            if entry.hasPrefix("!") {
+                exclusions.insert(String(entry.dropFirst()))
+            } else {
+                allowlist.insert(entry)
+            }
+        }
+        if let machine, exclusions.contains(machine) {
+            return false
+        }
+        if !allowlist.isEmpty {
+            guard let machine, allowlist.contains(machine) else {
+                return false
+            }
+        }
+        return true
+    }
+
+    static func isMachineCompatible(in configuration: [String: Any], machine: String? = currentMachine) -> Bool {
+        guard let rules = try? validateMachine(configuration["machine"]) else { return false }
+        return isMachineCompatible(rules, machine: machine)
     }
 
     private static func boolean(_ key: String, in configuration: [String: Any], default fallback: Bool) throws -> Bool {

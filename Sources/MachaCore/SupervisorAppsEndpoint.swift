@@ -89,6 +89,14 @@ actor SupervisorAppsEndpoint {
         let config: [String: Any]
         let root: URL
 
+        var isArchitectureAvailable: Bool {
+            (config["arch"] as? [String] ?? []).contains("aarch64")
+        }
+
+        var isMachineAvailable: Bool {
+            SupervisorAppDefinition.isMachineCompatible(in: config)
+        }
+
         var storeModel: [String: Any] {
             let architectures = config["arch"] as? [String] ?? []
             let version = config["version"] as? String
@@ -98,7 +106,7 @@ actor SupervisorAppsEndpoint {
                 "description": config["description"] as? String ?? "",
                 "advanced": false,
                 "arch": architectures,
-                "available": architectures.contains("aarch64"),
+                "available": isArchitectureAvailable && isMachineAvailable,
                 "build": config["image"] == nil,
                 "documentation": file("DOCS.md") != nil,
                 "homeassistant": config["homeassistant"] ?? NSNull(),
@@ -202,6 +210,7 @@ actor SupervisorAppsEndpoint {
             value["changelog"] = file("CHANGELOG.md") != nil
             value["translations"] = translations
             value["boot_config"] = (config["boot"] as? String) ?? SupervisorAppBootConfig.auto.rawValue
+            value["machine"] = config["machine"] as? [String] ?? []
             value["system_managed"] = false
             value["system_managed_config_entry"] = NSNull()
             return value
@@ -621,8 +630,11 @@ actor SupervisorAppsEndpoint {
                 if parts.count == 4, ["availability", "changelog", "documentation"].contains(parts[3]) {
                     switch parts[3] {
                     case "availability":
-                        guard app.storeModel["available"] as? Bool == true else {
+                        guard app.isArchitectureAvailable else {
                             return .error(409, "App is not available for this architecture")
+                        }
+                        guard app.isMachineAvailable else {
+                            return .error(409, "App is not available for this machine")
                         }
                         return try json(["result": "ok", "data": [:] as [String: Any]])
                     default:

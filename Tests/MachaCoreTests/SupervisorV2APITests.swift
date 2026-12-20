@@ -458,17 +458,27 @@ final class SupervisorV2APITests: XCTestCase {
         XCTAssertNotNil(v2Details["apps"])
         XCTAssertNil(v2Details["addons"])
 
-        // POST /v2/backups/new/partial accepts "apps": [] and rejects "addons": []
+        // POST /v2/backups/new/partial accepts "apps": [] and "apps": "ALL" and rejects "addons"
         let v2CreateOK = await router.response(to: req(
             "/v2/backups/new/partial", method: "POST",
             body: #"{"name":"B1","homeassistant":true,"apps":[]}"#
         ))
         XCTAssertEqual(v2CreateOK.status, 200)
+        let v2CreateAll = await router.response(to: req(
+            "/v2/backups/new/partial", method: "POST",
+            body: #"{"name":"B1","homeassistant":true,"apps":"ALL"}"#
+        ))
+        XCTAssertEqual(v2CreateAll.status, 200)
         let v2CreateBad = await router.response(to: req(
             "/v2/backups/new/partial", method: "POST",
             body: #"{"name":"B1","homeassistant":true,"addons":[]}"#
         ))
         XCTAssertEqual(v2CreateBad.status, 400)
+        let v2CreateAllBad = await router.response(to: req(
+            "/v2/backups/new/partial", method: "POST",
+            body: #"{"name":"B1","homeassistant":true,"addons":"ALL"}"#
+        ))
+        XCTAssertEqual(v2CreateAllBad.status, 400)
         let v1CreateBad = await router.response(to: req(
             "/backups/new/partial", method: "POST",
             body: #"{"name":"B1","homeassistant":true,"apps":[]}"#

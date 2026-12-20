@@ -174,6 +174,7 @@ struct SupervisorBackupRequest: Decodable, Sendable {
     let includeDatabase: Bool
     let folders: [SupervisorBackupFolder]
     let addons: [String]
+    let includeAllAddons: Bool
     let background: Bool
     let locations: [SupervisorBackupLocation]
     let locationExplicit: Bool
@@ -191,6 +192,7 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         includeDatabase: Bool = true,
         folders: [SupervisorBackupFolder] = [],
         addons: [String] = [],
+        includeAllAddons: Bool = false,
         background: Bool = false,
         locations: [SupervisorBackupLocation] = [.local],
         locationExplicit: Bool = false,
@@ -205,6 +207,7 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         self.includeDatabase = includeDatabase
         self.folders = folders
         self.addons = addons
+        self.includeAllAddons = includeAllAddons
         self.background = background
         self.locations = locations
         self.locationExplicit = locationExplicit
@@ -239,8 +242,8 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let decodedName = try values.decodeIfPresent(String.self, forKey: .name)
         let name: String
-        if let decodedName {
-            guard !decodedName.isEmpty, decodedName.utf8.count <= 1024 else {
+        if let decodedName, !decodedName.isEmpty {
+            guard decodedName.utf8.count <= 1024 else {
                 throw SupervisorBackupRequestError.invalid
             }
             name = decodedName
@@ -252,10 +255,12 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         let includeHomeAssistant: Bool
         let folders: [SupervisorBackupFolder]
         let addons: [String]
+        let includeAllAddons: Bool
         if backupType == .full {
             includeHomeAssistant = true
             folders = SupervisorBackupFolder.allCases
             addons = []
+            includeAllAddons = true
         } else {
             var homeassistant = try values.decodeIfPresent(Bool.self, forKey: .homeassistant) ?? false
             let rawFolders = try values.decodeIfPresent([String].self, forKey: .folders) ?? []
@@ -272,22 +277,33 @@ struct SupervisorBackupRequest: Decodable, Sendable {
                 }
             }
             let appsKey: CodingKeys = version == .v2 ? .apps : .addons
-            let rawAddons = try values.decodeIfPresent([String].self, forKey: appsKey) ?? []
             var parsedAddons: [String] = []
-            for slug in rawAddons {
-                guard SupervisorAppRecord.validSlug(slug) else {
-                    throw SupervisorBackupRequestError.invalid
-                }
-                if !parsedAddons.contains(slug) {
-                    parsedAddons.append(slug)
+            var allAddons = false
+            if values.contains(appsKey), !(try values.decodeNil(forKey: appsKey)) {
+                if let flag = try? values.decode(String.self, forKey: appsKey) {
+                    guard flag == "ALL" else {
+                        throw SupervisorBackupRequestError.invalid
+                    }
+                    allAddons = true
+                } else {
+                    let rawAddons = try values.decode([String].self, forKey: appsKey)
+                    for slug in rawAddons {
+                        guard SupervisorAppRecord.validSlug(slug) else {
+                            throw SupervisorBackupRequestError.invalid
+                        }
+                        if !parsedAddons.contains(slug) {
+                            parsedAddons.append(slug)
+                        }
+                    }
                 }
             }
-            guard homeassistant || !parsedFolders.isEmpty || !parsedAddons.isEmpty else {
+            guard homeassistant || !parsedFolders.isEmpty || allAddons || !parsedAddons.isEmpty else {
                 throw SupervisorBackupRequestError.unsupported
             }
             includeHomeAssistant = homeassistant
             folders = parsedFolders
             addons = parsedAddons
+            includeAllAddons = allAddons
         }
         let parsedLocations = try SupervisorBackupLocation.decodeListIfPresent(from: values, forKey: .location)
         let locations = parsedLocations ?? [.local]
@@ -303,6 +319,7 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         self.includeDatabase = !(try values.decodeIfPresent(Bool.self, forKey: .excludeDatabase) ?? false)
         self.folders = folders
         self.addons = addons
+        self.includeAllAddons = includeAllAddons
         self.background = background
         self.locations = locations
         self.locationExplicit = locationExplicit

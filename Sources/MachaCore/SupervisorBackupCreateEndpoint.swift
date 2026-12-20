@@ -25,8 +25,11 @@ struct SupervisorBackupCreateEndpoint: Sendable {
             let body = (backupType == .full && request.body.isEmpty) ? Data("{}".utf8) : request.body
             options = try decoder.decode(SupervisorBackupRequest.self, from: body)
         } catch SupervisorBackupRequestError.unsupported {
+            NSLog("macha: rejected Supervisor backup request (%@): unsupported scope or options", request.target)
             return .error(400, "Unsupported backup scope or options")
         } catch {
+            NSLog("macha: rejected Supervisor backup request (%@): invalid options (%@)",
+                  request.target, Self.decodeErrorSummary(error))
             return .error(400, "Invalid backup options")
         }
         do {
@@ -71,5 +74,25 @@ struct SupervisorBackupCreateEndpoint: Sendable {
             NSLog("macha: unable to start Supervisor backup")
             return .error(500, "Unable to start backup")
         }
+    }
+
+    private static func decodeErrorSummary(_ error: any Error) -> String {
+        switch error {
+        case let DecodingError.typeMismatch(_, context):
+            return "typeMismatch at \(codingPath(context))"
+        case let DecodingError.valueNotFound(_, context):
+            return "valueNotFound at \(codingPath(context))"
+        case let DecodingError.keyNotFound(key, context):
+            return "keyNotFound \(key.stringValue) at \(codingPath(context))"
+        case let DecodingError.dataCorrupted(context):
+            return "dataCorrupted at \(codingPath(context))"
+        default:
+            return String(describing: type(of: error))
+        }
+    }
+
+    private static func codingPath(_ context: DecodingError.Context) -> String {
+        let path = context.codingPath.map(\.stringValue).joined(separator: ".")
+        return path.isEmpty ? "<root>" : path
     }
 }

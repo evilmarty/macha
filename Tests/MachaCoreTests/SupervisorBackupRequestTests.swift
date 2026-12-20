@@ -124,6 +124,50 @@ final class SupervisorBackupRequestTests: XCTestCase {
         XCTAssertTrue(request.locationExplicit)
     }
 
+    func testDecodesAllAddonsFlagAndEmptyName() throws {
+        let manualBackupJSON = """
+        {"name":"Manual backup","compressed":true,"location":[".local"],
+         "homeassistant":true,"folders":["ssl"],"addons":"ALL","background":true,
+         "homeassistant_exclude_database":false,
+         "extra":{"supervisor.backup_request_date":"2026-12-20T20:40:27+00:00"},
+         "filename":"manual_backup_2026-12-20_20.40_27000000.tar"}
+        """
+        let manual = try JSONDecoder().decode(
+            SupervisorBackupRequest.self,
+            from: Data(manualBackupJSON.utf8)
+        )
+        XCTAssertTrue(manual.includeAllAddons)
+        XCTAssertTrue(manual.addons.isEmpty)
+        XCTAssertTrue(manual.includeHomeAssistant)
+
+        let allOnly = try JSONDecoder().decode(
+            SupervisorBackupRequest.self,
+            from: Data(#"{"homeassistant":false,"addons":"ALL"}"#.utf8)
+        )
+        XCTAssertTrue(allOnly.includeAllAddons)
+        XCTAssertFalse(allOnly.includeHomeAssistant)
+
+        let v2Decoder = JSONDecoder()
+        v2Decoder.userInfo[.supervisorAPIVersion] = SupervisorAPIVersion.v2
+        let v2All = try v2Decoder.decode(
+            SupervisorBackupRequest.self,
+            from: Data(#"{"homeassistant":true,"apps":"ALL"}"#.utf8)
+        )
+        XCTAssertTrue(v2All.includeAllAddons)
+        XCTAssertTrue(v2All.addons.isEmpty)
+
+        let emptyName = try JSONDecoder().decode(
+            SupervisorBackupRequest.self,
+            from: Data(#"{"name":"","homeassistant":true}"#.utf8)
+        )
+        XCTAssertEqual(emptyName.name, "Backup")
+
+        XCTAssertThrowsError(try JSONDecoder().decode(
+            SupervisorBackupRequest.self,
+            from: Data(#"{"homeassistant":true,"addons":"NONE"}"#.utf8)
+        ))
+    }
+
     func testRejectsUnsupportedScopesAndUnrecognizedFields() throws {
         for extra in [
             #""folders":["ssl","bogus"]"#,

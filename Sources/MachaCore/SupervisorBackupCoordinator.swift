@@ -54,11 +54,12 @@ actor SupervisorBackupCoordinator {
         } else if let ssl, options.folders.contains(.ssl) {
             folders[.ssl] = ssl
         }
+        let includeAllInstalled = options.type == .full || options.includeAllAddons
         let snapshot: SupervisorAppsEndpoint.BackupSnapshot
-        if let apps, let directory, options.type == .full || !options.addons.isEmpty {
+        if let apps, let directory, includeAllInstalled || !options.addons.isEmpty {
             snapshot = try await apps.backupSnapshot(
-                requestedSlugs: options.type == .full ? nil : options.addons,
-                includeAllInstalled: options.type == .full,
+                requestedSlugs: includeAllInstalled ? nil : options.addons,
+                includeAllInstalled: includeAllInstalled,
                 directory: directory
             )
         } else {

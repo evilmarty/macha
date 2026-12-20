@@ -89,6 +89,29 @@ final class SupervisorBackupCreateEndpointTests: XCTestCase {
         XCTAssertEqual(busy.status, 409)
     }
 
+    func testManualBackupWithAllAddonsFlagReturnsRunningJob() async throws {
+        actor Received {
+            var request: SupervisorBackupRequest?
+            func record(_ request: SupervisorBackupRequest) { self.request = request }
+        }
+        let received = Received()
+        let job = SupervisorJob(id: UUID(), kind: .backup, created: Date(), version: 1,
+                                state: .running, reference: nil, error: nil)
+        let endpoint = SupervisorBackupCreateEndpoint { options in
+            await received.record(options)
+            return job
+        }
+        let body = Data("""
+        {"name":"Manual","compressed":true,"background":true,
+         "homeassistant":true,"folders":["ssl"],"addons":"ALL","location":[".local"]}
+        """.utf8)
+        let response = await endpoint.response(to: request(body))
+        XCTAssertEqual(response.status, 200)
+        let options = await received.request
+        XCTAssertEqual(options?.includeAllAddons, true)
+        XCTAssertEqual(options?.addons, [])
+    }
+
     func testFullBackupRouteDefaultsToAllFoldersAndAcceptsEmptyBody() async throws {
         actor Capture {
             var last: SupervisorBackupRequest?

@@ -136,6 +136,7 @@ public actor MachaRuntime: SupervisorRuntime {
     private let hostPortOverride: UInt16?
     private let preferences: MachaPreferences?
     private let coreUpdateChecker: CoreUpdateChecker
+    private let macOSUpdateChecker: MacOSUpdateChecker
     private var installedCoreVersion: String = CoreVersion.minimumSupportedString
     private var sharedFolderOrigins: SharedFolderOrigins
     private var allowHostPowerControl: Bool
@@ -200,6 +201,10 @@ public actor MachaRuntime: SupervisorRuntime {
             coreUpdateChecker = CoreUpdateChecker(report: { message in
                 do { try supervisorLog.record(message) }
                 catch { NSLog("macha: unable to write Core update warning") }
+            })
+            macOSUpdateChecker = MacOSUpdateChecker(report: { message in
+                do { try supervisorLog.record(message) }
+                catch { NSLog("macha: unable to write macOS update warning") }
             })
             lockFD = fd
             let settings = URLSessionConfiguration.ephemeral
@@ -358,6 +363,7 @@ public actor MachaRuntime: SupervisorRuntime {
                     refreshUpdates: { [weak self] in
                         if let self {
                             await self.refreshCoreUpdates()
+                            _ = await self.macOSUpdateChecker.refreshBestEffort(scan: true)
                         }
                         try await apps.refreshUpdates()
                     }
@@ -440,6 +446,9 @@ public actor MachaRuntime: SupervisorRuntime {
                 )
                 supervisorSession = session
                 createdSession = true
+                Task { [macOSUpdateChecker] in
+                    _ = await macOSUpdateChecker.refreshBestEffort(scan: false)
+                }
                 let outcome = try await session.service.reconcileAfterGuestsStopped(directory: directory)
                 try await session.appRuntime.registry.recoverAfterGuestsStopped()
                 report(.installedApps(await session.apps.installedApps()))
@@ -727,6 +736,7 @@ public actor MachaRuntime: SupervisorRuntime {
         }
         let summary = try await apps.supervisorSummary()
         let latestCoreVersion = await coreUpdateChecker.currentLatestVersion()
+        let latestOSVersion = await macOSUpdateChecker.currentLatestVersion()
         let internet = await coreUpdateChecker.internetAvailable()
         let gib = Double(1024 * 1024 * 1024)
         return .init(supervisorVersion: "0.1.0", coreVersion: installedCoreVersion,
@@ -734,6 +744,7 @@ public actor MachaRuntime: SupervisorRuntime {
                      guestAddress: network.guest, gateway: network.gateway, subnet: network.subnet,
                      hostname: Host.current().localizedName ?? "macha",
                      operatingSystem: SupervisorStatusEndpoint.hostOperatingSystemString(),
+                     osVersionLatest: latestOSVersion,
                      architecture: "aarch64", port: 8123, ssl: false, diskFree: free / gib,
                      diskTotal: total / gib, diskUsed: (total - free) / gib,
                      healthy: cleanupFailure == nil, internetAvailable: internet,

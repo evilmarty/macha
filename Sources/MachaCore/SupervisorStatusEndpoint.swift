@@ -14,6 +14,8 @@ actor SupervisorStatusEndpoint {
         let subnet: String
         let hostname: String
         let operatingSystem: String
+        let osVersionLatest: String?
+        let osUpdateAvailable: Bool
         let architecture: String
         let port: Int
         let ssl: Bool
@@ -30,7 +32,9 @@ actor SupervisorStatusEndpoint {
              coreVersionLatest: String? = nil, coreUpdateAvailable: Bool? = nil,
              image: String,
              guestAddress: String, gateway: String, subnet: String,
-             hostname: String, operatingSystem: String, architecture: String,
+             hostname: String, operatingSystem: String,
+             osVersionLatest: String? = nil, osUpdateAvailable: Bool? = nil,
+             architecture: String,
              port: Int, ssl: Bool, diskFree: Double, diskTotal: Double,
              diskUsed: Double, healthy: Bool, internetAvailable: Bool,
              addons: [SupervisorAppsEndpoint.Summary.Addon] = [],
@@ -48,6 +52,10 @@ actor SupervisorStatusEndpoint {
             self.subnet = subnet
             self.hostname = hostname
             self.operatingSystem = operatingSystem
+            self.osVersionLatest = osVersionLatest
+            self.osUpdateAvailable = osUpdateAvailable ?? (osVersionLatest.map {
+                MacOSVersion.isNewer($0, than: operatingSystem)
+            } ?? false)
             self.architecture = architecture
             self.port = port
             self.ssl = ssl
@@ -322,6 +330,15 @@ actor SupervisorStatusEndpoint {
                         "version_latest": facts.coreVersionLatest as Any? ?? null
                     ])
                 }
+                if facts.osUpdateAvailable {
+                    updates.append([
+                        "update_type": "os",
+                        "name": "macOS",
+                        "icon": null,
+                        "panel_path": "/update-available/os",
+                        "version_latest": facts.osVersionLatest as Any? ?? null
+                    ])
+                }
                 let updateType = version == .v2 ? "app" : "addon"
                 updates.append(contentsOf: facts.addons
                     .filter(\.updateAvailable)
@@ -337,8 +354,11 @@ actor SupervisorStatusEndpoint {
                 data = ["available_updates": updates]
             case "/os/info":
                 data = [
-                    "version": facts.operatingSystem, "version_latest": null, "version_pending": null,
-                    "update_available": false, "board": null, "boot": null, "data_disk": null,
+                    "version": facts.operatingSystem,
+                    "version_latest": facts.osVersionLatest as Any? ?? null,
+                    "version_pending": null,
+                    "update_available": facts.osUpdateAvailable,
+                    "board": null, "boot": null, "data_disk": null,
                     "boot_slots": [String: String]()
                 ]
             case "/host/info":

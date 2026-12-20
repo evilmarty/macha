@@ -51,6 +51,30 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         XCTAssertEqual(host["features"] as? [String], ["reboot", "shutdown"])
     }
 
+    func testStatusReportsAvailableOSUpdateInOSInfoAndAvailableUpdates() async throws {
+        let factsWithOSUpdate = SupervisorStatusEndpoint.Facts(
+            supervisorVersion: "0.1.0", coreVersion: "2026.12.2", image: "example/core",
+            guestAddress: "192.0.2.2", gateway: "192.0.2.1", subnet: "192.0.2.0/24",
+            hostname: "test-host", operatingSystem: "macOS 26.2", osVersionLatest: "macOS 26.3",
+            architecture: "aarch64",
+            port: 9999, ssl: false, diskFree: 10, diskTotal: 100, diskUsed: 90,
+            healthy: true, internetAvailable: true
+        )
+        let endpoint = SupervisorStatusEndpoint(timezone: "UTC") { factsWithOSUpdate }
+        let os = try await data(endpoint, "/os/info")
+        XCTAssertEqual(os["version"] as? String, "macOS 26.2")
+        XCTAssertEqual(os["version_latest"] as? String, "macOS 26.3")
+        XCTAssertEqual(os["update_available"] as? Bool, true)
+
+        let available = try await data(endpoint, "/available_updates")
+        let updates = try XCTUnwrap(available["available_updates"] as? [[String: Any]])
+        XCTAssertEqual(updates.count, 1)
+        XCTAssertEqual(updates[0]["update_type"] as? String, "os")
+        XCTAssertEqual(updates[0]["name"] as? String, "macOS")
+        XCTAssertEqual(updates[0]["panel_path"] as? String, "/update-available/os")
+        XCTAssertEqual(updates[0]["version_latest"] as? String, "macOS 26.3")
+    }
+
     func testOptionsAreValidatedBeforeUpdatingStatus() async throws {
         let endpoint = SupervisorStatusEndpoint(timezone: "UTC") { Self.facts }
         let invalid = await endpoint.response(to: request(

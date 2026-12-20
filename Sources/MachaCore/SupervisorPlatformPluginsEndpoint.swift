@@ -52,7 +52,11 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
     private func handleOS(parts: [String], request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
         guard parts.count >= 2 else { return .error(404, "Not Found") }
         switch parts[1] {
-        case "update", "config", "datadisk", "boot-slot", "boards":
+        case "update":
+            guard parts.count == 2 else { return .error(404, "Not Found") }
+            guard request.method == "POST" else { return .error(405, "Method not allowed") }
+            return .error(400, "macOS updates must be installed from System Settings -> Software Update on this Mac")
+        case "config", "datadisk", "boot-slot", "boards":
             return .error(400, "Home Assistant OS operations are not supported on macOS")
         default:
             return .error(404, "Not Found")

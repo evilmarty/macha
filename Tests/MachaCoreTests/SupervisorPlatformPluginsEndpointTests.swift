@@ -6,8 +6,19 @@ final class SupervisorPlatformPluginsEndpointTests: XCTestCase {
     func testOSAndDockerEndpoints() throws {
         let endpoint = SupervisorPlatformPluginsEndpoint()
 
-        // /os/* mutations return 400
-        for path in ["/os/update", "/os/config/sync", "/os/datadisk/move", "/os/boot-slot", "/os/boards/green"] {
+        // /os/update instructs user to install via System Settings (POST only)
+        let osUpdatePost = endpoint.response(to: .init(method: "POST", target: "/os/update", range: nil, body: Data()))
+        XCTAssertEqual(osUpdatePost.status, 400)
+        if case .data(let body) = osUpdatePost.body {
+            XCTAssertTrue(String(decoding: body, as: UTF8.self).contains("System Settings"))
+        } else {
+            XCTFail("Expected data body for /os/update")
+        }
+        let osUpdateGet = endpoint.response(to: .init(method: "GET", target: "/os/update", range: nil, body: Data()))
+        XCTAssertEqual(osUpdateGet.status, 405)
+
+        // /os/* other mutations return 400
+        for path in ["/os/config/sync", "/os/datadisk/move", "/os/boot-slot", "/os/boards/green"] {
             let res = endpoint.response(to: .init(method: "POST", target: path, range: nil, body: Data()))
             XCTAssertEqual(res.status, 400, "Expected 400 for \(path)")
         }

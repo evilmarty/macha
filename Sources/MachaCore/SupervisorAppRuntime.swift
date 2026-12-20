@@ -194,6 +194,10 @@ actor SupervisorAppRuntime {
     func prepare(_ definition: SupervisorAppDefinition) async throws {
         let label = "App \(definition.slug) install"
         report("\(label) requested.")
+        if !definition.degradedCapabilities.isEmpty {
+            let list = definition.degradedCapabilities.joined(separator: ", ")
+            report("App \(definition.slug) requests unavailable macOS capabilities (\(list)); running without them.")
+        }
         var completed = false
         defer { report("\(label) \(completed ? "completed" : "failed").") }
         guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }
@@ -331,6 +335,10 @@ actor SupervisorAppRuntime {
         let slug = definition.slug
         let label = "App \(slug) \(labelVerb)"
         report("\(label) requested.")
+        if !definition.degradedCapabilities.isEmpty {
+            let list = definition.degradedCapabilities.joined(separator: ", ")
+            report("App \(slug) requests unavailable macOS capabilities (\(list)); running without them.")
+        }
         var completed = false
         defer { report("\(label) \(completed ? "completed" : "failed").") }
         guard accepting, cleanupFailure == nil else { throw SupervisorAppRuntimeError.unavailable }

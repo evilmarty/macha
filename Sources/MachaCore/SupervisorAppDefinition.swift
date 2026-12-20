@@ -34,6 +34,7 @@ struct SupervisorAppDefinition: Sendable {
     let stdin: Bool
     let ulimits: [SupervisorAppUlimit]
     let journald: Bool
+    let degradedCapabilities: [String]
     let mappings: [SupervisorAppMapping]
     let bootConfig: SupervisorAppBootConfig
     let watchdogURL: String?
@@ -77,11 +78,17 @@ struct SupervisorAppDefinition: Sendable {
             buildSpec = try SupervisorAppBuildSpec.load(from: sourceDirectory)
             imageName = "local/\(slug)"
         }
-        for field in ["host_network", "host_pid", "host_ipc", "host_uts", "host_dbus", "full_access",
-                      "docker_api", "audio", "video", "gpio", "usb", "uart",
+        for field in ["host_network", "host_pid", "host_ipc", "host_uts", "full_access",
+                      "docker_api", "video", "gpio", "usb",
                       "devicetree", "kernel_modules", "realtime", "udev"] {
             if try Self.boolean(field, in: configuration, default: false) {
                 throw SupervisorAppDefinitionError.unsupported(field)
+            }
+        }
+        var degradedCapabilities: [String] = []
+        for field in ["host_dbus", "audio", "uart"] {
+            if try Self.boolean(field, in: configuration, default: false) {
+                degradedCapabilities.append(field)
             }
         }
         for field in ["devices", "privileged", "machine"] {
@@ -326,6 +333,7 @@ struct SupervisorAppDefinition: Sendable {
         stdin = try Self.boolean("stdin", in: configuration, default: false)
         self.ulimits = ulimits
         journald = try Self.boolean("journald", in: configuration, default: false)
+        self.degradedCapabilities = degradedCapabilities
         self.mappings = mappings
         self.bootConfig = bootConfig
         self.watchdogURL = watchdogURL

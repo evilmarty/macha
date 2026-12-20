@@ -196,6 +196,38 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         }
     }
 
+    func testSSHAppDegradedCapabilitiesAndLocalAppsMapping() throws {
+        let definition = try SupervisorAppDefinition(slug: "core_ssh", configuration: [
+            "version": "10.6.0", "arch": ["aarch64", "amd64"],
+            "image": "ghcr.io/home-assistant/app-ssh",
+            "audio": true, "hassio_api": true, "hassio_role": "manager",
+            "host_dbus": true, "ingress": true, "init": false, "uart": true,
+            "map": [
+                "local_apps:rw", "all_app_configs:rw", "backup:rw",
+                "homeassistant_config:rw", "media:rw", "share:rw", "ssl:rw"
+            ],
+            "ports": ["22/tcp": NSNull()]
+        ])
+        XCTAssertEqual(definition.degradedCapabilities, ["host_dbus", "audio", "uart"])
+        XCTAssertEqual(definition.mappings.first, .init(folder: .localApps, readOnly: false))
+        XCTAssertEqual(definition.mappings.first?.destination, "/local_apps")
+
+        let legacy = try SupervisorAppDefinition(slug: "core_legacy", configuration: [
+            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            "map": ["addons:rw"]
+        ])
+        XCTAssertEqual(legacy.mappings, [.init(folder: .addons, readOnly: false)])
+        XCTAssertEqual(legacy.mappings.first?.destination, "/addons")
+        XCTAssertTrue(legacy.degradedCapabilities.isEmpty)
+
+        for field in ["host_dbus", "audio", "uart"] {
+            XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: [
+                "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+                field: "true"
+            ]), field)
+        }
+    }
+
     func testRejectsUnsupportedImageAndArchitecture() {
         XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: [
             "version": "1", "arch": ["amd64"], "image": "ghcr.io/example/app"

@@ -98,6 +98,26 @@ enum SupervisorSharedFolders {
             }
             return directory.appendingPathComponent("ssl", isDirectory: true)
         }
+        if folder == .localApps || folder == .addons {
+            if mkdirat(root, "addons", 0o700) != 0 && errno != EEXIST { throw posixError() }
+            let addonsFD = openat(root, "addons", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard addonsFD >= 0 else { throw posixError() }
+            defer { close(addonsFD) }
+            var addonsInfo = stat()
+            guard fstat(addonsFD, &addonsInfo) == 0, addonsInfo.st_uid == getuid() else {
+                throw SupervisorAppRegistryError.invalidDirectory
+            }
+            if mkdirat(addonsFD, "local", 0o700) != 0 && errno != EEXIST { throw posixError() }
+            let localFD = openat(addonsFD, "local", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard localFD >= 0 else { throw posixError() }
+            defer { close(localFD) }
+            var localInfo = stat()
+            guard fstat(localFD, &localInfo) == 0, localInfo.st_uid == getuid() else {
+                throw SupervisorAppRegistryError.invalidDirectory
+            }
+            guard fsync(addonsFD) == 0, fsync(root) == 0 else { throw posixError() }
+            return directory.appendingPathComponent("addons/local", isDirectory: true)
+        }
         let publicConfig = folder == .allAppConfigs || folder == .allAddonConfigs ||
             folder == .appConfig || folder == .addonConfig
         let name = publicConfig ? "app_configs" : folder.rawValue
@@ -135,7 +155,7 @@ enum SupervisorSharedFolders {
         case .ssl: .ssl
         case .backup: .backup
         case .allAppConfigs, .allAddonConfigs, .appConfig, .addonConfig: .appConfigs
-        case .config, .homeAssistantConfig, .data: nil
+        case .config, .homeAssistantConfig, .localApps, .addons, .data: nil
         }
     }
 

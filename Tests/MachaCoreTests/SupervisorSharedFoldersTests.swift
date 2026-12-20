@@ -100,4 +100,34 @@ final class SupervisorSharedFoldersTests: XCTestCase {
         origins.setCustomURL(symlinkMedia, for: .media)
         XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.media, in: root, origins: origins))
     }
+
+    func testLocalAppsAndAddonsResolveToAddonsLocalAndRejectSymlinks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let localApps = try SupervisorSharedFolders.prepare(.localApps, in: root)
+        let addons = try SupervisorSharedFolders.prepare(.addons, in: root)
+        let expected = root.appendingPathComponent("addons/local", isDirectory: true)
+        XCTAssertEqual(localApps, expected)
+        XCTAssertEqual(addons, expected)
+        XCTAssertTrue(SupervisorSharedFolders.sharedFolders(for: [
+            .init(folder: .localApps, readOnly: false),
+            .init(folder: .addons, readOnly: true)
+        ]).isEmpty)
+
+        let target = root.appendingPathComponent("target", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.removeItem(at: expected)
+        try FileManager.default.createSymbolicLink(at: expected, withDestinationURL: target)
+        XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.localApps, in: root))
+        XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.addons, in: root))
+
+        let addonsDir = root.appendingPathComponent("addons", isDirectory: true)
+        try FileManager.default.removeItem(at: addonsDir)
+        try FileManager.default.createSymbolicLink(at: addonsDir, withDestinationURL: target)
+        XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.localApps, in: root))
+    }
 }

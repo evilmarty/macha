@@ -104,8 +104,10 @@ struct SupervisorAppIngress: Codable, Equatable, Sendable {
 }
 
 struct SupervisorAppMapping: Codable, Equatable, Sendable {
-    enum Folder: String, Codable, Sendable {
+    enum Folder: String, CaseIterable, Codable, Sendable {
         case share, media, ssl, backup, data
+        case localApps = "local_apps"
+        case addons
         case allAppConfigs = "all_app_configs"
         case allAddonConfigs = "all_addon_configs"
         case appConfig = "app_config"
@@ -121,6 +123,8 @@ struct SupervisorAppMapping: Codable, Equatable, Sendable {
     var destination: String {
         if let path { return path }
         switch folder {
+        case .localApps: return "/local_apps"
+        case .addons: return "/addons"
         case .allAppConfigs: return "/app_configs"
         case .allAddonConfigs: return "/addon_configs"
         case .appConfig, .addonConfig: return "/config"
@@ -580,7 +584,7 @@ actor SupervisorAppRegistry {
               Set(app.ports.map(\.key)).count == app.ports.count,
               app.ulimits.count <= 16, app.ulimits.allSatisfy(\.isValid),
               Set(app.ulimits.map(\.name)).count == app.ulimits.count,
-              (app.mappings?.count ?? 0) <= 11,
+              (app.mappings?.count ?? 0) <= SupervisorAppMapping.Folder.allCases.count,
               Set((app.mappings ?? []).map(\.folder)).count == (app.mappings?.count ?? 0),
               (app.mappings ?? []).allSatisfy({
                   SupervisorAppMapping.validDestination($0.destination, data: $0.folder == .data)

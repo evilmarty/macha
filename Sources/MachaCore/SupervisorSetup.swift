@@ -49,59 +49,124 @@ enum SupervisorSetup {
         var waitBoot: Int?
     }
 
+    struct GuestFence: Codable, Equatable, Sendable {
+        let boot: UUID
+        let pid: Int32
+        let processStartSec: Int64
+        let processStartUsec: Int32
+    }
+
     private struct Record: Codable {
         let version: Int
-        let state: State
+        let state: State?
         var options: Options?
+        var guestFence: GuestFence?
     }
 
     private static let stateName = "supervisor.plist"
+    private static let stateLock = NSLock()
     private static let initialConfiguration = Data("default_config:\nhassio:\n".utf8)
 
     // The runtime's exclusive lock must remain held for setup and Core startup.
     static func prepare(directory: URL) throws -> Decision {
-        let root = try openDirectory(directory.path)
-        defer { close(root) }
-        try checkPrivate(root)
-        if let record = try readRecord(root) {
-            return record.state == .ready ? .ready : .initialize
+        try stateLock.withLock {
+            let root = try openDirectory(directory.path)
+            defer { close(root) }
+            try checkPrivate(root)
+            let existing = try readRecord(root)
+            if let state = existing?.state {
+                return state == .ready ? .ready : .initialize
+            }
+            var config = stat()
+            if fstatat(root, "config", &config, AT_SYMLINK_NOFOLLOW) == 0 { return .existing }
+            guard errno == ENOENT else { throw posixError() }
+            let record = Record(version: 1, state: .initializing, options: existing?.options,
+                                guestFence: existing?.guestFence)
+            if existing != nil {
+                try replaceRecord(record, root: root)
+            } else {
+                try createRecord(record, root: root)
+            }
+            return .initialize
         }
-        var config = stat()
-        if fstatat(root, "config", &config, AT_SYMLINK_NOFOLLOW) == 0 { return .existing }
-        guard errno == ENOENT else { throw posixError() }
-        try createRecord(Record(version: 1, state: .initializing, options: nil), root: root)
-        return .initialize
     }
 
     static func readOptions(directory: URL) throws -> Options {
-        let root = try openDirectory(directory.path)
-        defer { close(root) }
-        try checkPrivate(root)
-        return try readRecord(root)?.options ?? Options()
+        try stateLock.withLock {
+            let root = try openDirectory(directory.path)
+            defer { close(root) }
+            try checkPrivate(root)
+            return try readRecord(root)?.options ?? Options()
+        }
     }
 
     static func saveOptions(_ options: Options, directory: URL) throws {
-        let root = try openDirectory(directory.path)
-        defer { close(root) }
-        try checkPrivate(root)
-        let existing = try readRecord(root)
-        var merged = options
-        if merged.coreVersion == nil { merged.coreVersion = existing?.options?.coreVersion }
-        if merged.coreImageDigest == nil { merged.coreImageDigest = existing?.options?.coreImageDigest }
-        let record = Record(version: 1, state: existing?.state ?? .ready, options: merged)
-        try replaceRecord(record, root: root)
+        try stateLock.withLock {
+            let root = try openDirectory(directory.path)
+            defer { close(root) }
+            try checkPrivate(root)
+            let existing = try readRecord(root)
+            var merged = options
+            if merged.coreVersion == nil { merged.coreVersion = existing?.options?.coreVersion }
+            if merged.coreImageDigest == nil { merged.coreImageDigest = existing?.options?.coreImageDigest }
+            let record = Record(version: 1, state: existing?.state ?? .ready, options: merged,
+                                guestFence: existing?.guestFence)
+            try replaceRecord(record, root: root)
+        }
     }
 
     static func saveCoreImage(version: String, digest: String, directory: URL) throws {
-        let root = try openDirectory(directory.path)
-        defer { close(root) }
-        try checkPrivate(root)
-        let existing = try readRecord(root)
-        var options = existing?.options ?? Options()
-        options.coreVersion = version
-        options.coreImageDigest = digest
-        let record = Record(version: 1, state: existing?.state ?? .ready, options: options)
-        try replaceRecord(record, root: root)
+        try stateLock.withLock {
+            let root = try openDirectory(directory.path)
+            defer { close(root) }
+            try checkPrivate(root)
+            let existing = try readRecord(root)
+            var options = existing?.options ?? Options()
+            options.coreVersion = version
+            options.coreImageDigest = digest
+            let record = Record(version: 1, state: existing?.state ?? .ready, options: options,
+                                guestFence: existing?.guestFence)
+            try replaceRecord(record, root: root)
+        }
+    }
+
+    static func readGuestFence(directory: URL) throws -> GuestFence? {
+        try stateLock.withLock {
+            let root = try openDirectory(directory.path)
+            defer { close(root) }
+            try checkPrivate(root)
+            return try readRecord(root)?.guestFence
+        }
+    }
+
+    static func writeGuestFence(_ fence: GuestFence, directory: URL) throws {
+        try stateLock.withLock {
+            let root = try openDirectory(directory.path)
+            defer { close(root) }
+            try checkPrivate(root)
+            let existing = try readRecord(root)
+            let record = Record(version: 1, state: existing?.state, options: existing?.options, guestFence: fence)
+            if existing != nil {
+                try replaceRecord(record, root: root)
+            } else {
+                try createRecord(record, root: root)
+            }
+        }
+    }
+
+    static func clearGuestFence(directory: URL) throws {
+        try stateLock.withLock {
+            let root = try openDirectory(directory.path)
+            defer { close(root) }
+            try checkPrivate(root)
+            guard let existing = try readRecord(root) else { return }
+            if existing.state == nil && existing.options == nil {
+                guard unlinkat(root, stateName, 0) == 0, fsync(root) == 0 else { throw posixError() }
+                return
+            }
+            let record = Record(version: 1, state: existing.state, options: existing.options, guestFence: nil)
+            try replaceRecord(record, root: root)
+        }
     }
 
     static func prepareConfiguration(directory: URL) throws {
@@ -145,43 +210,46 @@ enum SupervisorSetup {
 
     // Call only after Core has cleanly stopped and its guest has shut down.
     static func finish(directory: URL) throws {
-        let root = try openDirectory(directory.path)
-        defer { close(root) }
-        try checkPrivate(root)
-        guard let existing = try readRecord(root), existing.state == .initializing else {
-            throw SupervisorSetupError.invalidState
-        }
+        try stateLock.withLock {
+            let root = try openDirectory(directory.path)
+            defer { close(root) }
+            try checkPrivate(root)
+            guard let existing = try readRecord(root), existing.state == .initializing else {
+                throw SupervisorSetupError.invalidState
+            }
 
-        let config = open(try SupervisorConfigurationLayout.configuration(directory: directory).path,
-                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard config >= 0 else { throw SupervisorSetupError.backupSelectionNotPersisted }
-        defer { close(config) }
-        try checkPrivate(config)
-        let storage = openat(config, ".storage", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard storage >= 0 else { throw SupervisorSetupError.backupSelectionNotPersisted }
-        defer { close(storage) }
-        let file = openat(storage, "backup", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard file >= 0 else { throw SupervisorSetupError.backupSelectionNotPersisted }
-        defer { close(file) }
-        var info = stat()
-        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(), info.st_nlink == 1,
-              info.st_size > 0, info.st_size <= 1_048_576 else {
-            throw SupervisorSetupError.backupSelectionNotPersisted
+            let config = open(try SupervisorConfigurationLayout.configuration(directory: directory).path,
+                              O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard config >= 0 else { throw SupervisorSetupError.backupSelectionNotPersisted }
+            defer { close(config) }
+            try checkPrivate(config)
+            let storage = openat(config, ".storage", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard storage >= 0 else { throw SupervisorSetupError.backupSelectionNotPersisted }
+            defer { close(storage) }
+            let file = openat(storage, "backup", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            guard file >= 0 else { throw SupervisorSetupError.backupSelectionNotPersisted }
+            defer { close(file) }
+            var info = stat()
+            guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  info.st_uid == getuid(), info.st_nlink == 1,
+                  info.st_size > 0, info.st_size <= 1_048_576 else {
+                throw SupervisorSetupError.backupSelectionNotPersisted
+            }
+            let bytes = try read(file, limit: 1_048_576)
+            guard let value = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                  value["version"] as? Int == 1, value["minor_version"] as? Int == 9,
+                  value["key"] as? String == "backup",
+                  let data = value["data"] as? [String: Any],
+                  let settings = data["config"] as? [String: Any],
+                  let create = settings["create_backup"] as? [String: Any],
+                  let selected = create["agent_ids"] as? [String], selected == ["hassio.local"] else {
+                throw SupervisorSetupError.backupSelectionNotPersisted
+            }
+            guard fcntl(file, F_FULLFSYNC) == 0, fsync(storage) == 0,
+                  fsync(config) == 0 else { throw posixError() }
+            try replaceRecord(Record(version: 1, state: .ready, options: existing.options,
+                                     guestFence: existing.guestFence), root: root)
         }
-        let bytes = try read(file, limit: 1_048_576)
-        guard let value = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              value["version"] as? Int == 1, value["minor_version"] as? Int == 9,
-              value["key"] as? String == "backup",
-              let data = value["data"] as? [String: Any],
-              let settings = data["config"] as? [String: Any],
-              let create = settings["create_backup"] as? [String: Any],
-              let selected = create["agent_ids"] as? [String], selected == ["hassio.local"] else {
-            throw SupervisorSetupError.backupSelectionNotPersisted
-        }
-        guard fcntl(file, F_FULLFSYNC) == 0, fsync(storage) == 0,
-              fsync(config) == 0 else { throw posixError() }
-        try replaceRecord(Record(version: 1, state: .ready, options: existing.options), root: root)
     }
 
     private static func openDirectory(_ path: String) throws -> Int32 {

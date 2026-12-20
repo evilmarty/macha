@@ -267,7 +267,7 @@ public actor MachaRuntime: SupervisorRuntime {
                 let boot = try SupervisorGuestFence.currentBoot()
                 let fence = SupervisorGuestFence(directory: directory, boot: boot)
                 let fenceState = try fence.inspect()
-                if fenceState == .sameBoot { throw SupervisorGuestFenceError.rebootRequired }
+                if fenceState == .active { throw SupervisorGuestFenceError.rebootRequired }
                 if decision == .initialize {
                     try SupervisorSetup.prepareConfiguration(directory: directory)
                 }
@@ -444,7 +444,7 @@ public actor MachaRuntime: SupervisorRuntime {
                 try await session.appRuntime.registry.recoverAfterGuestsStopped()
                 report(.installedApps(await session.apps.installedApps()))
                 if case .resumeRestoredCore(let job) = outcome { restore = job }
-                if case .previousBoot(let previousBoot) = fenceState {
+                if case .recoverable(let previousBoot) = fenceState {
                     try fence.clear(expectedBoot: previousBoot)
                 }
                 try fence.begin()

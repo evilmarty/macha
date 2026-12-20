@@ -102,6 +102,43 @@ final class SupervisorSetupTests: XCTestCase {
         XCTAssertEqual(try SupervisorSetup.readOptions(directory: directory), options)
     }
 
+    func testGuestFenceOptionsAndSetupStateShareSupervisorPlist() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
+        let boot = UUID()
+        let fence = SupervisorGuestFence(directory: directory, boot: boot)
+        try fence.begin()
+        XCTAssertEqual(try fence.inspect(), .active)
+
+        let options = SupervisorSetup.Options(timezone: "Australia/Brisbane", country: "AU", corePort: 8123)
+        try SupervisorSetup.saveOptions(options, directory: directory)
+        XCTAssertEqual(try fence.inspect(), .active)
+
+        try SupervisorSetup.saveCoreImage(version: "2026.12.3", digest: "sha256:abc", directory: directory)
+        XCTAssertEqual(try fence.inspect(), .active)
+
+        try SupervisorSetup.prepareConfiguration(directory: directory)
+        let storage = directory.appendingPathComponent("config/.storage")
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let selected = #"{"version":1,"minor_version":9,"key":"backup","data":{"config":{"create_backup":{"agent_ids":["hassio.local"]}}}}"#
+        try Data(selected.utf8).write(to: storage.appendingPathComponent("backup"))
+        try SupervisorSetup.finish(directory: directory)
+        XCTAssertEqual(try fence.inspect(), .active)
+
+        try fence.clear(expectedBoot: boot)
+        XCTAssertEqual(try fence.inspect(), .clear)
+        XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .ready)
+        let saved = try SupervisorSetup.readOptions(directory: directory)
+        XCTAssertEqual(saved.timezone, "Australia/Brisbane")
+        XCTAssertEqual(saved.coreVersion, "2026.12.3")
+        XCTAssertEqual(saved.coreImageDigest, "sha256:abc")
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: directory.appendingPathComponent("supervisor-guests.plist").path
+        ))
+    }
+
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,

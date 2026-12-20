@@ -221,6 +221,39 @@ final class SupervisorJobEndpointTests: XCTestCase {
         XCTAssertEqual(v2Reset.status, 200)
     }
 
+    func testCoreUpdateJobLifecycleAndSerialization() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let jobs = try SupervisorJobs(directory: dir)
+        let endpoint = SupervisorJobEndpoint(jobs: jobs)
+        let job = try await jobs.start(.coreUpdate)
+        try await jobs.authorizeCoreUpdateLifecycle(job.id)
+
+        do {
+            _ = try await jobs.start(.backup)
+            XCTFail("Expected busy error while coreUpdate is running")
+        } catch SupervisorJobError.busy {}
+
+        let runningRes = await endpoint.response(to: .init(
+            method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data()
+        ))
+        let runningData = try XCTUnwrap(try object(runningRes)["data"] as? [String: Any])
+        XCTAssertEqual(runningData["name"] as? String, "core_update")
+        XCTAssertEqual(runningData["done"] as? Bool, false)
+
+        _ = try await jobs.succeed(job.id, reference: "2026.12.4")
+        let doneRes = await endpoint.response(to: .init(
+            method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data()
+        ))
+        let doneData = try XCTUnwrap(try object(doneRes)["data"] as? [String: Any])
+        XCTAssertEqual(doneData["name"] as? String, "core_update")
+        XCTAssertEqual(doneData["done"] as? Bool, true)
+        XCTAssertEqual(doneData["reference"] as? String, "2026.12.4")
+    }
+
     private func object(_ response: SupervisorHTTPResponse) throws -> [String: Any] {
         guard case .data(let data) = response.body else { throw CocoaError(.fileReadCorruptFile) }
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])

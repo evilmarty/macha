@@ -39,6 +39,7 @@ struct SupervisorBackupService: Sendable {
         restartRunningCore: @escaping @Sendable (Bool) async throws -> Void,
         startCore: (@Sendable () async throws -> Void)? = nil,
         stopRunningCore: (@Sendable () async throws -> Void)? = nil,
+        updateCore: (@Sendable (String?, Bool) async throws -> Void)? = nil,
         coreStats: (@Sendable () async throws -> SupervisorAppStats)? = nil,
         coreSockets: (@Sendable () async throws -> [CoreSocketInfo])? = nil,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
@@ -84,6 +85,7 @@ struct SupervisorBackupService: Sendable {
                 start: startCore ?? { throw SupervisorCoreControlError.alreadyRunning },
                 stop: stopRunningCore ?? { throw SupervisorCoreControlError.notRunning },
                 rebuild: restartRunningCore,
+                update: updateCore,
                 stats: coreStats ?? { .zero },
                 sockets: coreSockets ?? { [] },
                 report: { message in
@@ -216,6 +218,10 @@ struct SupervisorBackupService: Sendable {
             )
         case .restore:
             throw SupervisorJobError.invalidTransition
+        case .coreUpdate:
+            _ = try await jobs.failAfterRecovery(
+                interrupted.id, message: "The Core update was interrupted; check Core status and retry."
+            )
         case .appInstall, .appUpdate, .appRebuild, .appRemove, .appStart, .appStop, .appRestart, .appOptions:
             _ = try await jobs.failAfterRecovery(
                 interrupted.id, message: "The app operation was interrupted; check its state and retry."

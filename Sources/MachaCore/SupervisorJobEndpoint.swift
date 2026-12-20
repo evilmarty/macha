@@ -191,6 +191,7 @@ struct SupervisorJobEndpoint: Sendable {
             switch job.kind {
             case .backup: name = "backup_manager_partial_backup"
             case .restore: name = "backup_manager_partial_restore"
+            case .coreUpdate: name = "core_update"
             case .appInstall: name = "app_manager_install"
             case .appUpdate: name = "app_manager_update"
             case .appRebuild: name = "app_manager_rebuild"

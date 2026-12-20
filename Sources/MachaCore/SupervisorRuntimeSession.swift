@@ -18,7 +18,7 @@ actor SupervisorRuntimeSession {
     let store: ImageStore
     let socket: URL
     let coreSocket: URL
-    let image: Image
+    private(set) var image: Image
     let snapshots: SnapshotManager
     let kernel: Kernel
     let initfs: Mount
@@ -53,6 +53,10 @@ actor SupervisorRuntimeSession {
         self.ingress = ingress
     }
 
+    func updateImage(_ newImage: Image) {
+        image = newImage
+    }
+
     static func start(
         directory: URL, jobs: SupervisorJobs, storage: SupervisorBackupStorage,
         log: SupervisorLog, coreLog: SupervisorLog? = nil, status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
@@ -67,6 +71,7 @@ actor SupervisorRuntimeSession {
         restartRunningCore: @escaping @Sendable (Bool) async throws -> Void,
         startCore: (@Sendable () async throws -> Void)? = nil,
         stopRunningCore: (@Sendable () async throws -> Void)? = nil,
+        updateCore: (@Sendable (String?, Bool) async throws -> Void)? = nil,
         coreStats: (@Sendable () async throws -> SupervisorAppStats)? = nil,
         coreSockets: (@Sendable () async throws -> [CoreSocketInfo])? = nil,
         stopCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
@@ -149,6 +154,7 @@ actor SupervisorRuntimeSession {
                 restartRunningCore: restartRunningCore,
                 startCore: startCore,
                 stopRunningCore: stopRunningCore,
+                updateCore: updateCore,
                 coreStats: coreStats,
                 coreSockets: coreSockets,
                 stopCore: stopCore, restartCore: restartCore, finalizeRestore: finalizeRestore,

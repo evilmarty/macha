@@ -172,6 +172,95 @@ final class SupervisorCoreControlEndpointTests: XCTestCase {
         guard case .stream = followRes.body else { return XCTFail("Expected log stream") }
     }
 
+    func testCoreUpdateValidationMigrationGuardAndTargetResolution() async throws {
+        actor Recorder {
+            var calls: [(String?, Bool)] = []
+            var nextError: Error?
+            func setError(_ error: Error?) { nextError = error }
+            func record(version: String?, backup: Bool) throws {
+                calls.append((version, backup))
+                if let nextError { throw nextError }
+            }
+            func allCalls() -> [(String?, Bool)] { calls }
+        }
+
+        let recorder = Recorder()
+        let migrationInProgress: SupervisorHTTPTransport.Handler = { _ in
+            SupervisorHTTPResponse(
+                status: 200, contentType: "application/json",
+                body: Data(#"{"recorder_state":{"migration_in_progress":true,"migration_is_live":false}}"#.utf8)
+            )
+        }
+        let migrationDone: SupervisorHTTPTransport.Handler = { _ in
+            SupervisorHTTPResponse(
+                status: 200, contentType: "application/json",
+                body: Data(#"{"recorder_state":{"migration_in_progress":false,"migration_is_live":false}}"#.utf8)
+            )
+        }
+
+        let blockedEndpoint = SupervisorCoreControlEndpoint(
+            checkState: migrationInProgress,
+            start: {}, stop: {}, rebuild: { _ in },
+            update: { version, backup in try await recorder.record(version: version, backup: backup) }
+        )
+        let blocked = await blockedEndpoint.response(to: request(
+            "/core/update", method: "POST", body: #"{"version":"2026.12.4","backup":true}"#
+        ))
+        XCTAssertEqual(blocked.status, 400)
+        let callsAfterBlocked = await recorder.allCalls()
+        XCTAssertTrue(callsAfterBlocked.isEmpty)
+
+        let endpoint = SupervisorCoreControlEndpoint(
+            checkState: migrationDone,
+            start: {}, stop: {}, rebuild: { _ in },
+            update: { version, backup in try await recorder.record(version: version, backup: backup) }
+        )
+        let ok = await endpoint.response(to: request(
+            "/core/update", method: "POST", body: #"{"version":"2026.12.4","backup":true}"#
+        ))
+        XCTAssertEqual(ok.status, 200)
+        let okDefault = await endpoint.response(to: request("/core/update", method: "POST"))
+        XCTAssertEqual(okDefault.status, 200)
+
+        let recorded = await recorder.allCalls()
+        XCTAssertEqual(recorded.count, 2)
+        XCTAssertEqual(recorded[0].0, "2026.12.4")
+        XCTAssertEqual(recorded[0].1, true)
+        XCTAssertNil(recorded[1].0)
+        XCTAssertEqual(recorded[1].1, false)
+
+        await recorder.setError(SupervisorCoreControlError.unsupported("Already up to date"))
+        let unsupported = await endpoint.response(to: request("/core/update", method: "POST"))
+        XCTAssertEqual(unsupported.status, 400)
+
+        await recorder.setError(SupervisorJobError.busy)
+        let busy = await endpoint.response(to: request("/core/update", method: "POST"))
+        XCTAssertEqual(busy.status, 409)
+
+        // Target version resolution
+        XCTAssertEqual(
+            try MachaRuntime.resolveCoreUpdateTarget(
+                requestedVersion: nil, installedVersion: "2026.12.0", latestVersion: "2026.12.4"
+            ),
+            "2026.12.4"
+        )
+        XCTAssertEqual(
+            try MachaRuntime.resolveCoreUpdateTarget(
+                requestedVersion: "2026.12.3", installedVersion: "2026.12.0", latestVersion: "2026.12.4"
+            ),
+            "2026.12.3"
+        )
+        XCTAssertThrowsError(try MachaRuntime.resolveCoreUpdateTarget(
+            requestedVersion: "2026.11.9", installedVersion: "2026.12.0", latestVersion: "2026.12.4"
+        ))
+        XCTAssertThrowsError(try MachaRuntime.resolveCoreUpdateTarget(
+            requestedVersion: "2026.12.0", installedVersion: "2026.12.0", latestVersion: "2026.12.4"
+        ))
+        XCTAssertThrowsError(try MachaRuntime.resolveCoreUpdateTarget(
+            requestedVersion: nil, installedVersion: "2026.12.0", latestVersion: nil
+        ))
+    }
+
     private func request(_ target: String, method: String = "GET", body: String = "",
                          accept: String? = nil) -> SupervisorHTTPRequest {
         SupervisorHTTPRequest(method: method, target: target, range: nil,

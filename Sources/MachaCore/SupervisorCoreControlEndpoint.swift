@@ -211,6 +211,10 @@ struct SupervisorCoreControlEndpoint: Sendable {
         guard let update else {
             return .error(400, "Core updates are not available in macha")
         }
+        if let checkState, await isOfflineDatabaseMigrationInProgress(checkState) {
+            report("Core update rejected: offline database migration in progress.")
+            return .error(400, "Offline database migration in progress, try again after it has completed")
+        }
         report("Core update requested.")
         do {
             try await update(targetVersion, backup)

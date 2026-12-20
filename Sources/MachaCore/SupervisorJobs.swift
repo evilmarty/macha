@@ -3,7 +3,7 @@ import Foundation
 
 struct SupervisorJob: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
-        case backup, restore, importBackup, deleteBackup
+        case backup, restore, importBackup, deleteBackup, coreUpdate
         case appInstall, appUpdate, appRebuild, appRemove, appStart, appStop, appRestart, appOptions
 
         var isApp: Bool {
@@ -213,6 +213,13 @@ actor SupervisorJobs {
         try ensureAvailable()
         guard !recoveryRequired else { throw SupervisorJobError.recoveryRequired }
         guard activeID == id, jobs[id]?.kind == .restore, jobs[id]?.state == .running,
+              lifecyclePermit == nil else { throw SupervisorJobError.invalidTransition }
+    }
+
+    func authorizeCoreUpdateLifecycle(_ id: UUID) throws {
+        try ensureAvailable()
+        guard !recoveryRequired else { throw SupervisorJobError.recoveryRequired }
+        guard activeID == id, jobs[id]?.kind == .coreUpdate, jobs[id]?.state == .running,
               lifecyclePermit == nil else { throw SupervisorJobError.invalidTransition }
     }
 

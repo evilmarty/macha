@@ -240,7 +240,8 @@ public actor MachaRuntime: SupervisorRuntime {
 
     private func startSupervised(
         report: @escaping @Sendable (RuntimeEvent) -> Void, decision: SupervisorSetup.Decision,
-        completingRestore requestedRestore: SupervisorJob?, existingPermit: UUID? = nil
+        completingRestore requestedRestore: SupervisorJob?, existingPermit: UUID? = nil,
+        completingCoreUpdate coreUpdateJobID: UUID? = nil
     ) async throws -> [String] {
         if let cleanupFailure { throw RuntimeError.cleanup(cleanupFailure) }
         guard active == nil, launchID == nil, cleanupTask == nil else { throw RuntimeError.alreadyRunning }
@@ -322,7 +323,8 @@ public actor MachaRuntime: SupervisorRuntime {
                     }
                 ) { [weak self] in
                     guard let self else { throw RuntimeError.exitedDuringStartup }
-                    return try await self.supervisorFacts(image: image, apps: apps)
+                    let activeImage = await self.supervisorSession?.image ?? image
+                    return try await self.supervisorFacts(image: activeImage, apps: apps)
                 }
                 let session = try await SupervisorRuntimeSession.start(
                     directory: directory, jobs: jobs, storage: storage, log: supervisorLog, coreLog: coreLog, status: status,
@@ -361,6 +363,10 @@ public actor MachaRuntime: SupervisorRuntime {
                     stopRunningCore: { [weak self] in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
                         try await self.stopRunningCore()
+                    },
+                    updateCore: { [weak self] version, backup in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        try await self.updateCore(version: version, backup: backup)
                     },
                     coreStats: { [weak self] in
                         guard let self else { return .zero }
@@ -404,7 +410,9 @@ public actor MachaRuntime: SupervisorRuntime {
                 try removeStaleRoots(in: runs)
             }
             guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
-            if let restore, requestedRestore != nil {
+            if let coreUpdateJobID {
+                try await session.jobs.authorizeCoreUpdateLifecycle(coreUpdateJobID)
+            } else if let restore, requestedRestore != nil {
                 try await session.jobs.authorizeRestoreLifecycle(restore.id)
             } else if restore == nil {
                 if let existingPermit {
@@ -506,7 +514,8 @@ public actor MachaRuntime: SupervisorRuntime {
     private func launchSupervisedGuest(
         _ session: SupervisorRuntimeSession, generation: UUID, initializing: Bool, restore: SupervisorJob?
     ) async throws -> (guest: String, gateway: String, addresses: [String]) {
-        guard let imageConfig = try await session.image.config(for: .current).config else {
+        let sessionImage = await session.image
+        guard let imageConfig = try await sessionImage.config(for: .current).config else {
             throw RuntimeError.imageConfiguration
         }
         let runs = directory.appendingPathComponent("runs", isDirectory: true)
@@ -545,8 +554,8 @@ public actor MachaRuntime: SupervisorRuntime {
             )
             let spec = GuestSpecification(
                 identifier: "macha-\(UUID().uuidString.lowercased())",
-                imageReference: session.image.reference,
-                imageDigest: session.image.digest,
+                imageReference: sessionImage.reference,
+                imageDigest: sessionImage.digest,
                 runsDirectory: runs,
                 process: GuestProcessSpecification(
                     arguments: [],
@@ -759,6 +768,163 @@ public actor MachaRuntime: SupervisorRuntime {
             catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
             if stopped { report(.failed("Core restart failed. Open Logs for details.")) }
             throw original
+        }
+    }
+
+    static func resolveCoreUpdateTarget(
+        requestedVersion: String?,
+        installedVersion: String,
+        latestVersion: String?
+    ) throws -> String {
+        let rawTarget: String
+        if let requestedVersion {
+            let trimmed = requestedVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw SupervisorCoreControlError.unsupported("Invalid Home Assistant Core version")
+            }
+            rawTarget = trimmed
+        } else if let latestVersion, !latestVersion.isEmpty {
+            rawTarget = latestVersion
+        } else {
+            throw SupervisorCoreControlError.unsupported("Unable to determine the latest Home Assistant Core version")
+        }
+        guard CoreVersion.isSupported(rawTarget) else {
+            throw SupervisorCoreControlError.unsupported(
+                "Home Assistant Core \(rawTarget) is below the minimum supported version \(CoreVersion.minimumSupportedString)"
+            )
+        }
+        guard rawTarget != installedVersion else {
+            throw SupervisorCoreControlError.unsupported("Home Assistant Core is already on version \(rawTarget)")
+        }
+        return rawTarget
+    }
+
+    public func updateCore(version requestedVersion: String? = nil, backup: Bool = false) async throws {
+        guard let session = supervisorSession, let report = reportEvent,
+              active != nil, launchID != nil, !isStarting, cleanupTask == nil else {
+            throw RuntimeError.exitedDuringStartup
+        }
+        try SupervisorRestoreJournal.requireClearForStartup(directory: directory, completingRestore: nil)
+
+        let job = try await session.jobs.start(.coreUpdate)
+        var stoppedForSwap = false
+        let previousVersion = installedCoreVersion
+        let previousImage = await session.image
+
+        do {
+            let channel = await session.status.currentChannel
+            let latestVersion: String?
+            if requestedVersion == nil {
+                latestVersion = try await coreUpdateChecker.refresh(channel: channel)
+            } else {
+                latestVersion = await coreUpdateChecker.currentLatestVersion()
+            }
+            let targetVersion = try Self.resolveCoreUpdateTarget(
+                requestedVersion: requestedVersion,
+                installedVersion: previousVersion,
+                latestVersion: latestVersion
+            )
+
+            let repository = await session.status.currentCoreImage ?? CoreUpdateChecker.defaultImageRepository
+            let reference = CoreUpdateChecker.imageReference(for: targetVersion, repository: repository)
+            report(.progress("Downloading Home Assistant Core \(targetVersion)"))
+            let newImage = try await installedImage(store: session.store, reference: reference, report: report)
+            guard try await newImage.config(for: .current).config != nil else {
+                throw RuntimeError.imageConfiguration
+            }
+            let newDigest = try await newImage.descriptor(for: .current).digest
+
+            if backup {
+                report(.progress("Backing up Home Assistant Core before update"))
+                try await createCorePreUpdateBackup(
+                    session: session, image: previousImage, coreVersion: previousVersion
+                )
+            }
+
+            report(.progress("Updating Home Assistant Core to \(targetVersion)"))
+            stoppedForSwap = true
+            try await stopActive(graceful: true)
+            launchID = nil
+
+            await session.updateImage(newImage)
+            installedCoreVersion = targetVersion
+
+            let endpoints = try await startSupervised(
+                report: report, decision: .ready, completingRestore: nil, completingCoreUpdate: job.id
+            )
+            try SupervisorSetup.saveCoreImage(version: targetVersion, digest: newDigest, directory: directory)
+            let completed = try await session.jobs.succeed(job.id, reference: targetVersion)
+            try? await notifyCore(completed, image: newImage)
+            report(.endpoints(endpoints))
+        } catch {
+            let original = error
+            var rolledBack = false
+            if stoppedForSwap {
+                await session.updateImage(previousImage)
+                installedCoreVersion = previousVersion
+                report(.progress("Rolling back Home Assistant Core to \(previousVersion)"))
+                try? await stopActive(graceful: false)
+                launchID = nil
+                if let endpoints = try? await startSupervised(
+                    report: report, decision: .ready, completingRestore: nil, completingCoreUpdate: job.id
+                ) {
+                    rolledBack = true
+                    report(.endpoints(endpoints))
+                } else {
+                    report(.failed("Core update failed and rollback could not restart Core. Open Logs for details."))
+                }
+            }
+            let failed = try? await session.jobs.fail(job.id, message: original.localizedDescription)
+            if let failed, (!stoppedForSwap || rolledBack) {
+                try? await notifyCore(failed, image: previousImage)
+            }
+            throw original
+        }
+    }
+
+    private func createCorePreUpdateBackup(
+        session: SupervisorRuntimeSession, image: Image, coreVersion: String
+    ) async throws {
+        let backupSlug = String(UUID().uuidString.lowercased().prefix(8))
+        let options = SupervisorBackupRequest(
+            type: .partial, name: "core_\(coreVersion)",
+            password: nil, compressed: true,
+            includeHomeAssistant: true, includeDatabase: true,
+            folders: [], addons: [], background: false,
+            locations: [.local], extra: [:], filename: nil
+        )
+        let archiveRequest = try options.archiveInput(
+            slug: backupSlug, date: Date(), resolvedAddons: [], repositories: []
+        )
+        let maxArchiveBytes: UInt64 = 32 * 1024 * 1024 * 1024
+        let maxExpandedBytes: Int64 = 64 * 1024 * 1024 * 1024
+        let maxEntries = 1_000_000
+        let workspaceID = UUID()
+        let workspace = try await session.storage.createWorkspace(job: workspaceID, slug: backupSlug, location: .local)
+        let output = workspace.appendingPathComponent("output", isDirectory: true)
+        let config = try SupervisorConfigurationLayout.configuration(directory: directory)
+        do {
+            try await SupervisorBackupPipeline.archive(
+                coreSocket: session.coreSocket, image: image, workspace: output,
+                config: config, ssl: nil, folders: [:], addons: [],
+                includeHomeAssistant: true, coreVersion: coreVersion,
+                request: archiveRequest, maxArchiveBytes: maxArchiveBytes
+            )
+            let inspection = try SupervisorBackupMetadataInspector.inspect(
+                workspace: output, maxArchiveBytes: maxArchiveBytes
+            )
+            _ = try await BackupArchiveValidator.validateWithTimeout(
+                workspace: output, seal: inspection.seal, password: nil,
+                maxEntries: maxEntries, maxBytes: maxExpandedBytes,
+                currentCoreVersion: coreVersion
+            )
+            try await session.storage.publishInspected(
+                job: workspaceID, provisional: backupSlug, location: .local,
+                inspection: inspection, maxArchiveBytes: maxArchiveBytes
+            )
+        } catch {
+            try? await session.storage.discardWorkspaceIfPresent(job: workspaceID)
+            throw error
         }
     }
 

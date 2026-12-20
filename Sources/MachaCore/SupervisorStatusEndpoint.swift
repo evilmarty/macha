@@ -173,6 +173,7 @@ actor SupervisorStatusEndpoint {
 
     var currentTimezone: String { timezone }
     var currentChannel: String { channel }
+    var currentCoreImage: String? { coreImage }
     var currentCorePort: Int? { corePort }
     var currentCoreSSL: Bool? { coreSSL }
 

@@ -12,7 +12,7 @@ final class SupervisorResolutionEndpointTests: XCTestCase {
         let infoRes = await endpoint.response(to: .init(method: "GET", target: "/resolution/info", range: nil, body: Data()))
         XCTAssertEqual(infoRes.status, 200)
         let info = try decodeData(infoRes)
-        XCTAssertEqual(info["unsupported"] as? [String], ["os", "docker_configuration", "os_agent"])
+        XCTAssertEqual(info["unsupported"] as? [String], [])
         XCTAssertEqual(info["unhealthy"] as? [String], [])
         XCTAssertEqual((info["issues"] as? [[String: Any]])?.count, 0)
         let checks = try XCTUnwrap(info["checks"] as? [[String: Any]])

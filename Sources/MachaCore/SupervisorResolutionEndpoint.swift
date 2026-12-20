@@ -55,7 +55,7 @@ actor SupervisorResolutionEndpoint {
         var disabledChecks: [String]
     }
 
-    static let defaultUnsupported: [String] = ["os", "docker_configuration", "os_agent"]
+    static let defaultUnsupported: [String] = []
     static let defaultCheckSlugs: [String] = ["free_space", "backups", "core_security"]
     static let minimumFreeBytes: Int64 = 1_073_741_824
 

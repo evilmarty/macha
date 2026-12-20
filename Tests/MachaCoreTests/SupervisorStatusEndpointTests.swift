@@ -4,14 +4,16 @@ import XCTest
 
 @MainActor
 final class SupervisorStatusEndpointTests: XCTestCase {
-    func testStatusUsesRuntimeFactsWithoutClaimingHAOS() async throws {
+    func testStatusUsesRuntimeFactsAndReportsSupportedOS() async throws {
         let endpoint = SupervisorStatusEndpoint(timezone: "UTC") { Self.facts }
         let root = try await data(endpoint, "/info")
-        XCTAssertTrue(root["hassos"] is NSNull)
+        XCTAssertEqual(root["hassos"] as? String, "macOS 26.2")
         XCTAssertEqual(root["docker"] as? String, "not installed")
-        XCTAssertEqual(root["supported"] as? Bool, false)
+        XCTAssertEqual(root["supported"] as? Bool, true)
         XCTAssertEqual(root["hostname"] as? String, "test-host")
         XCTAssertEqual(root["features"] as? [String], [])
+        let supervisor = try await data(endpoint, "/supervisor/info")
+        XCTAssertEqual(supervisor["supported"] as? Bool, true)
         let host = try await data(endpoint, "/host/info")
         XCTAssertEqual(host["features"] as? [String], [])
         let core = try await data(endpoint, "/core/info")

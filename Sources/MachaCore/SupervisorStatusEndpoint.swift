@@ -275,11 +275,11 @@ actor SupervisorStatusEndpoint {
             case "/info":
                 data = [
                     "supervisor": facts.supervisorVersion, "homeassistant": facts.coreVersion,
-                    "hassos": null, "docker": "not installed", "hostname": facts.hostname,
+                    "hassos": facts.operatingSystem, "docker": "not installed", "hostname": facts.hostname,
                     "operating_system": facts.operatingSystem, "features": facts.features,
                     "machine": null, "machine_id": null, "arch": facts.architecture,
                     "state": "running", "supported_arch": [facts.architecture],
-                    "supported": false, "channel": channel, "logging": logging, "timezone": timezone
+                    "supported": true, "channel": channel, "logging": logging, "timezone": timezone
                 ]
             case "/core/info":
                 data = [
@@ -299,7 +299,7 @@ actor SupervisorStatusEndpoint {
                 var info: [String: Any] = [
                     "version": facts.supervisorVersion, "version_latest": null, "update_available": false,
                     "channel": channel, "version_url": null, "os_update_repo": null,
-                    "arch": facts.architecture, "supported": false,
+                    "arch": facts.architecture, "supported": true,
                     "healthy": facts.healthy, "ip_address": facts.gateway, "timezone": timezone,
                     "logging": logging, "debug": debug, "debug_block": debugBlock, "diagnostics": false,
                     "auto_update": autoUpdate, "country": country as Any? ?? null,

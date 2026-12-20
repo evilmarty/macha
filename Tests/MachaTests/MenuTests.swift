@@ -743,4 +743,55 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(observedPowerChanges, [true, false])
         XCTAssertFalse(try MachaPreferences(defaults: defaults).allowHostPowerControl)
     }
+
+    func testPreferencesWiFiLocationPermissionStatesAndActions() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var requestCount = 0
+        var openSettingsCount = 0
+        let controller = PreferencesWindowController(
+            dataDirectory: root,
+            defaults: defaults,
+            initialOrigins: .default,
+            initialWiFiLocationStatus: .notDetermined,
+            onOriginsChange: { _ in },
+            requestWiFiLocationAuthorization: { requestCount += 1 },
+            openWiFiLocationSettings: { openSettingsCount += 1 },
+            onRestart: { _, _ in }
+        )
+        defer { controller.close() }
+
+        XCTAssertEqual(controller.wifiLocationStatusText, "Wi-Fi network names: Not allowed")
+        XCTAssertTrue(controller.isWiFiLocationButtonVisible)
+        XCTAssertEqual(controller.wifiLocationButtonTitle, "Grant Location Access…")
+        controller.triggerWiFiLocationAction()
+        XCTAssertEqual(requestCount, 1)
+        XCTAssertEqual(openSettingsCount, 0)
+
+        controller.updateWiFiLocationStatus(.authorized)
+        XCTAssertEqual(controller.wifiLocationStatusText, "Wi-Fi network names: Allowed")
+        XCTAssertFalse(controller.isWiFiLocationButtonVisible)
+        controller.triggerWiFiLocationAction()
+        XCTAssertEqual(requestCount, 1)
+        XCTAssertEqual(openSettingsCount, 0)
+
+        controller.updateWiFiLocationStatus(.denied)
+        XCTAssertEqual(controller.wifiLocationStatusText, "Wi-Fi network names: Denied")
+        XCTAssertTrue(controller.isWiFiLocationButtonVisible)
+        XCTAssertEqual(controller.wifiLocationButtonTitle, "Open Location Settings…")
+        controller.triggerWiFiLocationAction()
+        XCTAssertEqual(openSettingsCount, 1)
+
+        controller.updateWiFiLocationStatus(.restricted)
+        XCTAssertEqual(controller.wifiLocationStatusText, "Wi-Fi network names: Restricted")
+        XCTAssertTrue(controller.isWiFiLocationButtonVisible)
+        XCTAssertEqual(controller.wifiLocationButtonTitle, "Open Location Settings…")
+        controller.triggerWiFiLocationAction()
+        XCTAssertEqual(openSettingsCount, 2)
+    }
 }

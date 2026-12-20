@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var dataDirectory: URL?
     private let defaults: UserDefaults
     private(set) var preferencesWindowController: PreferencesWindowController?
+    private var wifiLocationPermission: WiFiLocationPermissionController?
     private var logs: LogStore?
     private var launchError: String?
     private var displayedError: String?
@@ -555,6 +556,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func quit() { NSApplication.shared.terminate(self) }
 
     @objc func openPreferences() {
+        let locationPermission: WiFiLocationPermissionController
+        if let existingPermission = wifiLocationPermission {
+            locationPermission = existingPermission
+        } else {
+            locationPermission = WiFiLocationPermissionController()
+            locationPermission.onStatusChange = { [weak self] status in
+                self?.preferencesWindowController?.updateWiFiLocationStatus(status)
+            }
+            wifiLocationPermission = locationPermission
+        }
+
         let controller: PreferencesWindowController
         if let existing = preferencesWindowController {
             controller = existing
@@ -568,6 +580,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 defaults: defaults,
                 initialOrigins: initialOrigins,
                 initialAllowHostPowerControl: initialAllowHostPowerControl,
+                initialWiFiLocationStatus: locationPermission.status,
                 coreState: supervisor?.state,
                 installedApps: supervisor?.installedApps ?? [],
                 onOriginsChange: { [weak self] origins in
@@ -577,6 +590,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 onAllowHostPowerControlChange: { [weak self] allow in
                     guard let runtime = self?.runtime else { return }
                     Task { await runtime.updateAllowHostPowerControl(allow) }
+                },
+                requestWiFiLocationAuthorization: { [weak locationPermission] in
+                    locationPermission?.requestAuthorization()
+                },
+                openWiFiLocationSettings: { [weak locationPermission] in
+                    locationPermission?.openSystemSettings()
                 },
                 onRestart: { [weak self] restartCore, appSlugs in
                     guard let supervisor = self?.supervisor else { return }
@@ -591,6 +610,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
             preferencesWindowController = controller
         }
+        controller.updateWiFiLocationStatus(locationPermission.status)
         controller.updateRuntimeState(coreState: supervisor?.state, installedApps: supervisor?.installedApps ?? [])
         NSApplication.shared.activate(ignoringOtherApps: true)
         controller.showWindow(nil)

@@ -1,7 +1,48 @@
-import Darwin
 import Foundation
 
 actor SupervisorNetworkEndpoint {
+    struct WiFiConfig: Equatable, Sendable {
+        let mode: String
+        let auth: String
+        let ssid: String?
+        let signal: Int?
+
+        var json: [String: Any] {
+            [
+                "mode": mode,
+                "auth": auth,
+                "ssid": ssid ?? NSNull(),
+                "signal": signal ?? NSNull()
+            ]
+        }
+
+        var v2ConfigJSON: [String: Any] {
+            [
+                "mode": mode,
+                "auth": auth,
+                "ssid": ssid ?? NSNull()
+            ]
+        }
+    }
+
+    struct AccessPoint: Equatable, Sendable {
+        let mode: String
+        let ssid: String
+        let mac: String
+        let frequency: Int
+        let signal: Int
+
+        var json: [String: Any] {
+            [
+                "mode": mode,
+                "ssid": ssid,
+                "mac": mac,
+                "frequency": frequency,
+                "signal": signal
+            ]
+        }
+    }
+
     struct IPConfig: Equatable, Sendable {
         let method: String
         let address: [String]
@@ -70,6 +111,29 @@ actor SupervisorNetworkEndpoint {
         let mac: String?
         let ipv4: IPConfig
         let ipv6: IPConfig
+        let wifi: WiFiConfig?
+
+        init(
+            interface: String,
+            type: String,
+            enabled: Bool,
+            connected: Bool,
+            primary: Bool,
+            mac: String?,
+            ipv4: IPConfig,
+            ipv6: IPConfig,
+            wifi: WiFiConfig? = nil
+        ) {
+            self.interface = interface
+            self.type = type
+            self.enabled = enabled
+            self.connected = connected
+            self.primary = primary
+            self.mac = mac
+            self.ipv4 = ipv4
+            self.ipv6 = ipv6
+            self.wifi = wifi
+        }
 
         var json: [String: Any] {
             [
@@ -81,7 +145,7 @@ actor SupervisorNetworkEndpoint {
                 "mac": mac ?? "00:00:00:00:00:00",
                 "ipv4": ipv4.json(),
                 "ipv6": ipv6.json(includeIPv6Fields: true),
-                "wifi": NSNull(),
+                "wifi": wifi?.json ?? NSNull(),
                 "vlan": NSNull(),
                 "mdns": "default",
                 "llmnr": "default"
@@ -99,13 +163,13 @@ actor SupervisorNetworkEndpoint {
                     "connected": connected,
                     "ipv4": ipv4.v2StateJSON,
                     "ipv6": ipv6.v2StateJSON,
-                    "wifi": NSNull()
+                    "wifi": wifi?.json ?? NSNull()
                 ] as [String: Any],
                 "config": [
                     "enabled": enabled,
                     "ipv4": ipv4.v2ConfigJSON(),
                     "ipv6": ipv6.v2ConfigJSON(includeIPv6Fields: true),
-                    "wifi": NSNull(),
+                    "wifi": wifi?.v2ConfigJSON ?? NSNull(),
                     "mdns": "default",
                     "llmnr": "default"
                 ] as [String: Any]
@@ -123,14 +187,17 @@ actor SupervisorNetworkEndpoint {
 
     typealias ReadVirtualNetwork = @Sendable () async throws -> VirtualNetwork
     typealias EnumerateInterfaces = @Sendable () -> [Interface]
+    typealias ScanAccessPoints = @Sendable (String) throws -> [AccessPoint]
 
     private let readVirtualNetwork: ReadVirtualNetwork
     private let enumerateInterfaces: EnumerateInterfaces
+    private let scanAccessPoints: ScanAccessPoints
     private var cachedInterfaces: [Interface]?
 
     init(
         status: SupervisorStatusEndpoint,
-        enumerateInterfaces: @escaping EnumerateInterfaces = SupervisorNetworkEndpoint.systemInterfaces
+        enumerateInterfaces: @escaping EnumerateInterfaces = SupervisorNetworkEndpoint.systemInterfaces,
+        scanAccessPoints: @escaping ScanAccessPoints = MacOSNetworkProvider.scanAccessPoints
     ) {
         self.readVirtualNetwork = {
             let facts = try await status.currentFacts()
@@ -143,14 +210,17 @@ actor SupervisorNetworkEndpoint {
             )
         }
         self.enumerateInterfaces = enumerateInterfaces
+        self.scanAccessPoints = scanAccessPoints
     }
 
     init(
         readVirtualNetwork: @escaping ReadVirtualNetwork,
-        enumerateInterfaces: @escaping EnumerateInterfaces = SupervisorNetworkEndpoint.systemInterfaces
+        enumerateInterfaces: @escaping EnumerateInterfaces = SupervisorNetworkEndpoint.systemInterfaces,
+        scanAccessPoints: @escaping ScanAccessPoints = MacOSNetworkProvider.scanAccessPoints
     ) {
         self.readVirtualNetwork = readVirtualNetwork
         self.enumerateInterfaces = enumerateInterfaces
+        self.scanAccessPoints = scanAccessPoints
     }
 
     func response(to request: SupervisorHTTPRequest,
@@ -193,7 +263,8 @@ actor SupervisorNetworkEndpoint {
                     return .error(400, "Modifying macOS network interfaces is not supported in macha")
                 case "accesspoints":
                     guard request.method == "GET" else { return .error(405, "Method not allowed") }
-                    return .error(400, "Scanning Wi-Fi access points is not supported in macha")
+                    guard validEmptyBody(request.body) else { return .error(400, "Invalid accesspoints request") }
+                    return accessPoints(named: name, version: .v1)
                 default:
                     return .error(404, "Not Found")
                 }
@@ -221,7 +292,8 @@ actor SupervisorNetworkEndpoint {
                     return .error(400, "Modifying macOS network interfaces is not supported in macha")
                 case "accesspoints":
                     guard request.method == "GET" else { return .error(405, "Method not allowed") }
-                    return .error(400, "Scanning Wi-Fi access points is not supported in macha")
+                    guard validEmptyBody(request.body) else { return .error(400, "Invalid accesspoints request") }
+                    return accessPoints(named: name, version: .v2)
                 default:
                     return .error(404, "Not Found")
                 }
@@ -264,130 +336,38 @@ actor SupervisorNetworkEndpoint {
     }
 
     private func interfaceInfo(named name: String, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
-        let interfaces = currentInterfaces()
-        let match: Interface?
-        if version == .v1 && name == "default" {
-            match = interfaces.first(where: \.primary) ?? interfaces.first
-        } else {
-            match = interfaces.first(where: { $0.interface == name })
-        }
-        guard let match else {
+        guard let match = resolveInterface(named: name, version: version) else {
             return .error(404, "Interface \(name) does not exist")
         }
         return json(["result": "ok", "data": version == .v2 ? match.v2JSON : match.json])
     }
 
+    private func accessPoints(named name: String, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
+        guard let match = resolveInterface(named: name, version: version) else {
+            return .error(404, "Interface \(name) does not exist")
+        }
+        guard match.type == "wireless" else {
+            return .error(400, "Interface \(match.interface) is not a wireless interface")
+        }
+        do {
+            let points = try scanAccessPoints(match.interface)
+            return json(["result": "ok", "data": ["accesspoints": points.map(\.json)]])
+        } catch {
+            NSLog("macha: unable to scan Wi-Fi access points on %@: %@", match.interface, error.localizedDescription)
+            return .error(500, "Unable to scan Wi-Fi access points on \(match.interface)")
+        }
+    }
+
+    private func resolveInterface(named name: String, version: SupervisorAPIVersion) -> Interface? {
+        let interfaces = currentInterfaces()
+        if version == .v1 && name == "default" {
+            return interfaces.first(where: \.primary) ?? interfaces.first
+        }
+        return interfaces.first(where: { $0.interface == name })
+    }
+
     static func systemInterfaces() -> [Interface] {
-        var first: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&first) == 0, let head = first else { return [] }
-        defer { freeifaddrs(head) }
-
-        struct Builder {
-            var enabled = false
-            var connected = false
-            var mac: String?
-            var ipv4: [String] = []
-            var ipv6: [String] = []
-        }
-
-        var builders: [String: Builder] = [:]
-        var cursor: UnsafeMutablePointer<ifaddrs>? = head
-        while let entry = cursor {
-            defer { cursor = entry.pointee.ifa_next }
-            let value = entry.pointee
-            let name = String(cString: value.ifa_name)
-            guard name.hasPrefix("en") else { continue }
-            let flags = Int32(value.ifa_flags)
-            guard flags & IFF_LOOPBACK == 0, flags & IFF_POINTOPOINT == 0 else { continue }
-
-            var builder = builders[name] ?? Builder()
-            if flags & IFF_UP != 0 { builder.enabled = true }
-            if flags & IFF_UP != 0 && flags & IFF_RUNNING != 0 { builder.connected = true }
-
-            if let addr = value.ifa_addr {
-                let family = Int32(addr.pointee.sa_family)
-                if family == AF_LINK, builder.mac == nil {
-                    builder.mac = extractMAC(from: addr)
-                } else if family == AF_INET,
-                          let ip = numericAddress(addr, length: socklen_t(MemoryLayout<sockaddr_in>.size)) {
-                    let prefix = value.ifa_netmask.map(ipv4PrefixLength) ?? 32
-                    let cidr = "\(ip)/\(prefix)"
-                    if !builder.ipv4.contains(cidr) { builder.ipv4.append(cidr) }
-                } else if family == AF_INET6,
-                          let ip = numericAddress(addr, length: socklen_t(MemoryLayout<sockaddr_in6>.size)) {
-                    let cleanIP = ip.split(separator: "%", maxSplits: 1).first.map(String.init) ?? ip
-                    let prefix = value.ifa_netmask.map(ipv6PrefixLength) ?? 128
-                    let cidr = "\(cleanIP)/\(prefix)"
-                    if !builder.ipv6.contains(cidr) { builder.ipv6.append(cidr) }
-                }
-            }
-            builders[name] = builder
-        }
-
-        let sortedNames = builders.keys.sorted()
-        let primaryName = sortedNames.first(where: { name in
-            guard let b = builders[name] else { return false }
-            return b.connected && !b.ipv4.isEmpty
-        }) ?? sortedNames.first(where: { builders[$0]?.connected == true })
-
-        return sortedNames.compactMap { name in
-            guard let b = builders[name] else { return nil }
-            let hasV4 = !b.ipv4.isEmpty
-            let hasV6 = !b.ipv6.isEmpty
-            return Interface(
-                interface: name,
-                type: "ethernet",
-                enabled: b.enabled,
-                connected: b.connected,
-                primary: name == primaryName,
-                mac: b.mac,
-                ipv4: IPConfig(
-                    method: hasV4 ? "auto" : "disabled",
-                    address: b.ipv4,
-                    nameservers: [],
-                    gateway: nil,
-                    ready: b.connected && hasV4
-                ),
-                ipv6: IPConfig(
-                    method: hasV6 ? "auto" : "disabled",
-                    address: b.ipv6,
-                    nameservers: [],
-                    gateway: nil,
-                    ready: b.connected && hasV6
-                )
-            )
-        }
-    }
-
-    private static func numericAddress(_ addr: UnsafeMutablePointer<sockaddr>, length: socklen_t) -> String? {
-        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-        guard getnameinfo(addr, length, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else {
-            return nil
-        }
-        return String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-    }
-
-    private static func extractMAC(from addr: UnsafeMutablePointer<sockaddr>) -> String? {
-        let dl = UnsafeRawPointer(addr).assumingMemoryBound(to: sockaddr_dl.self)
-        let alen = Int(dl.pointee.sdl_alen)
-        guard alen == 6 else { return nil }
-        let nlen = Int(dl.pointee.sdl_nlen)
-        return withUnsafePointer(to: dl.pointee.sdl_data) { ptr in
-            let bytes = UnsafeRawPointer(ptr).assumingMemoryBound(to: UInt8.self).advanced(by: nlen)
-            return (0..<alen).map { String(format: "%02x", bytes[$0]) }.joined(separator: ":")
-        }
-    }
-
-    private static func ipv4PrefixLength(_ mask: UnsafeMutablePointer<sockaddr>) -> Int {
-        let sin = UnsafeRawPointer(mask).assumingMemoryBound(to: sockaddr_in.self).pointee
-        return sin.sin_addr.s_addr.nonzeroBitCount
-    }
-
-    private static func ipv6PrefixLength(_ mask: UnsafeMutablePointer<sockaddr>) -> Int {
-        var sin6 = UnsafeRawPointer(mask).assumingMemoryBound(to: sockaddr_in6.self).pointee
-        return withUnsafeBytes(of: &sin6.sin6_addr) { raw in
-            raw.reduce(0) { $0 + $1.nonzeroBitCount }
-        }
+        MacOSNetworkProvider.systemInterfaces()
     }
 
     private func validEmptyBody(_ body: Data) -> Bool {

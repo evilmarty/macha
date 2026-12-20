@@ -22,10 +22,13 @@ final class PreferencesWindowController: NSWindowController {
     private let chooseFolder: (SharedFolder, URL) -> URL?
     private let onOriginsChange: (SharedFolderOrigins) -> Void
     private let onAllowHostPowerControlChange: (Bool) -> Void
+    private let requestWiFiLocationAuthorization: () -> Void
+    private let openWiFiLocationSettings: () -> Void
     private let onRestart: (_ restartCore: Bool, _ appSlugs: [String]) -> Void
 
     private(set) var origins: SharedFolderOrigins
     private(set) var allowHostPowerControl: Bool
+    private(set) var wifiLocationStatus: WiFiLocationStatus
     private(set) var validationError: String?
     private var coreState: CoreState?
     private var installedApps: [InstalledApp] = []
@@ -52,6 +55,11 @@ final class PreferencesWindowController: NSWindowController {
     private let hostPowerDisclaimerLabel = NSTextField(
         wrappingLabelWithString: "Ensure macHA is configured to launch on boot (for example, in System Settings > General > Login Items). Otherwise, rebooting will make Home Assistant unavailable until you log in and open macHA manually."
     )
+    private let wifiLocationStatusLabel = NSTextField(labelWithString: "")
+    private let wifiLocationButton = NSButton(title: "", target: nil, action: nil)
+    private let wifiLocationDescriptionLabel = NSTextField(
+        wrappingLabelWithString: "macOS requires Location Services permission to expose Wi-Fi network names (SSIDs) to Home Assistant."
+    )
 
     var restartNoticeText: String { restartNoticeLabel.stringValue }
     var isRestartNoticeVisible: Bool { !restartNoticeLabel.isHidden }
@@ -61,6 +69,9 @@ final class PreferencesWindowController: NSWindowController {
     var isRestartSpinnerVisible: Bool { !restartSpinner.isHidden }
     var isHostPowerControlEnabled: Bool { hostPowerCheckbox.state == .on }
     var hostPowerDisclaimerText: String { hostPowerDisclaimerLabel.stringValue }
+    var wifiLocationStatusText: String { wifiLocationStatusLabel.stringValue }
+    var isWiFiLocationButtonVisible: Bool { !wifiLocationButton.isHidden }
+    var wifiLocationButtonTitle: String { wifiLocationButton.title }
 
     private var pendingCoreRestart: Bool {
         guard !restartingCore, case .running = coreState, let baseline = coreRunningOrigins else {
@@ -95,17 +106,21 @@ final class PreferencesWindowController: NSWindowController {
         defaults: UserDefaults = .standard,
         initialOrigins: SharedFolderOrigins,
         initialAllowHostPowerControl: Bool = false,
+        initialWiFiLocationStatus: WiFiLocationStatus = .notDetermined,
         coreState: CoreState? = nil,
         installedApps: [InstalledApp] = [],
         chooseFolder: ((SharedFolder, URL) -> URL?)? = nil,
         onOriginsChange: @escaping (SharedFolderOrigins) -> Void,
         onAllowHostPowerControlChange: @escaping (Bool) -> Void = { _ in },
+        requestWiFiLocationAuthorization: @escaping () -> Void = {},
+        openWiFiLocationSettings: @escaping () -> Void = {},
         onRestart: @escaping (_ restartCore: Bool, _ appSlugs: [String]) -> Void
     ) {
         self.dataDirectory = dataDirectory
         self.defaults = defaults
         self.origins = initialOrigins
         self.allowHostPowerControl = initialAllowHostPowerControl
+        self.wifiLocationStatus = initialWiFiLocationStatus
         self.coreState = coreState
         self.installedApps = installedApps
         if case .running = coreState {
@@ -117,6 +132,8 @@ final class PreferencesWindowController: NSWindowController {
         self.chooseFolder = chooseFolder ?? Self.presentOpenPanel
         self.onOriginsChange = onOriginsChange
         self.onAllowHostPowerControlChange = onAllowHostPowerControlChange
+        self.requestWiFiLocationAuthorization = requestWiFiLocationAuthorization
+        self.openWiFiLocationSettings = openWiFiLocationSettings
         self.onRestart = onRestart
 
         let window = NSWindow(
@@ -262,6 +279,23 @@ final class PreferencesWindowController: NSWindowController {
         refreshUI()
     }
 
+    func updateWiFiLocationStatus(_ status: WiFiLocationStatus) {
+        guard wifiLocationStatus != status else { return }
+        wifiLocationStatus = status
+        refreshUI()
+    }
+
+    @objc func triggerWiFiLocationAction() {
+        switch wifiLocationStatus {
+        case .notDetermined:
+            requestWiFiLocationAuthorization()
+        case .denied, .restricted:
+            openWiFiLocationSettings()
+        case .authorized:
+            break
+        }
+    }
+
     private func persistAndNotify(changed: Set<SharedFolder>) {
         MachaPreferences.saveSharedFolderOrigins(origins, to: defaults)
         hasChangedFolders = true
@@ -333,6 +367,30 @@ final class PreferencesWindowController: NSWindowController {
         hostStack.alignment = .leading
         hostStack.spacing = 4
 
+        let wifiSeparator = NSBox()
+        wifiSeparator.boxType = .separator
+
+        wifiLocationStatusLabel.font = .systemFont(ofSize: 13)
+        wifiLocationStatusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        wifiLocationButton.target = self
+        wifiLocationButton.action = #selector(triggerWiFiLocationAction)
+        wifiLocationButton.controlSize = .regular
+        wifiLocationButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        let wifiRow = NSStackView(views: [wifiLocationStatusLabel, wifiLocationButton])
+        wifiRow.orientation = .horizontal
+        wifiRow.alignment = .centerY
+        wifiRow.spacing = 8
+
+        wifiLocationDescriptionLabel.font = .systemFont(ofSize: 11)
+        wifiLocationDescriptionLabel.textColor = .secondaryLabelColor
+
+        let wifiStack = NSStackView(views: [wifiRow, wifiLocationDescriptionLabel])
+        wifiStack.orientation = .vertical
+        wifiStack.alignment = .leading
+        wifiStack.spacing = 4
+
         restartSeparator.boxType = .separator
 
         restartNoticeLabel.font = .systemFont(ofSize: 11)
@@ -363,6 +421,8 @@ final class PreferencesWindowController: NSWindowController {
             errorLabel,
             separator,
             hostStack,
+            wifiSeparator,
+            wifiStack,
             restartSeparator,
             noticeStack
         ])
@@ -391,6 +451,10 @@ final class PreferencesWindowController: NSWindowController {
                 constant: max(checkboxTitleInset, 18)
             ),
             hostPowerDisclaimerLabel.trailingAnchor.constraint(equalTo: disclaimerContainer.trailingAnchor),
+            wifiSeparator.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            wifiStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            wifiRow.widthAnchor.constraint(equalTo: wifiStack.widthAnchor),
+            wifiLocationDescriptionLabel.widthAnchor.constraint(equalTo: wifiStack.widthAnchor),
             restartSeparator.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             noticeStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             restartButton.widthAnchor.constraint(equalTo: noticeStack.widthAnchor),
@@ -402,6 +466,24 @@ final class PreferencesWindowController: NSWindowController {
 
     private func refreshUI() {
         hostPowerCheckbox.state = allowHostPowerControl ? .on : .off
+        switch wifiLocationStatus {
+        case .notDetermined:
+            wifiLocationStatusLabel.stringValue = "Wi-Fi network names: Not allowed"
+            wifiLocationButton.title = "Grant Location Access…"
+            wifiLocationButton.isHidden = false
+        case .authorized:
+            wifiLocationStatusLabel.stringValue = "Wi-Fi network names: Allowed"
+            wifiLocationButton.title = ""
+            wifiLocationButton.isHidden = true
+        case .denied:
+            wifiLocationStatusLabel.stringValue = "Wi-Fi network names: Denied"
+            wifiLocationButton.title = "Open Location Settings…"
+            wifiLocationButton.isHidden = false
+        case .restricted:
+            wifiLocationStatusLabel.stringValue = "Wi-Fi network names: Restricted"
+            wifiLocationButton.title = "Open Location Settings…"
+            wifiLocationButton.isHidden = false
+        }
         for folder in Self.displayedFolders {
             guard let row = rows[folder] else { continue }
             rebuildPopUp(row.popUpButton, for: folder)

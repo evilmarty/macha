@@ -536,10 +536,63 @@ final class SupervisorMountsTests: XCTestCase {
         let disconnectedMedia = await endpoint.activeSharedMounts(for: .media)
         XCTAssertTrue(disconnectedMedia.isEmpty)
 
-        // Deleting media mount triggers notification
+        // Deleting media mount removes empty nested mountpoint and triggers notification
+        let mediaParent = try SupervisorSharedFolders.prepare(.media, in: dir)
+        try SupervisorSharedFolders.prepareNestedMountpoint(name: "MEDIA_EXT", in: mediaParent)
+        let mountpoint = mediaParent.appendingPathComponent("MEDIA_EXT", isDirectory: true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mountpoint.path))
+
         let delRes = await endpoint.response(to: request("DELETE", "/mounts/MEDIA_EXT"))
         XCTAssertEqual(delRes.status, 200)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mountpoint.path))
         XCTAssertEqual(notifications.withLock { $0 }, [[.media], [.share], [.media]])
+
+        // Deleting share mount preserves non-empty nested mountpoint
+        let shareParent = try SupervisorSharedFolders.prepare(.share, in: dir)
+        try SupervisorSharedFolders.prepareNestedMountpoint(name: "SHARE_EXT", in: shareParent)
+        let shareMountpoint = shareParent.appendingPathComponent("SHARE_EXT", isDirectory: true)
+        try Data("keep".utf8).write(to: shareMountpoint.appendingPathComponent("file.txt"))
+        let delShareRes = await endpoint.response(to: request("DELETE", "/mounts/SHARE_EXT"))
+        XCTAssertEqual(delShareRes.status, 200)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: shareMountpoint.path))
+    }
+
+    func testAcceptsEmptyJSONObjectBodyForListReloadAndDelete() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let vol = dir.appendingPathComponent("vol", isDirectory: true)
+        try FileManager.default.createDirectory(at: vol, withIntermediateDirectories: true)
+        let partition = HostDiskPartition(
+            device: "/dev/disk4s1", uuid: "EMPTY-BODY-UUID", label: "Drive",
+            filesystem: "apfs", size: 1000, readOnly: false, mountable: true, mountURL: vol
+        )
+        let disk = HostDisk(
+            name: "Drive", vendor: "Test", model: "D", serial: "1", size: 1000,
+            id: "disk4", devPath: "/dev/disk4", connectionBus: "usb",
+            removable: true, ejectable: true, partitions: [partition]
+        )
+        let endpoint = try SupervisorMountsEndpoint(
+            directory: dir, driver: MockMountDriver(), discoverDisks: { [disk] }
+        )
+
+        let listWithEmptyJSON = await endpoint.response(to: request("GET", "/mounts", body: "{}"))
+        XCTAssertEqual(listWithEmptyJSON.status, 200)
+
+        let create = await endpoint.response(to: request(
+            "POST", "/mounts",
+            body: #"{"name":"DRIVE","type":"disk","usage":"media","device":"/dev/disk4s1"}"#
+        ))
+        XCTAssertEqual(create.status, 200)
+
+        let reloadWithEmptyJSON = await endpoint.response(to: request("POST", "/mounts/DRIVE/reload", body: "{}"))
+        XCTAssertEqual(reloadWithEmptyJSON.status, 200)
+
+        let deleteWithEmptyJSON = await endpoint.response(to: request("DELETE", "/mounts/DRIVE", body: "{}"))
+        XCTAssertEqual(deleteWithEmptyJSON.status, 200)
+
+        let listWithNonEmptyJSON = await endpoint.response(to: request("GET", "/mounts", body: #"{"foo":"bar"}"#))
+        XCTAssertEqual(listWithNonEmptyJSON.status, 400)
     }
 
     func testRouterDispatchesV1AndV2MountEndpoints() async throws {

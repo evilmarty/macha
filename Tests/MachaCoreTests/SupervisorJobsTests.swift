@@ -262,6 +262,20 @@ final class SupervisorJobsTests: XCTestCase {
         } catch SupervisorJobError.storageUnavailable {}
     }
 
+    func testCloseReleasesLockForImmediateReopen() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = try SupervisorJobs(directory: directory)
+        XCTAssertThrowsError(try SupervisorJobs(directory: directory)) { error in
+            XCTAssertEqual(error as? SupervisorJobError, .inUse)
+        }
+        await first.closeStorage()
+        let second = try SupervisorJobs(directory: directory)
+        let pending = try await second.pendingNotifications()
+        XCTAssertTrue(pending.isEmpty)
+        await second.closeStorage()
+    }
+
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,

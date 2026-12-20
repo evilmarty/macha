@@ -836,6 +836,7 @@ public actor MachaRuntime: SupervisorRuntime {
             report(.endpoints(endpoints))
         } catch {
             let original = error
+            NSLog("macha: Core restart failed: %@", original.localizedDescription)
             do { try await session.jobs.endLifecycleChange(permit) }
             catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
             if stopped { report(.failed("Core restart failed. Open Logs for details.")) }
@@ -1523,7 +1524,11 @@ public actor MachaRuntime: SupervisorRuntime {
                         failures.append("Core exited with status \(result.exitCode) during initialization.")
                     }
                 } catch {
-                    failures.append("Graceful Core shutdown failed: \(error.localizedDescription)")
+                    if requireSuccessfulExit {
+                        failures.append("Graceful Core shutdown failed: \(error.localizedDescription)")
+                    } else {
+                        NSLog("macha: graceful Core shutdown timed out; forcing stop: %@", error.localizedDescription)
+                    }
                 }
             }
             if let guest = instance.guest {

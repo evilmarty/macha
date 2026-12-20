@@ -290,7 +290,7 @@ enum MacOSExternalDiskDiscovery {
         }
         let cfValue = value as CFTypeRef
         if CFGetTypeID(cfValue) == CFUUIDGetTypeID() {
-            let cfUUID = unsafeBitCast(cfValue, to: CFUUID.self)
+            let cfUUID = unsafeDowncast(cfValue, to: CFUUID.self)
             return CFUUIDCreateString(kCFAllocatorDefault, cfUUID) as String?
         }
         return nil

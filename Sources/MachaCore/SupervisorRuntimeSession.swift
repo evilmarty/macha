@@ -138,12 +138,17 @@ actor SupervisorRuntimeSession {
             let resolution = SupervisorResolutionEndpoint(
                 directory: directory,
                 onIssueEvent: { payload in
-                    _ = try? await CoreSupervisorControl.run(socket: coreSocket, request: payload)
+                    Task {
+                        _ = try? await CoreSupervisorControl.run(socket: coreSocket, request: payload)
+                    }
                 }
             )
             let security = SupervisorSecurityEndpoint(directory: directory)
             let time = SupervisorTimeEndpoint(status: status)
-            let mounts = try SupervisorMountsEndpoint(directory: directory)
+            let mounts = try SupervisorMountsEndpoint(
+                directory: directory,
+                sharedFolderOrigins: sharedFolderOrigins
+            )
             let host = SupervisorHostEndpoint(
                 logs: SupervisorLogEndpoint(log: HostSystemLog()),
                 directory: directory,
@@ -246,14 +251,14 @@ actor SupervisorRuntimeSession {
                 }, report: { message in
                     do { try log.record(message) }
                     catch { NSLog("macha: unable to write app runtime warning") }
-                }, onAppStarted: { slug in
-                    await resolution.clearAppRestartRequired(slug: slug)
-                    if let onAppsChange {
+                }, onAppStarted: { [weak resolution, weak apps] slug in
+                    await resolution?.clearAppRestartRequired(slug: slug)
+                    if let onAppsChange, let apps {
                         onAppsChange(await apps.installedApps())
                     }
                 }
             )
-            await mounts.setOnSharedMountChange { usages in
+            await mounts.setOnSharedMountChange { [weak resolution, weak apps] usages in
                 let affectedFolders: Set<SharedFolder> = Set(usages.compactMap { usage in
                     switch usage {
                     case .media: .media
@@ -268,14 +273,15 @@ actor SupervisorRuntimeSession {
                     let folders = SupervisorSharedFolders.sharedFolders(for: record.mappings)
                     return folders.isDisjoint(with: affectedFolders) ? nil : record.slug
                 })
-                await resolution.markRestartRequired(core: true, appSlugs: affectedSlugs)
+                await resolution?.markRestartRequired(core: true, appSlugs: affectedSlugs)
                 onCoreRestartRequired?(true)
-                if let onAppsChange {
+                if let onAppsChange, let apps {
                     onAppsChange(await apps.installedApps())
                 }
             }
-            await resolution.setApplySuggestionHandler { suggestion in
-                guard suggestion.type == "execute_rebuild", suggestion.context == "system" else { return }
+            await resolution.setApplySuggestionHandler { [weak resolution, weak appRuntime, weak apps] suggestion in
+                guard suggestion.type == "execute_rebuild", suggestion.context == "system",
+                      let resolution, let appRuntime else { return }
                 let pendingSlugs = await resolution.pendingRestartAppSlugs()
                 let coreNeedsRestart = await resolution.isCoreRestartRequired()
                 for slug in pendingSlugs.sorted() {
@@ -289,7 +295,7 @@ actor SupervisorRuntimeSession {
                     try await restartRunningCore(false)
                 }
                 onCoreRestartRequired?(false)
-                if let onAppsChange {
+                if let onAppsChange, let apps {
                     onAppsChange(await apps.installedApps())
                 }
             }
@@ -324,6 +330,7 @@ actor SupervisorRuntimeSession {
                                             ingress: ingress, networkObserver: networkObserver)
         } catch {
             networkObserver?.stop()
+            await jobs.closeStorage()
             let original = error
             do {
                 try await coreProxy.stop()
@@ -338,12 +345,16 @@ actor SupervisorRuntimeSession {
     func stop() async throws {
         guard !stopped else { return }
         networkObserver?.stop()
+        await mounts.setOnSharedMountChange(nil)
+        await resolution.setApplySuggestionHandler(nil)
+        await resolution.setOnIssueEvent(nil)
         try await appRuntime.suspend()
         try await coreProxy.stop()
         try await transport.stop()
         await service.detachApps()
         await ingress.detach()
         try Self.removeSocketDirectory(socketDirectory)
+        await jobs.closeStorage()
         stopped = true
     }
 

@@ -158,6 +158,14 @@ enum SupervisorSharedFolders {
         close(child)
     }
 
+    static func removeEmptyNestedMountpoint(name: String, in parent: URL) {
+        guard SupervisorMount.validName(name) else { return }
+        let dir = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dir >= 0 else { return }
+        defer { close(dir) }
+        _ = unlinkat(dir, name, AT_REMOVEDIR)
+    }
+
     private static func posixError() -> POSIXError {
         POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }

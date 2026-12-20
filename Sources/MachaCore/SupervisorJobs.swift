@@ -82,7 +82,7 @@ actor SupervisorJobs {
 
     private static let optionsFilename = ".options.plist"
 
-    private let directoryFD: Int32
+    private var directoryFD: Int32
     private let report: @Sendable (String) -> Void
     private let onProgressChange: @Sendable (SupervisorJob?) -> Void
     private var jobs: [UUID: SupervisorJob]
@@ -178,7 +178,17 @@ actor SupervisorJobs {
     }
 
     deinit {
-        close(directoryFD)
+        if directoryFD >= 0 {
+            Darwin.close(directoryFD)
+        }
+    }
+
+    func closeStorage() {
+        if directoryFD >= 0 {
+            Darwin.close(directoryFD)
+            directoryFD = -1
+        }
+        storageFailed = true
     }
 
     func start(_ kind: SupervisorJob.Kind) throws -> SupervisorJob {

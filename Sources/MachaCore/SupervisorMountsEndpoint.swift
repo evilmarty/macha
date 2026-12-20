@@ -250,6 +250,7 @@ actor SupervisorMountsEndpoint {
     private let directory: URL
     private let mountsDirectory: URL
     private let stateFile: URL
+    private let sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)?
     private let driver: any SupervisorMountDriver
     private let discoverDisks: @Sendable () -> [HostDisk]
     private var onSharedMountChange: (@Sendable (Set<SupervisorMount.Usage>) async -> Void)?
@@ -259,6 +260,7 @@ actor SupervisorMountsEndpoint {
 
     init(
         directory: URL,
+        sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)? = nil,
         driver: any SupervisorMountDriver = SystemSupervisorMountDriver(),
         discoverDisks: @escaping @Sendable () -> [HostDisk] = MacOSExternalDiskDiscovery.discover,
         onSharedMountChange: (@Sendable (Set<SupervisorMount.Usage>) async -> Void)? = nil
@@ -266,6 +268,7 @@ actor SupervisorMountsEndpoint {
         self.directory = directory
         self.mountsDirectory = directory.appendingPathComponent("mounts", isDirectory: true)
         self.stateFile = directory.appendingPathComponent("mounts.plist")
+        self.sharedFolderOrigins = sharedFolderOrigins
         self.driver = driver
         self.discoverDisks = discoverDisks
         self.onSharedMountChange = onSharedMountChange
@@ -409,7 +412,7 @@ actor SupervisorMountsEndpoint {
         if parts.count == 2 {
             switch request.method {
             case "GET":
-                guard request.body.isEmpty else { return .error(400, "Invalid mount request") }
+                guard validEmptyBody(request.body) else { return .error(400, "Invalid mount request") }
                 return await listMounts()
             case "POST":
                 return await createMount(body: request.body)
@@ -430,7 +433,7 @@ actor SupervisorMountsEndpoint {
             case "PUT":
                 return await updateMount(named: name, body: request.body)
             case "DELETE":
-                guard request.body.isEmpty else { return .error(400, "Invalid mount request") }
+                guard validEmptyBody(request.body) else { return .error(400, "Invalid mount request") }
                 return await deleteMount(named: name)
             default:
                 return .error(405, "Method not allowed")
@@ -441,7 +444,7 @@ actor SupervisorMountsEndpoint {
             let name = String(parts[2])
             guard SupervisorMount.validName(name) else { return .error(400, "Invalid mount name") }
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            guard request.body.isEmpty else { return .error(400, "Invalid mount request") }
+            guard validEmptyBody(request.body) else { return .error(400, "Invalid mount request") }
             return await reloadMount(named: name)
         }
 
@@ -556,6 +559,15 @@ actor SupervisorMountsEndpoint {
                 defaultBackupMount = nil
             }
             try persist()
+            if mount.usage == .media || mount.usage == .share {
+                let folder: SupervisorAppMapping.Folder = mount.usage == .media ? .media : .share
+                let origins = await sharedFolderOrigins?() ?? .default
+                if let parent = try? SupervisorSharedFolders.prepare(
+                    folder, in: directory, origins: origins
+                ) {
+                    SupervisorSharedFolders.removeEmptyNestedMountpoint(name: name, in: parent)
+                }
+            }
             await notifySharedMountChange([mount.usage])
             return json(["result": "ok", "data": [String: Any]()])
         } catch let error as SupervisorMountsError {
@@ -765,6 +777,12 @@ actor SupervisorMountsEndpoint {
         guard mount.type == .disk, let uuid = mount.uuid?.lowercased() else { return nil }
         let source = disks ?? discoverDisks()
         return source.flatMap(\.partitions).first { $0.mountable && $0.uuid.lowercased() == uuid }
+    }
+
+    private func validEmptyBody(_ body: Data) -> Bool {
+        if body.isEmpty { return true }
+        guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
+        return object.isEmpty
     }
 
     private func notifySharedMountChange(_ usages: Set<SupervisorMount.Usage>) async {

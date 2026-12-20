@@ -32,5 +32,7 @@
     <string>macHA makes Home Assistant accessible on your local network.</string>
     <key>NSLocationUsageDescription</key>
     <string>macHA reads Wi-Fi network names to display host network status in Home Assistant.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>macHA accesses connected external storage drives configured in Home Assistant.</string>
 </dict>
 </plist>

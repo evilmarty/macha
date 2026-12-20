@@ -716,7 +716,7 @@ public actor MachaRuntime: SupervisorRuntime {
                      diskTotal: total / gib, diskUsed: (total - free) / gib,
                      healthy: cleanupFailure == nil, internetAvailable: internet,
                      addons: summary.addons, addonsRepositories: summary.repositories,
-                     features: allowHostPowerControl ? ["reboot", "shutdown"] : [])
+                     features: ["mount", "disk"] + (allowHostPowerControl ? ["reboot", "shutdown"] : []))
     }
 
     private func performHostPowerAction(_ action: HostPowerAction) async throws {

@@ -40,6 +40,8 @@ struct SupervisorHostEndpoint: Sendable {
     private let directory: URL?
     private let sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)?
     private let mounts: SupervisorMountsEndpoint?
+    private let discoverDisks: @Sendable () -> [HostDisk]
+    private let claimedDiskUUIDs: @Sendable () async -> Set<String>
     private let readVolumeUsage: @Sendable (URL) throws -> SupervisorDiskUsage.VolumeUsage
     private let bootID: @Sendable () -> String
     private let hostname: @Sendable () -> String
@@ -52,6 +54,8 @@ struct SupervisorHostEndpoint: Sendable {
         directory: URL? = nil,
         sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)? = nil,
         mounts: SupervisorMountsEndpoint? = nil,
+        discoverDisks: @escaping @Sendable () -> [HostDisk] = MacOSExternalDiskDiscovery.discover,
+        claimedDiskUUIDs: @escaping @Sendable () async -> Set<String> = { [] },
         readVolumeUsage: @escaping @Sendable (URL) throws -> SupervisorDiskUsage.VolumeUsage = SupervisorDiskUsage.readVolumeUsage,
         bootID: @escaping @Sendable () -> String = SupervisorHostEndpoint.currentBootID,
         hostname: @escaping @Sendable () -> String = { Host.current().localizedName ?? "macha" },
@@ -62,6 +66,8 @@ struct SupervisorHostEndpoint: Sendable {
         self.directory = directory
         self.sharedFolderOrigins = sharedFolderOrigins
         self.mounts = mounts
+        self.discoverDisks = discoverDisks
+        self.claimedDiskUUIDs = claimedDiskUUIDs
         self.readVolumeUsage = readVolumeUsage
         self.bootID = bootID
         self.hostname = hostname
@@ -173,6 +179,8 @@ struct SupervisorHostEndpoint: Sendable {
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
             guard validEmptyBody(request.body) else { return .error(400, "Invalid host services request") }
             return json(["result": "ok", "data": ["services": [[String: Any]]()]])
+        case ["host", "disks"]:
+            return await handleDisks(request)
         default:
             if parts.count >= 2, parts[1] == "services" {
                 guard request.method == "POST" else { return .error(405, "Method not allowed") }
@@ -287,6 +295,19 @@ struct SupervisorHostEndpoint: Sendable {
             }
         }
         return json(["result": "ok", "data": [:] as [String: Any]])
+    }
+
+    private func handleDisks(_ request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+        guard request.method == "GET" else { return .error(405, "Method not allowed") }
+        guard validEmptyBody(request.body) else { return .error(400, "Invalid host disks request") }
+        let claimed = await claimedDiskUUIDs()
+        let disks = discoverDisks().compactMap { $0.excludingClaimed(uuids: claimed) }
+        return json([
+            "result": "ok",
+            "data": [
+                "disks": disks.map(\.jsonRepresentation),
+            ],
+        ])
     }
 
     private func handleDiskUsage(

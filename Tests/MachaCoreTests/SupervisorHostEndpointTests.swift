@@ -99,8 +99,100 @@ final class SupervisorHostEndpointTests: XCTestCase {
         XCTAssertEqual(rebootRes.status, 400)
         let shutdownRes = await endpoint.response(to: .init(method: "POST", target: "/host/shutdown", range: nil, body: Data()))
         XCTAssertEqual(shutdownRes.status, 400)
-        let disksRes = await endpoint.response(to: .init(method: "GET", target: "/host/disks", range: nil, body: Data()))
-        XCTAssertEqual(disksRes.status, 400)
+        let unsupportedDiskRes = await endpoint.response(to: .init(method: "POST", target: "/host/disks/disk4/format", range: nil, body: Data()))
+        XCTAssertEqual(unsupportedDiskRes.status, 400)
+    }
+
+    func testHostDisksListsExternalDisksAndExcludesClaimedPartitions() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let log = try SupervisorLog(directory: dir)
+        let part1 = HostDiskPartition(
+            device: "/dev/disk4s1",
+            uuid: "fad7dcfe-2082-4326-855c-2807358b90d4",
+            label: "EXTERNAL",
+            filesystem: "apfs",
+            size: 5_000_000_000_000,
+            readOnly: false,
+            mountable: true,
+            mountURL: URL(fileURLWithPath: "/Volumes/EXTERNAL")
+        )
+        let part2 = HostDiskPartition(
+            device: "/dev/disk4s2",
+            uuid: "11111111-2222-3333-4444-555555555555",
+            label: "MEDIA",
+            filesystem: "exfat",
+            size: 1_000_000_000_000,
+            readOnly: true,
+            mountable: true,
+            mountURL: URL(fileURLWithPath: "/Volumes/MEDIA")
+        )
+        let disk = HostDisk(
+            name: "SanDisk Extreme SSD",
+            vendor: "SanDisk",
+            model: "Extreme SSD",
+            serial: "1234",
+            size: 6_000_000_000_000,
+            id: "disk4-id",
+            devPath: "/dev/disk4",
+            connectionBus: "usb",
+            removable: true,
+            ejectable: true,
+            partitions: [part1, part2]
+        )
+
+        let endpoint = SupervisorHostEndpoint(
+            logs: SupervisorLogEndpoint(log: log),
+            discoverDisks: { [disk] },
+            claimedDiskUUIDs: { ["FAD7DCFE-2082-4326-855C-2807358B90D4"] }
+        )
+
+        // Method and body validation
+        let postRes = await endpoint.response(to: .init(method: "POST", target: "/host/disks", range: nil, body: Data()))
+        XCTAssertEqual(postRes.status, 405)
+        let bodyRes = await endpoint.response(to: .init(method: "GET", target: "/host/disks", range: nil, body: Data("{\"foo\":1}".utf8)))
+        XCTAssertEqual(bodyRes.status, 400)
+
+        // Unclaimed partition is returned; claimed partition is excluded
+        let data = try decodeData(await endpoint.response(to: .init(method: "GET", target: "/host/disks", range: nil, body: Data())))
+        let disks = try XCTUnwrap(data["disks"] as? [[String: Any]])
+        XCTAssertEqual(disks.count, 1)
+        XCTAssertEqual(disks[0]["name"] as? String, "SanDisk Extreme SSD")
+        XCTAssertEqual(disks[0]["vendor"] as? String, "SanDisk")
+        XCTAssertEqual(disks[0]["model"] as? String, "Extreme SSD")
+        XCTAssertEqual(disks[0]["dev_path"] as? String, "/dev/disk4")
+        XCTAssertEqual(disks[0]["connection_bus"] as? String, "usb")
+        XCTAssertEqual(disks[0]["removable"] as? Bool, true)
+        XCTAssertEqual(disks[0]["ejectable"] as? Bool, true)
+
+        let partitions = try XCTUnwrap(disks[0]["partitions"] as? [[String: Any]])
+        XCTAssertEqual(partitions.count, 1)
+        XCTAssertEqual(partitions[0]["device"] as? String, "/dev/disk4s2")
+        XCTAssertEqual(partitions[0]["uuid"] as? String, "11111111-2222-3333-4444-555555555555")
+        XCTAssertEqual(partitions[0]["label"] as? String, "MEDIA")
+        XCTAssertEqual(partitions[0]["filesystem"] as? String, "exfat")
+        XCTAssertEqual(partitions[0]["read_only"] as? Bool, true)
+        XCTAssertEqual(partitions[0]["mountable"] as? Bool, true)
+
+        // When all partitions on a disk are claimed, the disk is omitted
+        let allClaimedEndpoint = SupervisorHostEndpoint(
+            logs: SupervisorLogEndpoint(log: log),
+            discoverDisks: { [disk] },
+            claimedDiskUUIDs: { [part1.uuid, part2.uuid] }
+        )
+        let emptyData = try decodeData(await allClaimedEndpoint.response(to: .init(method: "GET", target: "/host/disks", range: nil, body: Data())))
+        let emptyDisks = try XCTUnwrap(emptyData["disks"] as? [[String: Any]])
+        XCTAssertTrue(emptyDisks.isEmpty)
+    }
+
+    func testHostDiskHelpers() {
+        XCTAssertEqual(MacOSExternalDiskDiscovery.wholeDiskBSDName(from: "disk4s1"), "disk4")
+        XCTAssertEqual(MacOSExternalDiskDiscovery.wholeDiskBSDName(from: "disk12s3s1"), "disk12")
+        XCTAssertEqual(MacOSExternalDiskDiscovery.wholeDiskBSDName(from: "disk4"), "disk4")
+        XCTAssertEqual(MacOSExternalDiskDiscovery.normalizedConnectionBus("USB"), "usb")
+        XCTAssertEqual(MacOSExternalDiskDiscovery.normalizedConnectionBus("PCI-Express"), "pci")
+        XCTAssertEqual(MacOSExternalDiskDiscovery.normalizedConnectionBus("Secure Digital"), "sdio")
     }
 
     func testHostPowerControlWhenEnabledAndDisabled() async throws {

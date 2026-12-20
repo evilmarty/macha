@@ -307,7 +307,6 @@ actor SupervisorAuthEndpoint {
             let temporary = ".\(Self.cacheFileName)-\(UUID().uuidString.lowercased()).tmp"
             let fd = openat(root, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard fd >= 0 else { return }
-            var written = false
             do {
                 try encoded.withUnsafeBytes { bytes in
                     var offset = 0
@@ -319,14 +318,12 @@ actor SupervisorAuthEndpoint {
                     }
                 }
                 guard fcntl(fd, F_FULLFSYNC) == 0 else { throw POSIXError(.EIO) }
-                written = true
             } catch {
                 close(fd)
                 unlinkat(root, temporary, 0)
                 return
             }
             close(fd)
-            guard written else { return }
             if renameat(root, temporary, root, Self.cacheFileName) != 0 {
                 unlinkat(root, temporary, 0)
             } else {

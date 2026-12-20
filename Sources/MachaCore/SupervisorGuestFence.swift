@@ -50,9 +50,10 @@ struct SupervisorGuestFence {
               size > 1, size <= 128 else {
             throw SupervisorGuestFenceError.bootIdentityUnavailable
         }
-        var buffer = [CChar](repeating: 0, count: size)
+        var buffer = [UInt8](repeating: 0, count: size)
         guard sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0,
-              buffer.last == 0, let value = UUID(uuidString: String(cString: buffer)) else {
+              size > 1, size <= buffer.count, buffer[size - 1] == 0,
+              let value = UUID(uuidString: String(decoding: buffer[..<(size - 1)], as: UTF8.self)) else {
             throw SupervisorGuestFenceError.bootIdentityUnavailable
         }
         return value

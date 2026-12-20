@@ -227,8 +227,8 @@ actor SupervisorHTTPTransport {
                     return channel.pipeline.configureHTTPServerPipeline(
                         withServerUpgrade: upgrade,
                         withDecoderLimitConfiguration: limits
-                    ).flatMap {
-                        channel.pipeline.addHandlers([
+                    ).flatMapThrowing {
+                        try channel.pipeline.syncOperations.addHandlers([
                             IdleStateHandler(readTimeout: .seconds(30)),
                             connection
                         ])
@@ -487,10 +487,11 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                     return
                 }
                 request = head
-                context.channel.setOption(ChannelOptions.autoRead, value: false).whenComplete { result in
+                let channel = context.channel
+                channel.setOption(ChannelOptions.autoRead, value: false).whenComplete { result in
                     switch result {
-                    case .success: context.channel.read()
-                    case .failure: context.channel.close(promise: nil)
+                    case .success: channel.read()
+                    case .failure: channel.close(promise: nil)
                     }
                 }
                 return

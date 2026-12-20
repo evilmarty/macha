@@ -8,7 +8,37 @@ enum SupervisorLogError: Error {
     case changedExternally
 }
 
-public final class SupervisorLog: Writer, @unchecked Sendable {
+struct SupervisorLogRange: Sendable {
+    let cursor: String?
+    let skip: Int
+    let count: Int?
+
+    static func parse(_ header: String) throws -> SupervisorLogRange {
+        guard header.hasPrefix("entries=") else { throw SupervisorLogError.invalidRange }
+        let parts = header.dropFirst("entries=".count).split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3,
+              let skip = Int(parts[1]), (-10_000...10_000).contains(skip) else {
+            throw SupervisorLogError.invalidRange
+        }
+        let count: Int?
+        if parts[2].isEmpty {
+            count = nil
+        } else {
+            guard let parsed = Int(parts[2]), (1...10_000).contains(parsed) else {
+                throw SupervisorLogError.invalidRange
+            }
+            count = parsed
+        }
+        let cursor = parts[0].isEmpty ? nil : String(parts[0])
+        return SupervisorLogRange(cursor: cursor, skip: skip, count: count)
+    }
+}
+
+protocol SupervisorLogSource: Sendable {
+    func query(range: String?, lines: Int?, follow: Bool) throws -> SupervisorLog.Selection
+}
+
+public final class SupervisorLog: Writer, SupervisorLogSource, @unchecked Sendable {
     private let lock = NSLock()
     private let store: LogStore
     private let epoch = UUID().uuidString.lowercased()
@@ -105,18 +135,9 @@ public final class SupervisorLog: Writer, @unchecked Sendable {
         var end: Int
         var priorCursor: String?
         if let range {
-            guard range.hasPrefix("entries=") else { throw SupervisorLogError.invalidRange }
-            let parts = range.dropFirst("entries=".count).split(separator: ":", omittingEmptySubsequences: false)
-            guard parts.count == 3,
-                  let skip = Int(parts[1]), (-10_000...10_000).contains(skip),
-                  parts[2].isEmpty || (Int(parts[2]).map { (1...10_000).contains($0) } ?? false) else {
-                throw SupervisorLogError.invalidRange
-            }
+            let parsed = try SupervisorLogRange.parse(range)
             let anchor: Int
-            if parts[0].isEmpty {
-                anchor = skip < 0 ? starts.count : 0
-            } else {
-                let cursor = String(parts[0])
+            if let cursor = parsed.cursor {
                 priorCursor = cursor
                 let prefix = "\(epoch)."
                 guard cursor.hasPrefix(prefix),
@@ -129,9 +150,11 @@ public final class SupervisorLog: Writer, @unchecked Sendable {
                     throw SupervisorLogError.staleCursor
                 }
                 anchor = index
+            } else {
+                anchor = parsed.skip < 0 ? starts.count : 0
             }
-            start = min(starts.count, max(0, anchor + skip))
-            end = min(starts.count, start + (Int(parts[2]) ?? starts.count))
+            start = min(starts.count, max(0, anchor + parsed.skip))
+            end = min(starts.count, start + (parsed.count ?? starts.count))
         } else {
             start = max(0, starts.count - (lines ?? starts.count))
             end = starts.count

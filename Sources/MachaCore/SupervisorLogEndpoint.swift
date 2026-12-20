@@ -1,10 +1,10 @@
 import Foundation
 
 struct SupervisorLogEndpoint: Sendable {
-    let log: SupervisorLog
+    let log: any SupervisorLogSource
     let bootID: @Sendable () -> String
 
-    init(log: SupervisorLog, bootID: @escaping @Sendable () -> String = SupervisorHostEndpoint.currentBootID) {
+    init(log: any SupervisorLogSource, bootID: @escaping @Sendable () -> String = SupervisorHostEndpoint.currentBootID) {
         self.log = log
         self.bootID = bootID
     }
@@ -84,8 +84,8 @@ struct SupervisorLogEndpoint: Sendable {
         } catch SupervisorLogError.staleCursor {
             return .error(410, "Log cursor expired")
         } catch {
-            NSLog("macha: unable to read Supervisor logs")
-            return .error(500, "Unable to read Supervisor logs")
+            NSLog("macha: unable to read logs for %@: %@", logPath, error.localizedDescription)
+            return .error(500, "Unable to read logs")
         }
     }
 

@@ -134,7 +134,7 @@ actor SupervisorRuntimeSession {
             let time = SupervisorTimeEndpoint(status: status)
             let mounts = try SupervisorMountsEndpoint(directory: directory)
             let host = SupervisorHostEndpoint(
-                logs: SupervisorLogEndpoint(log: log),
+                logs: SupervisorLogEndpoint(log: HostSystemLog()),
                 directory: directory,
                 sharedFolderOrigins: sharedFolderOrigins,
                 mounts: mounts,

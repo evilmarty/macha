@@ -385,6 +385,89 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(delegate.indicator(for: stoppedRestartApp), .stopped)
     }
 
+    func testRestartRequiredShowsDisabledMenuItemAtTopOfCoreAndAppSubmenus() throws {
+        _ = NSApplication.shared
+        let delegate = AppDelegate()
+        defer { NSStatusBar.system.removeStatusItem(delegate.item) }
+
+        let runningRestartApp = InstalledApp(
+            slug: "core_samba", name: "Samba", state: .running,
+            updateAvailable: true, restartRequired: true
+        )
+        let stoppedRestartApp = InstalledApp(
+            slug: "core_ssh", name: "Terminal", state: .stopped,
+            restartRequired: true
+        )
+
+        delegate.updateMenu(
+            state: .running(["http://ha.local:8123"]),
+            launchError: nil, logsAvailable: true,
+            installedApps: [runningRestartApp, stoppedRestartApp],
+            coreUpdateAvailable: false,
+            coreRestartRequired: true
+        )
+        let menu = try XCTUnwrap(delegate.item.menu)
+        let coreSubmenu = try XCTUnwrap(menu.items[2].submenu)
+        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Restart required", "", "Stop", "Restart", "", "Logs"])
+        XCTAssertFalse(coreSubmenu.items[0].isEnabled)
+        XCTAssertNil(coreSubmenu.items[0].action)
+        XCTAssertTrue(coreSubmenu.items[1].isSeparatorItem)
+        XCTAssertTrue(coreSubmenu.items[2].isEnabled)
+        XCTAssertTrue(coreSubmenu.items[3].isEnabled)
+
+        // Running app with both restartRequired and updateAvailable shows both at top
+        let sambaSubmenu = try XCTUnwrap(menu.items[3].submenu)
+        XCTAssertEqual(sambaSubmenu.items.map(\.title), ["Restart required", "", "Update", "", "Stop", "Restart", "", "Logs"])
+        XCTAssertFalse(sambaSubmenu.items[0].isEnabled)
+        XCTAssertNil(sambaSubmenu.items[0].action)
+        XCTAssertTrue(sambaSubmenu.items[1].isSeparatorItem)
+        XCTAssertTrue(sambaSubmenu.items[2].isEnabled)
+        XCTAssertTrue(sambaSubmenu.items[3].isSeparatorItem)
+
+        // Stopped app with restartRequired omits the restart notice
+        let sshSubmenu = try XCTUnwrap(menu.items[4].submenu)
+        XCTAssertEqual(sshSubmenu.items.map(\.title), ["Start", "Restart", "", "Logs"])
+
+        // Core with both restartRequired and updateAvailable shows both at top
+        delegate.updateMenu(
+            state: .running(["http://ha.local:8123"]),
+            launchError: nil, logsAvailable: true,
+            installedApps: [runningRestartApp],
+            coreUpdateAvailable: true,
+            coreRestartRequired: true
+        )
+        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Restart required", "", "Update", "", "Stop", "Restart", "", "Logs"])
+        XCTAssertFalse(coreSubmenu.items[0].isEnabled)
+        XCTAssertTrue(coreSubmenu.items[2].isEnabled)
+        let currentSambaSubmenu = try XCTUnwrap(menu.items[3].submenu)
+
+        // Clearing restartRequired removes only the restart notice and its separator in place
+        let clearedApp = InstalledApp(
+            slug: "core_samba", name: "Samba", state: .running,
+            updateAvailable: true, restartRequired: false
+        )
+        delegate.updateMenu(
+            state: .running(["http://ha.local:8123"]),
+            launchError: nil, logsAvailable: true,
+            installedApps: [clearedApp],
+            coreUpdateAvailable: true,
+            coreRestartRequired: false
+        )
+        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Update", "", "Stop", "Restart", "", "Logs"])
+        XCTAssertTrue(menu.items[3].submenu === currentSambaSubmenu)
+        XCTAssertEqual(currentSambaSubmenu.items.map(\.title), ["Update", "", "Stop", "Restart", "", "Logs"])
+
+        // Stopped Core omits the restart notice even if coreRestartRequired is true
+        delegate.updateMenu(
+            state: .stopped,
+            launchError: nil, logsAvailable: true,
+            installedApps: [],
+            coreUpdateAvailable: false,
+            coreRestartRequired: true
+        )
+        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Start", "Restart", "", "Logs"])
+    }
+
     func testAppsSubmenuListsInstalledAppsAndUpdatesInPlace() throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

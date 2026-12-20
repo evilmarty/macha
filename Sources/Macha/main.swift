@@ -390,6 +390,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return menu
     }
 
+    private static let restartRequiredTag = 1001
+
+    private func makeRestartRequiredItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Restart required", action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        item.tag = Self.restartRequiredTag
+        return item
+    }
+
     private func updateMenu(_ menu: NSMenu, state: CoreState?, launchError: String?, logsAvailable: Bool,
                             installedApps: [InstalledApp], coreUpdateAvailable: Bool,
                             coreRestartRequired: Bool) {
@@ -412,6 +421,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         core.image = indicator(for: state, updateAvailable: coreUpdateAvailable,
                                restartRequired: coreRestartRequired).image
         let submenu = core.submenu!
+        let showCoreRestartNotice = coreRestartRequired && coreRunning
+        if let existingRestartIndex = submenu.items.firstIndex(where: { $0.tag == Self.restartRequiredTag }) {
+            if !showCoreRestartNotice {
+                if existingRestartIndex + 1 < submenu.items.count,
+                   submenu.items[existingRestartIndex + 1].isSeparatorItem {
+                    submenu.removeItem(at: existingRestartIndex + 1)
+                }
+                submenu.removeItem(at: existingRestartIndex)
+            }
+        } else if showCoreRestartNotice {
+            submenu.insertItem(makeRestartRequiredItem(), at: 0)
+            submenu.insertItem(.separator(), at: 1)
+        }
+
+        let updateInsertIndex = showCoreRestartNotice ? 2 : 0
         if let existingUpdateIndex = submenu.items.firstIndex(where: { $0.action == #selector(updateCore) }) {
             if coreUpdateAvailable {
                 submenu.items[existingUpdateIndex].isEnabled = coreRunning
@@ -425,11 +449,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if coreUpdateAvailable {
             let updateItem = command("Update", #selector(updateCore))
             updateItem.isEnabled = coreRunning
-            submenu.insertItem(updateItem, at: 0)
-            submenu.insertItem(.separator(), at: 1)
+            submenu.insertItem(updateItem, at: updateInsertIndex)
+            submenu.insertItem(.separator(), at: updateInsertIndex + 1)
         }
 
-        let controlOffset = coreUpdateAvailable ? 2 : 0
+        let controlOffset = (showCoreRestartNotice ? 2 : 0) + (coreUpdateAvailable ? 2 : 0)
         let startStop = submenu.items[controlOffset]
         switch state {
         case .running:
@@ -519,10 +543,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let submenu = item.submenu else { return }
         let exposesUI = app.hasIngress || app.webUI != nil
         let hasUpdate = app.updateAvailable
-        let expectedCount = 4 + (exposesUI ? 2 : 0) + (hasUpdate ? 2 : 0)
+        let showRestartNotice = app.restartRequired && app.state == .running
+        let expectedCount = 4 + (showRestartNotice ? 2 : 0) + (exposesUI ? 2 : 0) + (hasUpdate ? 2 : 0)
         let currentlyHasUpdate = submenu.items.contains(where: { $0.action == #selector(updateApp(_:)) })
-        if submenu.items.count != expectedCount || currentlyHasUpdate != hasUpdate {
+        let currentlyHasRestartNotice = submenu.items.contains(where: { $0.tag == Self.restartRequiredTag })
+        if submenu.items.count != expectedCount
+            || currentlyHasUpdate != hasUpdate
+            || currentlyHasRestartNotice != showRestartNotice {
             submenu.removeAllItems()
+            if showRestartNotice {
+                submenu.addItem(makeRestartRequiredItem())
+                submenu.addItem(.separator())
+            }
             if hasUpdate {
                 submenu.addItem(command("Update", #selector(updateApp(_:))))
                 submenu.addItem(.separator())
@@ -538,6 +570,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         var offset = 0
+        if showRestartNotice {
+            offset += 2
+        }
         if hasUpdate {
             let updateItem = submenu.items[offset]
             updateItem.representedObject = app.slug

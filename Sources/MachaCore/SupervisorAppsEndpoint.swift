@@ -114,22 +114,76 @@ actor SupervisorAppsEndpoint {
             ]
         }
 
+        private func configBool(_ key: String) -> Bool? {
+            guard let value = config[key] else { return nil }
+            if let number = value as? NSNumber {
+                guard CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+                return number.boolValue
+            }
+            return value as? Bool
+        }
+
+        var apparmor: String {
+            if let enabled = configBool("apparmor") {
+                if !enabled { return "disable" }
+                return file("apparmor.txt") != nil ? "profile" : "default"
+            }
+            if let text = config["apparmor"] as? String {
+                return text
+            }
+            return file("apparmor.txt") != nil ? "profile" : "default"
+        }
+
         var details: [String: Any] {
             var value = storeModel
-            value["apparmor"] = config["apparmor"] as? String ?? "default"
-            for key in ["auth_api", "docker_api", "full_access", "hassio_api", "homeassistant_api",
-                        "host_network", "host_pid", "ingress"] {
-                value[key] = config[key] as? Bool ?? false
-            }
+            let apparmor = self.apparmor
+            let authAPI = configBool("auth_api") ?? false
+            let dockerAPI = configBool("docker_api") ?? false
+            let fullAccess = configBool("full_access") ?? false
+            let hassioAPI = configBool("hassio_api") ?? false
+            let homeAssistantAPI = configBool("homeassistant_api") ?? false
+            let hostNetwork = configBool("host_network") ?? false
+            let hostPID = configBool("host_pid") ?? false
+            let hostUTS = configBool("host_uts") ?? false
+            let ingress = configBool("ingress") ?? false
+            let kernelModules = configBool("kernel_modules") ?? false
+            let hassioRole = config["hassio_role"] as? String ?? "default"
+            let privileged = config["privileged"] as? [String] ?? []
+            let ports = config["ports"] as? [String: Any] ?? [:]
+            let hasExposedPorts = ports.values.contains { !($0 is NSNull) }
+            let signed = false
+
+            value["apparmor"] = apparmor
+            value["auth_api"] = authAPI
+            value["docker_api"] = dockerAPI
+            value["full_access"] = fullAccess
+            value["hassio_api"] = hassioAPI
+            value["homeassistant_api"] = homeAssistantAPI
+            value["host_network"] = hostNetwork
+            value["host_pid"] = hostPID
+            value["ingress"] = ingress
             value["detached"] = false
-            value["hassio_role"] = config["hassio_role"] as? String ?? "default"
+            value["hassio_role"] = hassioRole
             value["long_description"] = file("README.md").flatMap {
                 (try? SupervisorAppsEndpoint.readFile($0, limit: 1_048_576))
                     .flatMap { String(data: $0, encoding: .utf8) }
             } ?? NSNull()
-            // Macha does not implement Supervisor's security rating; do not imply a higher rating.
-            value["rating"] = 1
-            value["signed"] = false
+            value["rating"] = SupervisorAppsEndpoint.securityRating(
+                apparmor: apparmor,
+                ingress: ingress,
+                hostNetwork: hostNetwork,
+                hasExposedPorts: hasExposedPorts,
+                authAPI: authAPI,
+                signed: signed,
+                privileged: privileged,
+                kernelModules: kernelModules,
+                hassioRole: hassioRole,
+                hostPID: hostPID,
+                hostUTS: hostUTS,
+                dockerAPI: dockerAPI,
+                fullAccess: fullAccess
+            )
+            value["signed"] = signed
             return value
         }
 
@@ -645,6 +699,75 @@ actor SupervisorAppsEndpoint {
         let repository: String
     }
 
+    private static let sensitivePrivileges: Set<String> = [
+        "BPF", "CHECKPOINT_RESTORE", "DAC_READ_SEARCH", "NET_ADMIN", "NET_RAW",
+        "PERFMON", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_RAWIO"
+    ]
+
+    static func securityRating(
+        apparmor: String = "default",
+        ingress: Bool = false,
+        hostNetwork: Bool = false,
+        hasExposedPorts: Bool = false,
+        authAPI: Bool = false,
+        signed: Bool = false,
+        privileged: [String] = [],
+        kernelModules: Bool = false,
+        hassioRole: String = "default",
+        hostPID: Bool = false,
+        hostUTS: Bool = false,
+        dockerAPI: Bool = false,
+        fullAccess: Bool = false
+    ) -> Int {
+        var rating = 5
+
+        if apparmor == "disable" {
+            rating -= 1
+        } else if apparmor == "profile" {
+            rating += 1
+        }
+
+        if ingress {
+            rating += 2
+        } else if !hostNetwork && !hasExposedPorts {
+            rating += 2
+        } else if authAPI {
+            rating += 1
+        }
+
+        if signed {
+            rating += 1
+        }
+
+        if kernelModules || privileged.contains(where: { sensitivePrivileges.contains($0) }) {
+            rating -= 1
+        }
+
+        if hassioRole == "manager" {
+            rating -= 1
+        } else if hassioRole == "admin" {
+            rating -= 2
+        }
+
+        if hostNetwork {
+            rating -= 1
+        }
+
+        if hostPID {
+            rating -= 2
+        }
+
+        if hostUTS && privileged.contains("SYS_ADMIN") {
+            rating -= 1
+        }
+
+        if dockerAPI || fullAccess {
+            rating = 1
+        }
+
+        return min(max(rating, 1), 8)
+    }
+
     private static func state(_ record: SupervisorAppRecord) -> String {
         switch record.state {
         case .running: "started"
@@ -727,9 +850,15 @@ actor SupervisorAppsEndpoint {
             value["host_network"] = false
             value["host_pid"] = false
             value["ingress"] = record.ingress != nil
-            value["hassio_role"] = record.supervisorRole?.rawValue ?? "default"
+            let role = record.supervisorRole?.rawValue ?? "default"
+            value["hassio_role"] = role
             value["long_description"] = NSNull()
-            value["rating"] = 1
+            value["rating"] = Self.securityRating(
+                ingress: record.ingress != nil,
+                hasExposedPorts: !record.ports.isEmpty,
+                authAPI: record.usesAuthAPI,
+                hassioRole: role
+            )
             value["signed"] = false
             value["hostname"] = hostname
             value["dns"] = [hostname]

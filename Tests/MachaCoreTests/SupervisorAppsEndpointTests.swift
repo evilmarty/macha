@@ -1733,6 +1733,177 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         try await runtime.suspend()
     }
 
+    func testSecurityRatingCalculation() {
+        // File editor: ingress enabled, default role, no host namespaces or privileges -> 5 + 2 = 7
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(ingress: true), 7)
+
+        // No ingress, no host_network, no exposed ports -> 5 + 2 = 7
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(), 7)
+
+        // Exposed ports without ingress or auth_api -> 5; with auth_api -> 6
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true), 5)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, authAPI: true), 6)
+
+        // AppArmor adjustments and upper clamp to 8
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(apparmor: "disable", ingress: true), 6)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(apparmor: "profile", ingress: true), 8)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(apparmor: "profile", ingress: true, signed: true), 8)
+
+        // Signed bonus
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, signed: true), 6)
+
+        // Sensitive capabilities and kernel_modules (only -1 once)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, privileged: ["NET_ADMIN"]), 4)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, privileged: ["NET_ADMIN", "SYS_RAWIO"], kernelModules: true), 4)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, kernelModules: true), 4)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, privileged: ["CHOWN"]), 5)
+
+        // Supervisor API role penalties
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, hassioRole: "manager"), 4)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, hassioRole: "admin"), 3)
+
+        // Host namespaces
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hostNetwork: true), 4)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, hostPID: true), 3)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, hostUTS: true), 5)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, privileged: ["SYS_ADMIN"], hostUTS: true), 3)
+
+        // Docker API / full access override to 1, and lower clamp to 1
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(apparmor: "profile", ingress: true, signed: true, dockerAPI: true), 1)
+        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(apparmor: "profile", ingress: true, signed: true, fullAccess: true), 1)
+        XCTAssertEqual(
+            SupervisorAppsEndpoint.securityRating(
+                apparmor: "disable", hostNetwork: true, privileged: ["SYS_ADMIN"],
+                kernelModules: true, hassioRole: "admin", hostPID: true, hostUTS: true
+            ),
+            1
+        )
+    }
+
+    func testSecurityRatingsInStoreInstalledAndDetachedPayloads() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let catalogDirectory = directory.appendingPathComponent("catalog")
+        let repoRoot = catalogDirectory.appendingPathComponent("repositories/core", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoRoot.appendingPathComponent(".git", isDirectory: true),
+                                                withIntermediateDirectories: true)
+
+        // 1. File editor: ingress: true -> 7
+        let editorDir = repoRoot.appendingPathComponent("configurator", isDirectory: true)
+        try FileManager.default.createDirectory(at: editorDir, withIntermediateDirectories: true)
+        try Data("""
+        name: File editor
+        slug: configurator
+        version: "5.8.0"
+        arch: [aarch64]
+        image: ghcr.io/home-assistant/aarch64-addon-configurator
+        ingress: true
+        """.utf8).write(to: editorDir.appendingPathComponent("config.yaml"))
+
+        // 2. App with custom apparmor.txt and only null ports -> 5 + 1 + 2 = 8
+        let profileDir = repoRoot.appendingPathComponent("profiled", isDirectory: true)
+        try FileManager.default.createDirectory(at: profileDir, withIntermediateDirectories: true)
+        try Data("""
+        name: Profiled App
+        slug: profiled
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/profiled
+        ports:
+          8080/tcp: null
+        """.utf8).write(to: profileDir.appendingPathComponent("config.yaml"))
+        try Data("#include <tunables/global>\n".utf8).write(to: profileDir.appendingPathComponent("apparmor.txt"))
+
+        // 3. App with apparmor: false, exposed port, manager role -> 5 - 1 - 1 = 3
+        let lowDir = repoRoot.appendingPathComponent("exposed", isDirectory: true)
+        try FileManager.default.createDirectory(at: lowDir, withIntermediateDirectories: true)
+        try Data("""
+        name: Exposed App
+        slug: exposed
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/exposed
+        apparmor: false
+        hassio_role: manager
+        ports:
+          8080/tcp: 8080
+        """.utf8).write(to: lowDir.appendingPathComponent("config.yaml"))
+
+        // 4. App with docker_api: true -> 1
+        let dockerDir = repoRoot.appendingPathComponent("dockerapp", isDirectory: true)
+        try FileManager.default.createDirectory(at: dockerDir, withIntermediateDirectories: true)
+        try Data("""
+        name: Docker App
+        slug: dockerapp
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/dockerapp
+        ingress: true
+        docker_api: true
+        """.utf8).write(to: dockerDir.appendingPathComponent("config.yaml"))
+
+        let endpoint = try SupervisorAppsEndpoint(directory: catalogDirectory) { _ in }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData, launch: { _, _ in EndpointAppGuest() },
+            resolve: { _ in "sha256:" + String(repeating: "b", count: 64) }, report: { _ in }
+        )
+        try await runtime.activate()
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
+
+        // Store payloads
+        let editorStoreResp = await endpoint.response(to: request("/store/addons/core_configurator"))
+        let editorStore = try XCTUnwrap(try data(editorStoreResp)["data"] as? [String: Any])
+        XCTAssertEqual(editorStore["rating"] as? Int, 7)
+        XCTAssertEqual(editorStore["apparmor"] as? String, "default")
+
+        let profileStoreResp = await endpoint.response(to: request("/store/addons/core_profiled"))
+        let profileStore = try XCTUnwrap(try data(profileStoreResp)["data"] as? [String: Any])
+        XCTAssertEqual(profileStore["rating"] as? Int, 8)
+        XCTAssertEqual(profileStore["apparmor"] as? String, "profile")
+
+        let exposedStoreResp = await endpoint.response(to: request("/store/addons/core_exposed"))
+        let exposedStore = try XCTUnwrap(try data(exposedStoreResp)["data"] as? [String: Any])
+        XCTAssertEqual(exposedStore["rating"] as? Int, 3)
+        XCTAssertEqual(exposedStore["apparmor"] as? String, "disable")
+
+        let dockerStoreResp = await endpoint.response(to: request("/store/addons/core_dockerapp"))
+        let dockerStore = try XCTUnwrap(try data(dockerStoreResp)["data"] as? [String: Any])
+        XCTAssertEqual(dockerStore["rating"] as? Int, 1)
+
+        // Install File editor and verify installed info rating
+        let installed = await endpoint.response(to: request("/store/addons/core_configurator/install", method: "POST"))
+        XCTAssertEqual(installed.status, 200)
+        let installedInfoResp = await endpoint.response(to: request("/addons/core_configurator/info"))
+        let installedInfo = try XCTUnwrap(try data(installedInfoResp)["data"] as? [String: Any])
+        XCTAssertEqual(installedInfo["rating"] as? Int, 7)
+
+        // Remove catalog entry so app becomes detached; rating should still compute from record (ingress -> 7)
+        try FileManager.default.removeItem(at: editorDir)
+        let detachedInfoResp = await endpoint.response(to: request("/addons/core_configurator/info"))
+        let detachedInfo = try XCTUnwrap(try data(detachedInfoResp)["data"] as? [String: Any])
+        XCTAssertEqual(detachedInfo["detached"] as? Bool, true)
+        XCTAssertEqual(detachedInfo["rating"] as? Int, 7)
+
+        // Install exposed app, detach it; record has exposed port + manager role (default apparmor) -> 5 - 1 = 4
+        let installedExposed = await endpoint.response(to: request("/store/addons/core_exposed/install", method: "POST"))
+        XCTAssertEqual(installedExposed.status, 200)
+        try FileManager.default.removeItem(at: lowDir)
+        let detachedExposedResp = await endpoint.response(to: request("/addons/core_exposed/info"))
+        let detachedExposed = try XCTUnwrap(try data(detachedExposedResp)["data"] as? [String: Any])
+        XCTAssertEqual(detachedExposed["detached"] as? Bool, true)
+        XCTAssertEqual(detachedExposed["rating"] as? Int, 4)
+
+        try await runtime.suspend()
+    }
+
     private func makeEndpoint() throws -> SupervisorAppsEndpoint {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }

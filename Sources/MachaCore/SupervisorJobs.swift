@@ -26,6 +26,8 @@ struct SupervisorJob: Codable, Equatable, Sendable {
     var reference: String?
     var error: String?
     var notificationDelivered: Bool? = nil
+    var progress: Int? = nil
+    var stage: String? = nil
 
     var hexID: String {
         id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -221,6 +223,14 @@ actor SupervisorJobs {
         guard !recoveryRequired else { throw SupervisorJobError.recoveryRequired }
         guard activeID == id, jobs[id]?.kind == .coreUpdate, jobs[id]?.state == .running,
               lifecyclePermit == nil else { throw SupervisorJobError.invalidTransition }
+    }
+
+    func updateProgress(_ id: UUID, progress: Int, stage: String? = nil) -> SupervisorJob? {
+        guard activeID == id, var job = jobs[id], job.state == .running else { return nil }
+        job.progress = min(max(progress, 0), 100)
+        job.stage = stage
+        jobs[id] = job
+        return job
     }
 
     func get(_ id: UUID) throws -> SupervisorJob? {

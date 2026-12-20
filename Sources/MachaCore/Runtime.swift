@@ -9,6 +9,7 @@ public enum RuntimeEvent: Sendable {
     case downloadProgress(String, Double)
     case endpoints([String])
     case installedApps([InstalledApp])
+    case coreUpdateAvailable(String?)
     case failed(String)
     case discoveryWarning(String)
 }
@@ -20,6 +21,8 @@ public protocol SupervisorRuntime: Sendable {
     func startApp(_ slug: String) async throws
     func stopApp(_ slug: String) async throws
     func restartApp(_ slug: String) async throws
+    func updateApp(_ slug: String) async throws
+    func updateCore() async throws
 }
 
 public extension SupervisorRuntime {
@@ -27,6 +30,8 @@ public extension SupervisorRuntime {
     func startApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
     func stopApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
     func restartApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
+    func updateApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
+    func updateCore() async throws { throw SupervisorAppRuntimeError.unavailable }
 }
 
 public enum SupervisorLifecycleError: LocalizedError {
@@ -644,6 +649,17 @@ public actor MachaRuntime: SupervisorRuntime {
             channel = (try? SupervisorSetup.readOptions(directory: directory).channel) ?? "stable"
         }
         _ = await coreUpdateChecker.refreshBestEffort(channel: channel)
+        await emitCoreUpdateAvailability()
+    }
+
+    private func emitCoreUpdateAvailability() async {
+        let latest = await coreUpdateChecker.currentLatestVersion()
+        let available: String? = if let latest, CoreVersion.isNewer(latest, than: installedCoreVersion) {
+            latest
+        } else {
+            nil
+        }
+        reportEvent?(.coreUpdateAvailable(available))
     }
 
     private func supervisorFacts(image: Image, apps: SupervisorAppsEndpoint) async throws -> SupervisorStatusEndpoint.Facts {
@@ -827,20 +843,24 @@ public actor MachaRuntime: SupervisorRuntime {
 
             let repository = await session.status.currentCoreImage ?? CoreUpdateChecker.defaultImageRepository
             let reference = CoreUpdateChecker.imageReference(for: targetVersion, repository: repository)
+            _ = await session.jobs.updateProgress(job.id, progress: 10, stage: "downloading")
             report(.progress("Downloading Home Assistant Core \(targetVersion)"))
             let newImage = try await installedImage(store: session.store, reference: reference, report: report)
             guard try await newImage.config(for: .current).config != nil else {
                 throw RuntimeError.imageConfiguration
             }
             let newDigest = try await newImage.descriptor(for: .current).digest
+            _ = await session.jobs.updateProgress(job.id, progress: 65, stage: "downloading")
 
             if backup {
+                _ = await session.jobs.updateProgress(job.id, progress: 70, stage: "backup")
                 report(.progress("Backing up Home Assistant Core before update"))
                 try await createCorePreUpdateBackup(
                     session: session, image: previousImage, coreVersion: previousVersion
                 )
             }
 
+            _ = await session.jobs.updateProgress(job.id, progress: 85, stage: "restarting")
             report(.progress("Updating Home Assistant Core to \(targetVersion)"))
             stoppedForSwap = true
             try await stopActive(graceful: true)
@@ -856,6 +876,7 @@ public actor MachaRuntime: SupervisorRuntime {
             let completed = try await session.jobs.succeed(job.id, reference: targetVersion)
             try? await notifyCore(completed, image: newImage)
             report(.endpoints(endpoints))
+            await emitCoreUpdateAvailability()
         } catch {
             let original = error
             var rolledBack = false
@@ -1092,6 +1113,17 @@ public actor MachaRuntime: SupervisorRuntime {
     public func restartApp(_ slug: String) async throws {
         guard let session = supervisorSession else { throw SupervisorAppRuntimeError.unavailable }
         try await session.appRuntime.restart(slug)
+    }
+
+    public func updateApp(_ slug: String) async throws {
+        guard let session = supervisorSession else { throw SupervisorAppRuntimeError.unavailable }
+        try await session.apps.updateApp(slug)
+        let apps = await session.apps.installedApps()
+        reportEvent?(.installedApps(apps))
+    }
+
+    public func updateCore() async throws {
+        try await updateCore(version: nil, backup: false)
     }
 
     public func installedApps() async -> [InstalledApp] {

@@ -74,8 +74,16 @@ public final class Supervisor {
             }
         }
     }
+    public private(set) var coreUpdateVersion: String? {
+        didSet {
+            if oldValue != coreUpdateVersion {
+                onCoreUpdateChange?(coreUpdateVersion)
+            }
+        }
+    }
     public var onChange: (@MainActor (CoreState) -> Void)?
     public var onAppsChange: (@MainActor ([InstalledApp]) -> Void)?
+    public var onCoreUpdateChange: (@MainActor (String?) -> Void)?
     public var onDiscoveryWarning: (@MainActor (String) -> Void)?
     public var onActionError: (@MainActor (String) -> Void)?
     public var onAppActionError: (@MainActor (String) -> Void)?
@@ -147,6 +155,28 @@ public final class Supervisor {
                 try await runtime.startApp(slug)
             } catch {
                 onAppActionError?(error.localizedDescription)
+            }
+        }
+    }
+
+    public func updateApp(_ slug: String) {
+        guard !quitting else { return }
+        Task {
+            do {
+                try await runtime.updateApp(slug)
+            } catch {
+                onAppActionError?(error.localizedDescription)
+            }
+        }
+    }
+
+    public func updateCore() {
+        guard !quitting else { return }
+        Task {
+            do {
+                try await runtime.updateCore()
+            } catch {
+                onActionError?(error.localizedDescription)
             }
         }
     }
@@ -290,6 +320,8 @@ public final class Supervisor {
                         }
                     case .installedApps(let apps):
                         self.installedApps = apps
+                    case .coreUpdateAvailable(let version):
+                        self.coreUpdateVersion = version
                     case .failed(let message):
                         self.generation = UUID()
                         self.state = .failed(message)

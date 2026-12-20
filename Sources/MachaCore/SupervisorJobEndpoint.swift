@@ -204,8 +204,8 @@ struct SupervisorJobEndpoint: Sendable {
             }
             reference = job.reference
             uuid = job.hexID
-            progress = job.state == .running ? 0 : 100
-            stage = nil
+            progress = job.state == .running ? min(max(job.progress ?? 0, 0), 100) : 100
+            stage = job.state == .running ? job.stage : nil
             done = job.state != .running
             errors = job.error.map { [JobError(type: "error", message: $0, stage: nil)] } ?? []
             created = job.created

@@ -243,6 +243,16 @@ final class SupervisorJobEndpointTests: XCTestCase {
         let runningData = try XCTUnwrap(try object(runningRes)["data"] as? [String: Any])
         XCTAssertEqual(runningData["name"] as? String, "core_update")
         XCTAssertEqual(runningData["done"] as? Bool, false)
+        XCTAssertEqual(runningData["progress"] as? Int, 0)
+        XCTAssertTrue(runningData["stage"] is NSNull)
+
+        _ = await jobs.updateProgress(job.id, progress: 45, stage: "downloading")
+        let progressRes = await endpoint.response(to: .init(
+            method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data()
+        ))
+        let progressData = try XCTUnwrap(try object(progressRes)["data"] as? [String: Any])
+        XCTAssertEqual(progressData["progress"] as? Int, 45)
+        XCTAssertEqual(progressData["stage"] as? String, "downloading")
 
         _ = try await jobs.succeed(job.id, reference: "2026.12.4")
         let doneRes = await endpoint.response(to: .init(
@@ -251,6 +261,8 @@ final class SupervisorJobEndpointTests: XCTestCase {
         let doneData = try XCTUnwrap(try object(doneRes)["data"] as? [String: Any])
         XCTAssertEqual(doneData["name"] as? String, "core_update")
         XCTAssertEqual(doneData["done"] as? Bool, true)
+        XCTAssertEqual(doneData["progress"] as? Int, 100)
+        XCTAssertTrue(doneData["stage"] is NSNull)
         XCTAssertEqual(doneData["reference"] as? String, "2026.12.4")
     }
 

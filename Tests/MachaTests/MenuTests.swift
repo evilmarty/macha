@@ -485,6 +485,57 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(delegate.indicator(for: InstalledApp.State.interrupted), .stopped)
     }
 
+    func testPendingUpdatesShowYellowIndicatorAndConditionalUpdateMenuItems() throws {
+        _ = NSApplication.shared
+        let delegate = AppDelegate()
+
+        // Indicators show .attention (yellow) when an update is available
+        XCTAssertEqual(delegate.indicator(for: .running(["http://ha.local:8123"]), updateAvailable: false), .running)
+        XCTAssertEqual(delegate.indicator(for: .running(["http://ha.local:8123"]), updateAvailable: true), .attention)
+        XCTAssertEqual(delegate.indicator(for: .stopped, updateAvailable: true), .stopped)
+
+        let upToDateApp = InstalledApp(slug: "core_mosquitto", name: "Mosquitto", state: .running)
+        let outdatedApp = InstalledApp(
+            slug: "core_mariadb", name: "MariaDB", state: .running,
+            updateAvailable: true, latestVersion: "2.8.0"
+        )
+        XCTAssertEqual(delegate.indicator(for: upToDateApp), .running)
+        XCTAssertEqual(delegate.indicator(for: outdatedApp), .attention)
+
+        // When no Core update is available, "Update" is omitted from Core submenu
+        delegate.updateMenu(state: .running(["http://ha.local:8123"]),
+                            launchError: nil, logsAvailable: true,
+                            installedApps: [upToDateApp, outdatedApp],
+                            coreUpdateAvailable: false)
+        let menu = try XCTUnwrap(delegate.item.menu)
+        let coreSubmenu = try XCTUnwrap(menu.items[2].submenu)
+        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Stop", "Restart", "Logs"])
+
+        // MariaDB (updateAvailable: true) has "Update"; Mosquitto (updateAvailable: false) does not
+        let mariaSubmenu = try XCTUnwrap(menu.items[3].submenu)
+        XCTAssertEqual(mariaSubmenu.items.map(\.title), ["Stop", "Restart", "Update", "Logs"])
+        XCTAssertTrue(mariaSubmenu.items[2].isEnabled)
+        XCTAssertEqual(mariaSubmenu.items[2].representedObject as? String, "core_mariadb")
+
+        let mosquittoSubmenu = try XCTUnwrap(menu.items[4].submenu)
+        XCTAssertEqual(mosquittoSubmenu.items.map(\.title), ["Stop", "Restart", "Logs"])
+
+        // When a Core update becomes available, "Update" appears in Core submenu
+        delegate.updateMenu(state: .running(["http://ha.local:8123"]),
+                            launchError: nil, logsAvailable: true,
+                            installedApps: [upToDateApp],
+                            coreUpdateAvailable: true)
+        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Stop", "Restart", "Update", "Logs"])
+        XCTAssertTrue(coreSubmenu.items[2].isEnabled)
+
+        // Clearing the Core update removes "Update" again
+        delegate.updateMenu(state: .running(["http://ha.local:8123"]),
+                            launchError: nil, logsAvailable: true,
+                            installedApps: [upToDateApp],
+                            coreUpdateAvailable: false)
+        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Stop", "Restart", "Logs"])
+    }
+
     func testPreferencesWindowConfiguresResetsAndCommunicatesRestart() throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString

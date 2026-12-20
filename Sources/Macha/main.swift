@@ -79,6 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     coreState: self?.supervisor?.state, installedApps: apps
                 )
             }
+            supervisor.onCoreUpdateChange = { [weak self] _ in
+                self?.updateMenu()
+            }
             supervisor.onDiscoveryWarning = { message in
                 NSLog("macha: %@", message)
                 let alert = NSAlert()
@@ -141,7 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateMenu() {
         updateMenu(state: supervisor?.state, launchError: launchError,
-                   logsAvailable: coreLogAvailable, installedApps: supervisor?.installedApps ?? [])
+                   logsAvailable: coreLogAvailable, installedApps: supervisor?.installedApps ?? [],
+                   coreUpdateAvailable: supervisor?.coreUpdateVersion != nil)
     }
 
     private var coreLogAvailable: Bool {
@@ -164,22 +168,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if menu === item.menu {
             supervisor?.refreshInstalledApps()
         } else if menu === item.menu?.items[2].submenu {
-            menu.items[2].isEnabled = coreLogAvailable
+            menu.items.first(where: { $0.action == #selector(showLogs) })?.isEnabled = coreLogAvailable
         } else if let appItem = item.menu?.items.first(where: { $0.submenu === menu }),
                   let slug = appItem.representedObject as? String,
-                  let logsItem = menu.items.last {
+                  let logsItem = menu.items.first(where: { $0.action == #selector(showAppLogs(_:)) }) {
             logsItem.isEnabled = appLogAvailable(for: slug)
         }
     }
 
     func updateMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
-                    installedApps: [InstalledApp] = []) {
+                    installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false) {
         if let menu = item.menu {
             updateMenu(menu, state: state, launchError: launchError,
-                       logsAvailable: logsAvailable, installedApps: installedApps)
+                       logsAvailable: logsAvailable, installedApps: installedApps,
+                       coreUpdateAvailable: coreUpdateAvailable)
         } else {
             item.menu = makeMenu(state: state, launchError: launchError,
-                                 logsAvailable: logsAvailable, installedApps: installedApps)
+                                 logsAvailable: logsAvailable, installedApps: installedApps,
+                                 coreUpdateAvailable: coreUpdateAvailable)
         }
         item.button?.toolTip = tooltip(for: state)
     }
@@ -209,9 +215,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func indicator(for state: CoreState?) -> CoreStatusIndicator {
+    func indicator(for state: CoreState?, updateAvailable: Bool = false) -> CoreStatusIndicator {
         switch state {
-        case .running: return .running
+        case .running: return updateAvailable ? .attention : .running
         case .stopped, .failed: return .stopped
         case .starting(let detail):
             let phase = detail.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
@@ -230,8 +236,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    func indicator(for app: InstalledApp) -> CoreStatusIndicator {
+        if app.updateAvailable {
+            switch app.state {
+            case .running, .stopped: return .attention
+            case .starting, .stopping: return .starting
+            case .interrupted: return .stopped
+            }
+        }
+        return indicator(for: app.state)
+    }
+
     func makeMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
-                  installedApps: [InstalledApp] = []) -> NSMenu {
+                  installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -253,12 +270,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(command("Quit", #selector(quit)))
         updateMenu(menu, state: state, launchError: launchError,
-                   logsAvailable: logsAvailable, installedApps: installedApps)
+                   logsAvailable: logsAvailable, installedApps: installedApps,
+                   coreUpdateAvailable: coreUpdateAvailable)
         return menu
     }
 
     private func updateMenu(_ menu: NSMenu, state: CoreState?, launchError: String?, logsAvailable: Bool,
-                            installedApps: [InstalledApp]) {
+                            installedApps: [InstalledApp], coreUpdateAvailable: Bool) {
         let open = menu.items[0]
         let coreAddress: String?
         if case .running(let addresses) = state, let address = addresses.first,
@@ -272,9 +290,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             coreAddress = nil
         }
 
+        let coreRunning: Bool = if case .running = state { true } else { false }
         let core = menu.items[2]
         core.badge = nil
-        core.image = indicator(for: state).image
+        core.image = indicator(for: state, updateAvailable: coreUpdateAvailable).image
         let submenu = core.submenu!
         let startStop = submenu.items[0]
         switch state {
@@ -295,8 +314,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             startStop.action = #selector(startCore)
             startStop.isEnabled = false
         }
-        submenu.items[1].isEnabled = if case .running = state { true } else { false }
-        submenu.items[2].isEnabled = logsAvailable
+        submenu.items[1].isEnabled = coreRunning
+
+        if let existingUpdateIndex = submenu.items.firstIndex(where: { $0.action == #selector(updateCore) }) {
+            if coreUpdateAvailable {
+                submenu.items[existingUpdateIndex].isEnabled = coreRunning
+            } else {
+                submenu.removeItem(at: existingUpdateIndex)
+            }
+        } else if coreUpdateAvailable {
+            let updateItem = command("Update", #selector(updateCore))
+            updateItem.isEnabled = coreRunning
+            submenu.insertItem(updateItem, at: 2)
+        }
+
+        submenu.items.first(where: { $0.action == #selector(showLogs) })?.isEnabled = logsAvailable
 
         if case .failed(let detail) = state {
             displayedError = detail
@@ -305,15 +337,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             displayedError = nil
         }
-        if displayedError != nil, submenu.items.count == 3 {
+        let errorIndex = submenu.items.firstIndex(where: { $0.action == #selector(showError) })
+        if displayedError != nil, errorIndex == nil {
             submenu.addItem(.separator())
             submenu.addItem(command("Show Error…", #selector(showError)))
-        } else if displayedError == nil, submenu.items.count > 3 {
-            submenu.removeItem(at: 4)
-            submenu.removeItem(at: 3)
+        } else if displayedError == nil, let errorIndex {
+            submenu.removeItem(at: errorIndex)
+            if errorIndex > 0, submenu.items[errorIndex - 1].isSeparatorItem {
+                submenu.removeItem(at: errorIndex - 1)
+            }
         }
 
-        let coreRunning: Bool = if case .running = state { true } else { false }
         updateAppItems(in: menu, installedApps: installedApps,
                        coreAddress: coreAddress, coreRunning: coreRunning)
     }
@@ -355,14 +389,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateAppItem(_ item: NSMenuItem, app: InstalledApp,
                                coreAddress: String?, coreRunning: Bool) {
         item.title = app.name
-        item.image = indicator(for: app.state).image
+        item.image = indicator(for: app).image
         item.toolTip = nil
         item.isEnabled = true
 
         guard let submenu = item.submenu else { return }
         let exposesUI = app.hasIngress || app.webUI != nil
-        let expectedCount = exposesUI ? 5 : 3
-        if submenu.items.count != expectedCount {
+        let hasUpdate = app.updateAvailable
+        let expectedCount = (exposesUI ? 5 : 3) + (hasUpdate ? 1 : 0)
+        let currentlyHasUpdate = submenu.items.contains(where: { $0.action == #selector(updateApp(_:)) })
+        if submenu.items.count != expectedCount || currentlyHasUpdate != hasUpdate {
             submenu.removeAllItems()
             if exposesUI {
                 submenu.addItem(command("Open in browser", #selector(openAppUI(_:))))
@@ -370,6 +406,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             submenu.addItem(command("Start", #selector(startApp(_:))))
             submenu.addItem(command("Restart", #selector(restartApp(_:))))
+            if hasUpdate {
+                submenu.addItem(command("Update", #selector(updateApp(_:))))
+            }
             submenu.addItem(command("Logs", #selector(showAppLogs(_:))))
         }
 
@@ -411,13 +450,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         restart.representedObject = app.slug
         restart.isEnabled = coreRunning && app.state == .running
 
-        let logsItem = submenu.items[offset + 2]
+        var nextOffset = offset + 2
+        if hasUpdate {
+            let updateItem = submenu.items[nextOffset]
+            updateItem.representedObject = app.slug
+            updateItem.isEnabled = coreRunning && app.state != .starting && app.state != .stopping
+            nextOffset += 1
+        }
+
+        let logsItem = submenu.items[nextOffset]
         logsItem.representedObject = app.slug
         logsItem.isEnabled = appLogAvailable(for: app.slug)
     }
 
     enum CoreStatusIndicator: Equatable {
         case running
+        case attention
         case stopped
         case starting
         case preparing
@@ -429,6 +477,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 switch self {
                 case .running:
                     NSColor.systemGreen.setFill()
+                    NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
+                case .attention:
+                    NSColor.systemYellow.setFill()
                     NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
                 case .stopped:
                     NSColor.systemRed.setFill()
@@ -477,6 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func startCore() { supervisor?.start() }
     @objc private func stopCore() { supervisor?.stop() }
     @objc private func restartCore() { supervisor?.restart() }
+    @objc private func updateCore() { supervisor?.updateCore() }
     @objc private func startApp(_ sender: NSMenuItem) {
         guard let slug = sender.representedObject as? String else { return }
         supervisor?.startApp(slug)
@@ -488,6 +540,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func restartApp(_ sender: NSMenuItem) {
         guard let slug = sender.representedObject as? String else { return }
         supervisor?.restartApp(slug)
+    }
+    @objc private func updateApp(_ sender: NSMenuItem) {
+        guard let slug = sender.representedObject as? String else { return }
+        supervisor?.updateApp(slug)
     }
     @objc private func quit() { NSApplication.shared.terminate(self) }
 

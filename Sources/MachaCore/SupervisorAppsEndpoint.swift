@@ -1593,15 +1593,47 @@ actor SupervisorAppsEndpoint {
                 ports: record.ports,
                 options: record.options
             )
+            let latest = (app?.config["version"] as? String) ?? record.version
+            let updateAvailable = app != nil && latest != record.version
             return InstalledApp(
                 slug: record.slug,
                 name: name,
                 state: InstalledApp.State(record.state),
                 hasIngress: record.ingress != nil,
                 webUI: webUI,
-                sharedFolders: SupervisorSharedFolders.sharedFolders(for: record.mappings)
+                sharedFolders: SupervisorSharedFolders.sharedFolders(for: record.mappings),
+                updateAvailable: updateAvailable,
+                latestVersion: updateAvailable ? latest : nil
             )
         }
+    }
+
+    func updateApp(_ slug: String) async throws {
+        guard let runtime, let appJobs else { throw SupervisorAppRuntimeError.unavailable }
+        guard let existing = try await runtime.registry.get(slug) else {
+            throw SupervisorAppRegistryError.notFound
+        }
+        guard let app = try await loadApps().first(where: { $0.slug == slug }) else {
+            throw SupervisorAppRegistryError.notFound
+        }
+        let latest = (app.config["version"] as? String) ?? existing.version
+        guard latest != existing.version else { return }
+        let definition = try SupervisorAppDefinition(
+            slug: app.slug, configuration: app.config, sourceDirectory: app.root
+        )
+        let notifyPanel = self.notifyPanel
+        let (_, task) = try await appJobs.start(.appUpdate, slug: slug) {
+            try await runtime.update(definition)
+            if let previous = existing.ingress, previous.panel {
+                let updated = try await runtime.registry.get(slug)?.ingress
+                if updated != previous {
+                    guard let notifyPanel else { throw SupervisorAppRuntimeError.unavailable }
+                    try await notifyPanel(slug, false)
+                    if updated?.panel == true { try await notifyPanel(slug, true) }
+                }
+            }
+        }
+        _ = try await task.value
     }
 
     func installedApps() async -> [InstalledApp] {

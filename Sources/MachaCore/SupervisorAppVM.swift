@@ -16,6 +16,7 @@ struct SupervisorAppVMFactory: Sendable {
     var appLogs: SupervisorAppLogs? = nil
     var sharedDirectory: URL? = nil
     var sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)? = nil
+    var activeSharedMounts: (@Sendable (SupervisorMount.Usage) async -> [SupervisorMountsEndpoint.ActiveSharedMount])? = nil
     var timezone: (@Sendable () async -> String)? = nil
     var coreVersion: (@Sendable () async -> String)? = nil
     let handler: SupervisorHTTPTransport.Handler
@@ -290,6 +291,28 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             config.mounts.append(try SupervisorSharedFolders.mount(
                 mapping, in: sharedDirectory, slug: record.slug, origins: origins
             ))
+            let mountUsage: SupervisorMount.Usage? = switch mapping.folder {
+            case .media: .media
+            case .share: .share
+            default: nil
+            }
+            if let mountUsage, let activeMounts = await factory.activeSharedMounts?(mountUsage), !activeMounts.isEmpty {
+                let parentDirectory = try SupervisorSharedFolders.prepare(
+                    mapping.folder, in: sharedDirectory, slug: record.slug, origins: origins
+                )
+                for sharedMount in activeMounts {
+                    try SupervisorSharedFolders.prepareNestedMountpoint(name: sharedMount.name, in: parentDirectory)
+                    let readOnly = mapping.readOnly || sharedMount.readOnly
+                    let destination = mapping.destination.hasSuffix("/")
+                        ? "\(mapping.destination)\(sharedMount.name)"
+                        : "\(mapping.destination)/\(sharedMount.name)"
+                    config.mounts.append(.share(
+                        source: sharedMount.url.path,
+                        destination: destination,
+                        options: readOnly ? ["ro"] : []
+                    ))
+                }
+            }
         }
         if let dns = interface.ipv4Gateway { config.dns = DNS(nameservers: [dns.description]) }
         let vmm = VZVirtualMachineManager(kernel: factory.kernel, initialFilesystem: factory.initfs)

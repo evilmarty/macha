@@ -56,6 +56,8 @@ public final class Supervisor {
     public private(set) var state: CoreState = .stopped {
         didSet {
             if case .running = state { lastRunningState = state }
+            if case .stopped = state { coreRestartRequired = false }
+            if case .failed = state { coreRestartRequired = false }
             if oldValue != state {
                 if case .downloading(let oldDetail, _) = oldValue,
                    case .downloading(let detail, _) = state, oldDetail == detail {
@@ -81,6 +83,13 @@ public final class Supervisor {
             }
         }
     }
+    public private(set) var coreRestartRequired = false {
+        didSet {
+            if oldValue != coreRestartRequired {
+                onCoreRestartRequiredChange?(coreRestartRequired)
+            }
+        }
+    }
     public private(set) var activeProgress: [Double] = [] {
         didSet {
             if oldValue != activeProgress {
@@ -91,6 +100,7 @@ public final class Supervisor {
     public var onChange: (@MainActor (CoreState) -> Void)?
     public var onAppsChange: (@MainActor ([InstalledApp]) -> Void)?
     public var onCoreUpdateChange: (@MainActor (String?) -> Void)?
+    public var onCoreRestartRequiredChange: (@MainActor (Bool) -> Void)?
     public var onProgressChange: (@MainActor ([Double]) -> Void)?
     public var onDiscoveryWarning: (@MainActor (String) -> Void)?
     public var onActionError: (@MainActor (String) -> Void)?
@@ -335,6 +345,8 @@ public final class Supervisor {
                         self.installedApps = apps
                     case .coreUpdateAvailable(let version):
                         self.coreUpdateVersion = version
+                    case .coreRestartRequired(let required):
+                        self.coreRestartRequired = required
                     case .operationProgress(let progress):
                         self.activeProgress = progress
                     case .failed(let message):

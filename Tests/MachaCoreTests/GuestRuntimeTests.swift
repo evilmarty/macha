@@ -105,6 +105,36 @@ final class GuestRuntimeTests: XCTestCase {
         }
     }
 
+    func testAllowsNestedShareMountsWhenParentPrecedesChildAndRejectsReversedOrder() {
+        let validNested = specification(
+            mounts: [
+                .share(source: "/tmp/media", destination: "/media"),
+                .share(source: "/Volumes/EXTERNAL", destination: "/media/EXTERNAL", readOnly: true)
+            ]
+        )
+        XCTAssertNoThrow(try validNested.validate())
+
+        let reversedOrder = specification(
+            mounts: [
+                .share(source: "/Volumes/EXTERNAL", destination: "/media/EXTERNAL"),
+                .share(source: "/tmp/media", destination: "/media")
+            ]
+        )
+        XCTAssertThrowsError(try reversedOrder.validate()) { error in
+            XCTAssertEqual(error as? GuestSpecificationError, .invalidMount("/media/EXTERNAL"))
+        }
+
+        let duplicateShare = specification(
+            mounts: [
+                .share(source: "/tmp/media", destination: "/media"),
+                .share(source: "/tmp/other", destination: "/media")
+            ]
+        )
+        XCTAssertThrowsError(try duplicateShare.validate()) { error in
+            XCTAssertEqual(error as? GuestSpecificationError, .invalidMount("/media"))
+        }
+    }
+
     func testGuestLifecycleInterface() async throws {
         let guest = GuestRuntimeTestGuest()
         try await guest.create()

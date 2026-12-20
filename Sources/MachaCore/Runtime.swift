@@ -11,6 +11,7 @@ public enum RuntimeEvent: Sendable {
     case endpoints([String])
     case installedApps([InstalledApp])
     case coreUpdateAvailable(String?)
+    case coreRestartRequired(Bool)
     case failed(String)
     case discoveryWarning(String)
 }
@@ -432,6 +433,9 @@ public actor MachaRuntime: SupervisorRuntime {
                     },
                     onAppsChange: { [weak self] installed in
                         Task { await self?.reportInstalledApps(installed) }
+                    },
+                    onCoreRestartRequired: { [weak self] required in
+                        Task { await self?.reportCoreRestartRequired(required) }
                     }
                 )
                 supervisorSession = session
@@ -496,6 +500,8 @@ public actor MachaRuntime: SupervisorRuntime {
                                      generation: generation)
             try await waitForHTTP(port: port, generation: generation)
             try checkStartup(generation)
+            await session.resolution.clearCoreRestartRequired()
+            report(.coreRestartRequired(false))
             if restore != nil {
                 _ = try currentCore()
                 _ = try await CoreSupervisorControl.run(
@@ -567,6 +573,22 @@ public actor MachaRuntime: SupervisorRuntime {
             for folder in [SupervisorAppMapping.Folder.ssl, .share, .media] {
                 let source = try SupervisorSharedFolders.prepare(folder, in: directory, origins: sharedFolderOrigins)
                 mounts.append(.share(source: source.path, destination: "/\(folder.rawValue)"))
+                let mountUsage: SupervisorMount.Usage? = switch folder {
+                case .media: .media
+                case .share: .share
+                default: nil
+                }
+                if let mountUsage {
+                    let activeMounts = await session.mounts.activeSharedMounts(for: mountUsage)
+                    for sharedMount in activeMounts {
+                        try SupervisorSharedFolders.prepareNestedMountpoint(name: sharedMount.name, in: source)
+                        mounts.append(.share(
+                            source: sharedMount.url.path,
+                            destination: "/\(folder.rawValue)/\(sharedMount.name)",
+                            readOnly: sharedMount.readOnly
+                        ))
+                    }
+                }
             }
             let restoreEnvironment = Self.restoreEnvironment(
                 LinuxProcessConfiguration(from: imageConfig).environmentVariables,
@@ -1208,6 +1230,10 @@ public actor MachaRuntime: SupervisorRuntime {
 
     private func reportInstalledApps(_ installed: [InstalledApp]) {
         reportEvent?(.installedApps(installed))
+    }
+
+    private func reportCoreRestartRequired(_ required: Bool) {
+        reportEvent?(.coreRestartRequired(required))
     }
 
     private func reportJobProgress(_ job: SupervisorJob?) {

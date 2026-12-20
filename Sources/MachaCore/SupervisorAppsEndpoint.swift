@@ -261,6 +261,7 @@ actor SupervisorAppsEndpoint {
     private var ingress: SupervisorIngress?
     private var sharedDirectory: URL?
     private var isPwnedEnabled: (@Sendable () async -> Bool)?
+    private var pendingRestartAppSlugs: (@Sendable () async -> Set<String>)?
     private var pwnedLookup: SupervisorPwnedCheck.RangeLookup = SupervisorPwnedCheck.fetchHIBPRange
     private var notifyPanel: (@Sendable (String, Bool) async throws -> Void)?
     private let preUpdateBackup = OSAllocatedUnfairLock<(@Sendable (String, String) async throws -> Void)?>(initialState: nil)
@@ -362,6 +363,7 @@ actor SupervisorAppsEndpoint {
                 ingress: SupervisorIngress? = nil,
                 sharedDirectory: URL? = nil,
                 isPwnedEnabled: (@Sendable () async -> Bool)? = nil,
+                pendingRestartAppSlugs: (@Sendable () async -> Set<String>)? = nil,
                 pwnedLookup: @escaping SupervisorPwnedCheck.RangeLookup = SupervisorPwnedCheck.fetchHIBPRange,
                 notifyPanel: (@Sendable (String, Bool) async throws -> Void)? = nil,
                 report: @escaping @Sendable (String) -> Void = { _ in }) {
@@ -371,6 +373,7 @@ actor SupervisorAppsEndpoint {
         self.ingress = ingress
         self.sharedDirectory = sharedDirectory
         self.isPwnedEnabled = isPwnedEnabled
+        self.pendingRestartAppSlugs = pendingRestartAppSlugs
         self.pwnedLookup = pwnedLookup
         self.notifyPanel = notifyPanel
         self.report = report
@@ -383,6 +386,7 @@ actor SupervisorAppsEndpoint {
         ingress = nil
         sharedDirectory = nil
         isPwnedEnabled = nil
+        pendingRestartAppSlugs = nil
         pwnedLookup = SupervisorPwnedCheck.fetchHIBPRange
         notifyPanel = nil
         preUpdateBackup.withLock { $0 = nil }
@@ -1578,7 +1582,7 @@ actor SupervisorAppsEndpoint {
         return Summary(addons: addons, repositories: repos)
     }
 
-    func installedApps(from records: [SupervisorAppRecord]) -> [InstalledApp] {
+    func installedApps(from records: [SupervisorAppRecord], restartRequiredSlugs: Set<String> = []) -> [InstalledApp] {
         let appsBySlug: [String: App]
         do {
             appsBySlug = Dictionary(uniqueKeysWithValues: (try readLocalApps()).map { ($0.slug, $0) })
@@ -1595,14 +1599,16 @@ actor SupervisorAppsEndpoint {
             )
             let latest = (app?.config["version"] as? String) ?? record.version
             let updateAvailable = app != nil && latest != record.version
+            let state = InstalledApp.State(record.state)
             return InstalledApp(
                 slug: record.slug,
                 name: name,
-                state: InstalledApp.State(record.state),
+                state: state,
                 hasIngress: record.ingress != nil,
                 webUI: webUI,
                 sharedFolders: SupervisorSharedFolders.sharedFolders(for: record.mappings),
                 updateAvailable: updateAvailable,
+                restartRequired: state == .running && restartRequiredSlugs.contains(record.slug),
                 latestVersion: updateAvailable ? latest : nil
             )
         }
@@ -1639,7 +1645,8 @@ actor SupervisorAppsEndpoint {
     func installedApps() async -> [InstalledApp] {
         guard let runtime else { return [] }
         do {
-            return installedApps(from: try await runtime.registry.all())
+            let restartRequired = await pendingRestartAppSlugs?() ?? []
+            return installedApps(from: try await runtime.registry.all(), restartRequiredSlugs: restartRequired)
         } catch {
             return []
         }

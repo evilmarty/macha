@@ -87,6 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             supervisor.onCoreUpdateChange = { [weak self] _ in
                 self?.updateMenu()
             }
+            supervisor.onCoreRestartRequiredChange = { [weak self] _ in
+                self?.updateMenu()
+            }
             supervisor.onProgressChange = { [weak self] _ in
                 self?.updateMenu()
             }
@@ -154,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateMenu(state: supervisor?.state, launchError: launchError,
                    logsAvailable: coreLogAvailable, installedApps: supervisor?.installedApps ?? [],
                    coreUpdateAvailable: supervisor?.coreUpdateVersion != nil,
+                   coreRestartRequired: supervisor?.coreRestartRequired ?? false,
                    activeProgress: supervisor?.activeProgress ?? [])
     }
 
@@ -187,15 +191,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func updateMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
                     installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false,
+                    coreRestartRequired: Bool = false,
                     activeProgress: [Double] = []) {
         if let menu = item.menu {
             updateMenu(menu, state: state, launchError: launchError,
                        logsAvailable: logsAvailable, installedApps: installedApps,
-                       coreUpdateAvailable: coreUpdateAvailable)
+                       coreUpdateAvailable: coreUpdateAvailable,
+                       coreRestartRequired: coreRestartRequired)
         } else {
             item.menu = makeMenu(state: state, launchError: launchError,
                                  logsAvailable: logsAvailable, installedApps: installedApps,
-                                 coreUpdateAvailable: coreUpdateAvailable)
+                                 coreUpdateAvailable: coreUpdateAvailable,
+                                 coreRestartRequired: coreRestartRequired)
         }
         item.button?.toolTip = tooltip(for: state)
         updateStatusBarIcon(state: state, installedApps: installedApps, activeProgress: activeProgress)
@@ -314,9 +321,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func indicator(for state: CoreState?, updateAvailable: Bool = false) -> CoreStatusIndicator {
+    func indicator(for state: CoreState?, updateAvailable: Bool = false, restartRequired: Bool = false) -> CoreStatusIndicator {
         switch state {
-        case .running: return updateAvailable ? .attention : .running
+        case .running: return (updateAvailable || restartRequired) ? .attention : .running
         case .stopped, .failed: return .stopped
         case .starting(let detail):
             let phase = detail.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
@@ -346,11 +353,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .interrupted: return .stopped
             }
         }
+        if app.restartRequired, app.state == .running {
+            return .attention
+        }
         return indicator(for: app.state)
     }
 
     func makeMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
-                  installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false) -> NSMenu {
+                  installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false,
+                  coreRestartRequired: Bool = false) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -374,12 +385,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(command("Quit", #selector(quit)))
         updateMenu(menu, state: state, launchError: launchError,
                    logsAvailable: logsAvailable, installedApps: installedApps,
-                   coreUpdateAvailable: coreUpdateAvailable)
+                   coreUpdateAvailable: coreUpdateAvailable,
+                   coreRestartRequired: coreRestartRequired)
         return menu
     }
 
     private func updateMenu(_ menu: NSMenu, state: CoreState?, launchError: String?, logsAvailable: Bool,
-                            installedApps: [InstalledApp], coreUpdateAvailable: Bool) {
+                            installedApps: [InstalledApp], coreUpdateAvailable: Bool,
+                            coreRestartRequired: Bool) {
         let open = menu.items[0]
         let coreAddress: String?
         if case .running(let addresses) = state, let address = addresses.first,
@@ -396,7 +409,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let coreRunning: Bool = if case .running = state { true } else { false }
         let core = menu.items[2]
         core.badge = nil
-        core.image = indicator(for: state, updateAvailable: coreUpdateAvailable).image
+        core.image = indicator(for: state, updateAvailable: coreUpdateAvailable,
+                               restartRequired: coreRestartRequired).image
         let submenu = core.submenu!
         if let existingUpdateIndex = submenu.items.firstIndex(where: { $0.action == #selector(updateCore) }) {
             if coreUpdateAvailable {

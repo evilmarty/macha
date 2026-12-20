@@ -122,6 +122,77 @@ final class SupervisorResolutionEndpointTests: XCTestCase {
         XCTAssertEqual(missingIssue.status, 404)
     }
 
+    func testDockerConfigRestartRequiredIssuesAndExecuteRebuildLifecycle() async throws {
+        actor EventCollector {
+            var events: [(String, String, String?)] = []
+            func record(_ data: Data) {
+                guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let outer = obj["data"] as? [String: Any],
+                      let event = outer["event"] as? String,
+                      let issue = outer["data"] as? [String: Any],
+                      let context = issue["context"] as? String else { return }
+                let reference = issue["reference"] as? String
+                events.append((event, context, reference))
+            }
+            func all() -> [(String, String, String?)] { events }
+        }
+        let collector = EventCollector()
+        let applied = AppliedSuggestionsBox()
+        let endpoint = SupervisorResolutionEndpoint(
+            applySuggestion: { suggestion in
+                await applied.record(suggestion.type)
+            },
+            onIssueEvent: { data in
+                await collector.record(data)
+            }
+        )
+
+        await endpoint.markRestartRequired(core: true, appSlugs: ["core_samba"])
+        let corePending = await endpoint.isCoreRestartRequired()
+        let appSlugs = await endpoint.pendingRestartAppSlugs()
+        XCTAssertTrue(corePending)
+        XCTAssertEqual(appSlugs, ["core_samba"])
+
+        let info = try decodeData(await endpoint.response(to: .init(method: "GET", target: "/resolution/info", range: nil, body: Data())))
+        let issues = try XCTUnwrap(info["issues"] as? [[String: Any]])
+        XCTAssertEqual(issues.count, 3)
+        XCTAssertEqual(Set(issues.compactMap { $0["context"] as? String }), ["system", "core", "addon"])
+        let suggestions = try XCTUnwrap(info["suggestions"] as? [[String: Any]])
+        XCTAssertEqual(suggestions.count, 1)
+        XCTAssertEqual(suggestions[0]["type"] as? String, "execute_rebuild")
+        XCTAssertEqual(suggestions[0]["context"] as? String, "system")
+
+        // Clearing Core alone keeps system issue until app also restarts
+        await endpoint.clearCoreRestartRequired()
+        let coreStillPending = await endpoint.isCoreRestartRequired()
+        XCTAssertFalse(coreStillPending)
+        let afterCoreInfo = try decodeData(await endpoint.response(to: .init(method: "GET", target: "/resolution/info", range: nil, body: Data())))
+        XCTAssertEqual((afterCoreInfo["issues"] as? [[String: Any]])?.count, 2)
+
+        // Clearing the app removes the remaining addon and system issues + suggestion
+        await endpoint.clearAppRestartRequired(slug: "core_samba")
+        let afterAppInfo = try decodeData(await endpoint.response(to: .init(method: "GET", target: "/resolution/info", range: nil, body: Data())))
+        XCTAssertEqual((afterAppInfo["issues"] as? [[String: Any]])?.count, 0)
+        XCTAssertEqual((afterAppInfo["suggestions"] as? [[String: Any]])?.count, 0)
+
+        // Re-marking and applying execute_rebuild clears all docker_config issues at once
+        await endpoint.markRestartRequired(core: true, appSlugs: ["core_samba"])
+        let rebuildInfo = try decodeData(await endpoint.response(to: .init(method: "GET", target: "/resolution/info", range: nil, body: Data())))
+        let rebuildSuggestion = try XCTUnwrap((rebuildInfo["suggestions"] as? [[String: Any]])?.first)
+        let rebuildUUID = try XCTUnwrap(rebuildSuggestion["uuid"] as? String)
+        let applyRes = await endpoint.response(to: .init(
+            method: "POST", target: "/resolution/suggestion/\(rebuildUUID)", range: nil, body: Data()
+        ))
+        XCTAssertEqual(applyRes.status, 200)
+        let appliedTypes = await applied.all()
+        XCTAssertEqual(appliedTypes, ["execute_rebuild"])
+        let finalInfo = try decodeData(await endpoint.response(to: .init(method: "GET", target: "/resolution/info", range: nil, body: Data())))
+        XCTAssertEqual((finalInfo["issues"] as? [[String: Any]])?.count, 0)
+        let events = await collector.all()
+        XCTAssertTrue(events.contains(where: { $0.0 == "issue_changed" && $0.1 == "system" }))
+        XCTAssertTrue(events.contains(where: { $0.0 == "issue_removed" && $0.1 == "system" }))
+    }
+
     private func makeTempDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("macha-resolution-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

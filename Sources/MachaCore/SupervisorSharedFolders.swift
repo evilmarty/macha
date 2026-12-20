@@ -143,6 +143,21 @@ enum SupervisorSharedFolders {
         Set((mappings ?? []).compactMap { sharedFolder(for: $0.folder) })
     }
 
+    static func prepareNestedMountpoint(name: String, in parent: URL) throws {
+        guard SupervisorMount.validName(name) else {
+            throw SupervisorAppRegistryError.invalidRecord
+        }
+        let dir = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dir >= 0 else { throw posixError() }
+        defer { close(dir) }
+        if mkdirat(dir, name, 0o755) != 0 && errno != EEXIST {
+            throw posixError()
+        }
+        let child = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard child >= 0 else { throw posixError() }
+        close(child)
+    }
+
     private static func posixError() -> POSIXError {
         POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }

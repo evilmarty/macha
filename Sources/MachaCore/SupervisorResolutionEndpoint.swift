@@ -14,7 +14,8 @@ actor SupervisorResolutionEndpoint {
                 "uuid": uuid,
                 "type": type,
                 "context": context,
-                "reference": reference ?? NSNull()
+                "reference": reference ?? NSNull(),
+                "reference_extra": NSNull()
             ]
         }
     }
@@ -32,6 +33,7 @@ actor SupervisorResolutionEndpoint {
                 "type": type,
                 "context": context,
                 "reference": reference ?? NSNull(),
+                "reference_extra": NSNull(),
                 "auto": auto
             ]
         }
@@ -60,7 +62,8 @@ actor SupervisorResolutionEndpoint {
     private let storageDirectory: URL?
     private let isHealthy: @Sendable () async -> Bool
     private let freeSpaceBytes: @Sendable () async -> Int64?
-    private let applySuggestionHandler: (@Sendable (Suggestion) async throws -> Void)?
+    private var applySuggestionHandler: (@Sendable (Suggestion) async throws -> Void)?
+    private var onIssueEvent: (@Sendable (Data) async -> Void)?
     private var checks: [String: Check]
     private var issues: [String: Issue] = [:]
     private var suggestions: [String: Suggestion] = [:]
@@ -72,11 +75,13 @@ actor SupervisorResolutionEndpoint {
                    let available = values.volumeAvailableCapacity else { return nil }
              return Int64(available)
          },
-         applySuggestion: (@Sendable (Suggestion) async throws -> Void)? = nil) {
+         applySuggestion: (@Sendable (Suggestion) async throws -> Void)? = nil,
+         onIssueEvent: (@Sendable (Data) async -> Void)? = nil) {
         self.storageDirectory = directory
         self.isHealthy = isHealthy
         self.freeSpaceBytes = freeSpaceBytes
         self.applySuggestionHandler = applySuggestion
+        self.onIssueEvent = onIssueEvent
         let disabled = Set(directory.flatMap(Self.loadStored)?.disabledChecks ?? [])
         var initialChecks: [String: Check] = [:]
         for slug in Self.defaultCheckSlugs {
@@ -183,6 +188,94 @@ actor SupervisorResolutionEndpoint {
         return suggestion
     }
 
+    func setApplySuggestionHandler(_ handler: (@Sendable (Suggestion) async throws -> Void)?) {
+        applySuggestionHandler = handler
+    }
+
+    func setOnIssueEvent(_ handler: (@Sendable (Data) async -> Void)?) {
+        onIssueEvent = handler
+    }
+
+    func isCoreRestartRequired() -> Bool {
+        issues.values.contains { $0.type == "docker_config" && $0.context == "core" }
+    }
+
+    func pendingRestartAppSlugs() -> Set<String> {
+        Set(
+            issues.values
+                .filter { $0.type == "docker_config" && $0.context == "addon" }
+                .compactMap(\.reference)
+        )
+    }
+
+    func markRestartRequired(core: Bool, appSlugs: Set<String>) async {
+        guard core || !appSlugs.isEmpty else { return }
+        var changed: [Issue] = []
+        if core {
+            changed.append(addIssue(type: "docker_config", context: "core", reference: nil))
+        }
+        for slug in appSlugs.sorted() {
+            changed.append(addIssue(type: "docker_config", context: "addon", reference: slug))
+        }
+        let systemIssue = addIssue(type: "docker_config", context: "system", reference: nil)
+        _ = addSuggestion(type: "execute_rebuild", context: "system", reference: nil, auto: false)
+        changed.append(systemIssue)
+        for issue in changed {
+            await emitIssueEvent("issue_changed", issue: issue)
+        }
+    }
+
+    func clearCoreRestartRequired() async {
+        await removeMatchingDockerConfigIssues { $0.context == "core" }
+    }
+
+    func clearAppRestartRequired(slug: String) async {
+        await removeMatchingDockerConfigIssues { $0.context == "addon" && $0.reference == slug }
+    }
+
+    private func removeMatchingDockerConfigIssues(_ predicate: (Issue) -> Bool) async {
+        let removed = issues.values.filter { $0.type == "docker_config" && predicate($0) }
+        guard !removed.isEmpty else { return }
+        for issue in removed {
+            issues.removeValue(forKey: issue.uuid)
+            await emitIssueEvent("issue_removed", issue: issue)
+        }
+        let hasRemainingComponents = issues.values.contains {
+            $0.type == "docker_config" && ($0.context == "core" || $0.context == "addon")
+        }
+        if !hasRemainingComponents {
+            let systemIssues = issues.values.filter { $0.type == "docker_config" && $0.context == "system" }
+            for issue in systemIssues {
+                issues.removeValue(forKey: issue.uuid)
+                await emitIssueEvent("issue_removed", issue: issue)
+            }
+            suggestions = suggestions.filter {
+                !($0.value.type == "execute_rebuild" && $0.value.context == "system")
+            }
+        }
+    }
+
+    private func emitIssueEvent(_ event: String, issue: Issue) async {
+        guard let onIssueEvent else { return }
+        var payload = issue.json
+        if event == "issue_changed" {
+            let matching = suggestions.values
+                .filter { $0.context == issue.context && $0.reference == issue.reference }
+                .sorted { $0.uuid < $1.uuid }
+                .map(\.json)
+            payload["suggestions"] = matching
+        }
+        let body: [String: Any] = [
+            "operation": "event",
+            "data": [
+                "event": event,
+                "data": payload
+            ]
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        await onIssueEvent(data)
+    }
+
     private func info() async -> SupervisorHTTPResponse {
         let healthy = await isHealthy()
         let sortedIssues = issues.values.sorted { $0.uuid < $1.uuid }.map(\.json)
@@ -258,7 +351,15 @@ actor SupervisorResolutionEndpoint {
             }
         }
         suggestions.removeValue(forKey: uuid)
-        issues = issues.filter { !($0.value.context == suggestion.context && $0.value.reference == suggestion.reference) }
+        if suggestion.type == "execute_rebuild", suggestion.context == "system" {
+            let removed = issues.values.filter { $0.type == "docker_config" }
+            for issue in removed {
+                issues.removeValue(forKey: issue.uuid)
+                await emitIssueEvent("issue_removed", issue: issue)
+            }
+        } else {
+            issues = issues.filter { !($0.value.context == suggestion.context && $0.value.reference == suggestion.reference) }
+        }
         return json(["result": "ok", "data": [:] as [String: Any]])
     }
 

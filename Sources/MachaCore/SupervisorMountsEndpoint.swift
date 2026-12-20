@@ -234,6 +234,13 @@ struct SystemSupervisorMountDriver: SupervisorMountDriver {
 }
 
 actor SupervisorMountsEndpoint {
+    struct ActiveSharedMount: Equatable, Sendable {
+        let name: String
+        let usage: SupervisorMount.Usage
+        let url: URL
+        let readOnly: Bool
+    }
+
     private struct PersistedState: Codable {
         let version: Int
         var defaultBackupMount: String?
@@ -245,6 +252,7 @@ actor SupervisorMountsEndpoint {
     private let stateFile: URL
     private let driver: any SupervisorMountDriver
     private let discoverDisks: @Sendable () -> [HostDisk]
+    private var onSharedMountChange: (@Sendable (Set<SupervisorMount.Usage>) async -> Void)?
     private var mounts: [String: SupervisorMount] = [:]
     private var states: [String: SupervisorMount.State] = [:]
     private var defaultBackupMount: String?
@@ -252,13 +260,15 @@ actor SupervisorMountsEndpoint {
     init(
         directory: URL,
         driver: any SupervisorMountDriver = SystemSupervisorMountDriver(),
-        discoverDisks: @escaping @Sendable () -> [HostDisk] = MacOSExternalDiskDiscovery.discover
+        discoverDisks: @escaping @Sendable () -> [HostDisk] = MacOSExternalDiskDiscovery.discover,
+        onSharedMountChange: (@Sendable (Set<SupervisorMount.Usage>) async -> Void)? = nil
     ) throws {
         self.directory = directory
         self.mountsDirectory = directory.appendingPathComponent("mounts", isDirectory: true)
         self.stateFile = directory.appendingPathComponent("mounts.plist")
         self.driver = driver
         self.discoverDisks = discoverDisks
+        self.onSharedMountChange = onSharedMountChange
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
@@ -334,6 +344,47 @@ actor SupervisorMountsEndpoint {
                 }
             } else if states[mount.name] == .active {
                 results.append((mount.name, mountPoint(for: mount.name)))
+            }
+        }
+        return results
+    }
+
+    func setOnSharedMountChange(_ handler: (@Sendable (Set<SupervisorMount.Usage>) async -> Void)?) {
+        onSharedMountChange = handler
+    }
+
+    func activeSharedMounts(for usage: SupervisorMount.Usage) async -> [ActiveSharedMount] {
+        guard usage == .media || usage == .share else { return [] }
+        let matching = mounts.values
+            .filter { $0.usage == usage }
+            .sorted { $0.name < $1.name }
+        guard !matching.isEmpty else { return [] }
+        let disks = matching.contains(where: { $0.type == .disk }) ? discoverDisks() : []
+        var results: [ActiveSharedMount] = []
+        for mount in matching {
+            if mount.type == .disk {
+                if let partition = resolveDiskPartition(for: mount, in: disks) {
+                    states[mount.name] = .active
+                    results.append(ActiveSharedMount(
+                        name: mount.name,
+                        usage: usage,
+                        url: partition.mountURL,
+                        readOnly: mount.readOnly || partition.readOnly
+                    ))
+                } else {
+                    states[mount.name] = states[mount.name] == .failed ? .failed : .inactive
+                }
+            } else {
+                let target = mountPoint(for: mount.name)
+                if await driver.isMounted(at: target) {
+                    states[mount.name] = .active
+                    results.append(ActiveSharedMount(
+                        name: mount.name,
+                        usage: usage,
+                        url: target,
+                        readOnly: mount.readOnly
+                    ))
+                }
             }
         }
         return results
@@ -437,6 +488,7 @@ actor SupervisorMountsEndpoint {
             mounts[mount.name] = mount
             states[mount.name] = .active
             try persist()
+            await notifySharedMountChange([mount.usage])
             return json(["result": "ok", "data": [String: Any]()])
         } catch let error as SupervisorMountsError {
             return mapError(error)
@@ -479,6 +531,7 @@ actor SupervisorMountsEndpoint {
                 defaultBackupMount = nil
             }
             try persist()
+            await notifySharedMountChange([existing.usage, updated.usage])
             return json(["result": "ok", "data": [String: Any]()])
         } catch let error as SupervisorMountsError {
             return mapError(error)
@@ -503,6 +556,7 @@ actor SupervisorMountsEndpoint {
                 defaultBackupMount = nil
             }
             try persist()
+            await notifySharedMountChange([mount.usage])
             return json(["result": "ok", "data": [String: Any]()])
         } catch let error as SupervisorMountsError {
             return mapError(error)
@@ -518,6 +572,7 @@ actor SupervisorMountsEndpoint {
         if mount.type == .disk {
             if resolveDiskPartition(for: mount) != nil {
                 states[name] = .active
+                await notifySharedMountChange([mount.usage])
                 return json(["result": "ok", "data": [String: Any]()])
             }
             states[name] = .failed
@@ -528,6 +583,7 @@ actor SupervisorMountsEndpoint {
             try? await driver.unmount(at: target)
             try await driver.mount(mount, at: target)
             states[name] = .active
+            await notifySharedMountChange([mount.usage])
             return json(["result": "ok", "data": [String: Any]()])
         } catch let error as SupervisorMountsError {
             states[name] = .failed
@@ -709,6 +765,12 @@ actor SupervisorMountsEndpoint {
         guard mount.type == .disk, let uuid = mount.uuid?.lowercased() else { return nil }
         let source = disks ?? discoverDisks()
         return source.flatMap(\.partitions).first { $0.mountable && $0.uuid.lowercased() == uuid }
+    }
+
+    private func notifySharedMountChange(_ usages: Set<SupervisorMount.Usage>) async {
+        let shared = usages.filter { $0 == .media || $0 == .share }
+        guard !shared.isEmpty, let onSharedMountChange else { return }
+        await onSharedMountChange(shared)
     }
 
     private func persist() throws {

@@ -189,8 +189,12 @@ struct ContainerGuestRuntime: GuestRuntimeModule {
             }
             for mount in specification.mounts {
                 switch mount {
-                case .share(let source, let destination):
-                    configuration.mounts.append(.share(source: source, destination: destination))
+                case .share(let source, let destination, let readOnly):
+                    configuration.mounts.append(.share(
+                        source: source,
+                        destination: destination,
+                        options: readOnly ? ["ro"] : []
+                    ))
                 case .block(let source, let destination, let format):
                     configuration.mounts.append(.block(format: format, source: source, destination: destination))
                 }

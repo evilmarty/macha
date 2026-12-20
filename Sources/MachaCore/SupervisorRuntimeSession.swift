@@ -15,6 +15,8 @@ actor SupervisorRuntimeSession {
     let service: SupervisorBackupService
     let apps: SupervisorAppsEndpoint
     let appRuntime: SupervisorAppRuntime
+    let mounts: SupervisorMountsEndpoint
+    let resolution: SupervisorResolutionEndpoint
     let store: ImageStore
     let socket: URL
     let coreSocket: URL
@@ -31,6 +33,7 @@ actor SupervisorRuntimeSession {
 
     private init(jobs: SupervisorJobs, storage: SupervisorBackupStorage, status: SupervisorStatusEndpoint,
                  service: SupervisorBackupService, apps: SupervisorAppsEndpoint, appRuntime: SupervisorAppRuntime,
+                 mounts: SupervisorMountsEndpoint, resolution: SupervisorResolutionEndpoint,
                  store: ImageStore, image: Image, snapshots: SnapshotManager,
                  kernel: Kernel, initfs: Mount, socketDirectory: URL,
                  transport: SupervisorHTTPTransport, coreProxy: SupervisorCoreAPIProxy,
@@ -41,6 +44,8 @@ actor SupervisorRuntimeSession {
         self.service = service
         self.apps = apps
         self.appRuntime = appRuntime
+        self.mounts = mounts
+        self.resolution = resolution
         self.store = store
         self.image = image
         self.snapshots = snapshots
@@ -80,7 +85,8 @@ actor SupervisorRuntimeSession {
         restartCore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         finalizeRestore: @escaping @Sendable (SupervisorJob) async throws -> Void,
         restoreNeedsAttention: @escaping SupervisorRestoreCoordinator.Attention,
-        onAppsChange: (@Sendable ([InstalledApp]) -> Void)? = nil
+        onAppsChange: (@Sendable ([InstalledApp]) -> Void)? = nil,
+        onCoreRestartRequired: (@Sendable (Bool) -> Void)? = nil
     ) async throws -> SupervisorRuntimeSession {
         guard let maximumArchiveBytes = Int64(exactly: limits.archiveBytes), maximumArchiveBytes > 0 else {
             throw SupervisorHTTPTransportError.invalidAddress
@@ -129,7 +135,12 @@ actor SupervisorRuntimeSession {
                 installedApps: { try await registry.all() },
                 coreRequest: { await coreProxy.response(to: $0) }
             )
-            let resolution = SupervisorResolutionEndpoint(directory: directory)
+            let resolution = SupervisorResolutionEndpoint(
+                directory: directory,
+                onIssueEvent: { payload in
+                    _ = try? await CoreSupervisorControl.run(socket: coreSocket, request: payload)
+                }
+            )
             let security = SupervisorSecurityEndpoint(directory: directory)
             let time = SupervisorTimeEndpoint(status: status)
             let mounts = try SupervisorMountsEndpoint(directory: directory)
@@ -179,6 +190,7 @@ actor SupervisorRuntimeSession {
                 runs: directory.appendingPathComponent("runs"), output: output, errors: errors, appLogs: appLogs,
                 sharedDirectory: directory,
                 sharedFolderOrigins: sharedFolderOrigins,
+                activeSharedMounts: { usage in await mounts.activeSharedMounts(for: usage) },
                 timezone: { await status.currentTimezone },
                 coreVersion: { await status.currentCoreVersion() },
                 handler: { request in await service.router.response(to: request) },
@@ -234,12 +246,58 @@ actor SupervisorRuntimeSession {
                 }, report: { message in
                     do { try log.record(message) }
                     catch { NSLog("macha: unable to write app runtime warning") }
+                }, onAppStarted: { slug in
+                    await resolution.clearAppRestartRequired(slug: slug)
+                    if let onAppsChange {
+                        onAppsChange(await apps.installedApps())
+                    }
                 }
             )
+            await mounts.setOnSharedMountChange { usages in
+                let affectedFolders: Set<SharedFolder> = Set(usages.compactMap { usage in
+                    switch usage {
+                    case .media: .media
+                    case .share: .share
+                    case .backup: nil
+                    }
+                })
+                guard !affectedFolders.isEmpty else { return }
+                let runningApps = (try? await registry.all()) ?? []
+                let affectedSlugs = Set(runningApps.compactMap { record -> String? in
+                    guard record.state == .running else { return nil }
+                    let folders = SupervisorSharedFolders.sharedFolders(for: record.mappings)
+                    return folders.isDisjoint(with: affectedFolders) ? nil : record.slug
+                })
+                await resolution.markRestartRequired(core: true, appSlugs: affectedSlugs)
+                onCoreRestartRequired?(true)
+                if let onAppsChange {
+                    onAppsChange(await apps.installedApps())
+                }
+            }
+            await resolution.setApplySuggestionHandler { suggestion in
+                guard suggestion.type == "execute_rebuild", suggestion.context == "system" else { return }
+                let pendingSlugs = await resolution.pendingRestartAppSlugs()
+                let coreNeedsRestart = await resolution.isCoreRestartRequired()
+                for slug in pendingSlugs.sorted() {
+                    if let record = try? await registry.get(slug), record.state == .running {
+                        try await appRuntime.restart(slug)
+                    } else {
+                        await resolution.clearAppRestartRequired(slug: slug)
+                    }
+                }
+                if coreNeedsRestart {
+                    try await restartRunningCore(false)
+                }
+                onCoreRestartRequired?(false)
+                if let onAppsChange {
+                    onAppsChange(await apps.installedApps())
+                }
+            }
             await ingress.attach(appRuntime)
             await apps.attach(runtime: appRuntime, jobs: appJobs, logs: appLogs, ingress: ingress,
                               sharedDirectory: directory,
                               isPwnedEnabled: { await security.isPwnedEnabled() },
+                              pendingRestartAppSlugs: { await resolution.pendingRestartAppSlugs() },
                               notifyPanel: { slug, enabled in
                 let request = SupervisorHTTPRequest(method: enabled ? "POST" : "DELETE",
                                                     target: "/api/hassio_push/panel/\(slug)", range: nil,
@@ -259,6 +317,7 @@ actor SupervisorRuntimeSession {
             }
             return SupervisorRuntimeSession(jobs: jobs, storage: storage, status: status, service: service,
                                             apps: apps, appRuntime: appRuntime,
+                                            mounts: mounts, resolution: resolution,
                                             store: store,
                                             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
                                             socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy,

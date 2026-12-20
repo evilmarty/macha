@@ -456,6 +456,92 @@ final class SupervisorMountsTests: XCTestCase {
         XCTAssertTrue(driver.unmountCalls().isEmpty)
     }
 
+    func testActiveSharedMountsAndSharedMountChangeNotifications() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mediaVol = dir.appendingPathComponent("vol-media", isDirectory: true)
+        let shareVol = dir.appendingPathComponent("vol-share", isDirectory: true)
+        let backupVol = dir.appendingPathComponent("vol-backup", isDirectory: true)
+        try FileManager.default.createDirectory(at: mediaVol, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: shareVol, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: backupVol, withIntermediateDirectories: true)
+
+        let mediaPartition = HostDiskPartition(
+            device: "/dev/disk4s1", uuid: "MEDIA-UUID-1111", label: "MediaDrive",
+            filesystem: "exfat", size: 1000, readOnly: false, mountable: true, mountURL: mediaVol
+        )
+        let sharePartition = HostDiskPartition(
+            device: "/dev/disk5s1", uuid: "SHARE-UUID-2222", label: "ShareDrive",
+            filesystem: "apfs", size: 1000, readOnly: true, mountable: true, mountURL: shareVol
+        )
+        let backupPartition = HostDiskPartition(
+            device: "/dev/disk6s1", uuid: "BACKUP-UUID-3333", label: "BackupDrive",
+            filesystem: "apfs", size: 1000, readOnly: false, mountable: true, mountURL: backupVol
+        )
+        let connectedDisks = OSAllocatedUnfairLock<[HostDisk]>(initialState: [
+            HostDisk(name: "Media", vendor: "Test", model: "M", serial: "1", size: 1000,
+                     id: "disk4", devPath: "/dev/disk4", connectionBus: "usb",
+                     removable: true, ejectable: true, partitions: [mediaPartition]),
+            HostDisk(name: "Share", vendor: "Test", model: "S", serial: "2", size: 1000,
+                     id: "disk5", devPath: "/dev/disk5", connectionBus: "usb",
+                     removable: true, ejectable: true, partitions: [sharePartition]),
+            HostDisk(name: "Backup", vendor: "Test", model: "B", serial: "3", size: 1000,
+                     id: "disk6", devPath: "/dev/disk6", connectionBus: "usb",
+                     removable: true, ejectable: true, partitions: [backupPartition])
+        ])
+        let notifications = OSAllocatedUnfairLock<[Set<SupervisorMount.Usage>]>(initialState: [])
+
+        let endpoint = try SupervisorMountsEndpoint(
+            directory: dir,
+            driver: MockMountDriver(),
+            discoverDisks: { connectedDisks.withLock { $0 } },
+            onSharedMountChange: { usages in
+                notifications.withLock { $0.append(usages) }
+            }
+        )
+
+        // Backup mount does not trigger shared mount notifications
+        let backupRes = await endpoint.response(to: request(
+            "POST", "/mounts",
+            body: #"{"name":"BACKUP_EXT","type":"disk","usage":"backup","device":"/dev/disk6s1"}"#
+        ))
+        XCTAssertEqual(backupRes.status, 200)
+        XCTAssertTrue(notifications.withLock { $0 }.isEmpty)
+
+        // Media & share mounts trigger notifications and appear in activeSharedMounts
+        let mediaRes = await endpoint.response(to: request(
+            "POST", "/mounts",
+            body: #"{"name":"MEDIA_EXT","type":"disk","usage":"media","device":"/dev/disk4s1"}"#
+        ))
+        XCTAssertEqual(mediaRes.status, 200)
+        let shareRes = await endpoint.response(to: request(
+            "POST", "/mounts",
+            body: #"{"name":"SHARE_EXT","type":"disk","usage":"share","device":"/dev/disk5s1"}"#
+        ))
+        XCTAssertEqual(shareRes.status, 200)
+        XCTAssertEqual(notifications.withLock { $0 }, [[.media], [.share]])
+
+        let activeMedia = await endpoint.activeSharedMounts(for: .media)
+        XCTAssertEqual(activeMedia, [
+            .init(name: "MEDIA_EXT", usage: .media, url: mediaVol, readOnly: false)
+        ])
+        let activeShare = await endpoint.activeSharedMounts(for: .share)
+        XCTAssertEqual(activeShare, [
+            .init(name: "SHARE_EXT", usage: .share, url: shareVol, readOnly: true)
+        ])
+
+        // Disconnecting the media disk skips it from activeSharedMounts
+        connectedDisks.withLock { $0 = [] }
+        let disconnectedMedia = await endpoint.activeSharedMounts(for: .media)
+        XCTAssertTrue(disconnectedMedia.isEmpty)
+
+        // Deleting media mount triggers notification
+        let delRes = await endpoint.response(to: request("DELETE", "/mounts/MEDIA_EXT"))
+        XCTAssertEqual(delRes.status, 200)
+        XCTAssertEqual(notifications.withLock { $0 }, [[.media], [.share], [.media]])
+    }
+
     func testRouterDispatchesV1AndV2MountEndpoints() async throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

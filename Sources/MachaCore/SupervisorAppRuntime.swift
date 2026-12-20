@@ -128,6 +128,7 @@ actor SupervisorAppRuntime {
     private let launch: Launch
     private let resolve: Resolve
     private let report: Report
+    private let onAppStarted: (@Sendable (String) async -> Void)?
     private let watchdogProbe: WatchdogProbe
     private let watchdogInterval: Duration
     private let watchdogRestartDelay: Duration
@@ -147,6 +148,7 @@ actor SupervisorAppRuntime {
          launch: @escaping Launch,
          resolve: @escaping Resolve = { _ in throw SupervisorAppRuntimeError.unavailable },
          report: @escaping Report,
+         onAppStarted: (@Sendable (String) async -> Void)? = nil,
          watchdogProbe: @escaping WatchdogProbe = SupervisorAppRuntime.defaultWatchdogProbe,
          watchdogInterval: Duration = .seconds(30),
          watchdogRestartDelay: Duration = .seconds(5),
@@ -157,6 +159,7 @@ actor SupervisorAppRuntime {
         self.launch = launch
         self.resolve = resolve
         self.report = report
+        self.onAppStarted = onAppStarted
         self.watchdogProbe = watchdogProbe
         self.watchdogInterval = watchdogInterval
         self.watchdogRestartDelay = watchdogRestartDelay
@@ -252,6 +255,9 @@ actor SupervisorAppRuntime {
             active[slug] = instance
             if record.watchdog, let template = record.watchdogURL {
                 startHealthcheck(slug, instance: instance, template: template, ingressPort: record.ingress?.port)
+            }
+            if let onAppStarted {
+                await onAppStarted(slug)
             }
         } catch {
             let original = error

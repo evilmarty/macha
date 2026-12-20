@@ -364,6 +364,27 @@ final class MenuTests: XCTestCase {
         }
     }
 
+    func testRestartRequiredShowsAttentionIndicatorForRunningCoreAndApps() {
+        let delegate = AppDelegate()
+        XCTAssertEqual(
+            delegate.indicator(for: .running(["http://127.0.0.1:8123"]), restartRequired: true),
+            .attention
+        )
+        XCTAssertEqual(
+            delegate.indicator(for: .running(["http://127.0.0.1:8123"]), restartRequired: false),
+            .running
+        )
+        XCTAssertEqual(
+            delegate.indicator(for: .stopped, restartRequired: true),
+            .stopped
+        )
+
+        let runningRestartApp = InstalledApp(slug: "core_samba", name: "Samba", state: .running, restartRequired: true)
+        let stoppedRestartApp = InstalledApp(slug: "core_samba", name: "Samba", state: .stopped, restartRequired: true)
+        XCTAssertEqual(delegate.indicator(for: runningRestartApp), .attention)
+        XCTAssertEqual(delegate.indicator(for: stoppedRestartApp), .stopped)
+    }
+
     func testAppsSubmenuListsInstalledAppsAndUpdatesInPlace() throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

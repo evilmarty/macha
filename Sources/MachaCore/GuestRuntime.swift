@@ -85,7 +85,7 @@ struct GuestProcessSpecification: Sendable {
 }
 
 enum GuestMountSpecification: Sendable, Equatable {
-    case share(source: String, destination: String)
+    case share(source: String, destination: String, readOnly: Bool = false)
     case block(source: String, destination: String, format: String)
 }
 
@@ -173,7 +173,7 @@ struct GuestSpecification: Sendable {
             let destination: String
             let format: String?
             switch mount {
-            case .share(let mountSource, let mountDestination):
+            case .share(let mountSource, let mountDestination, _):
                 source = mountSource
                 destination = mountDestination
                 format = nil
@@ -187,17 +187,27 @@ struct GuestSpecification: Sendable {
                 throw GuestSpecificationError.invalidMount(destination)
             }
         }
-        let destinations = mounts.map { mount -> String in
+        let entries = mounts.map { mount -> (destination: String, isShare: Bool) in
             switch mount {
-            case .share(_, let destination), .block(_, let destination, _):
-                destination
+            case .share(_, let destination, _):
+                (destination, true)
+            case .block(_, let destination, _):
+                (destination, false)
             }
         }
-        for (index, destination) in destinations.enumerated() {
-            guard !destinations.dropFirst(index + 1).contains(where: {
-                $0 == destination || $0.hasPrefix(destination + "/") || destination.hasPrefix($0 + "/")
-            }) else {
-                throw GuestSpecificationError.invalidMount(destination)
+        for (index, entry) in entries.enumerated() {
+            for later in entries.dropFirst(index + 1) {
+                if later.destination == entry.destination {
+                    throw GuestSpecificationError.invalidMount(entry.destination)
+                }
+                // Allow a child .share nested inside an earlier parent .share (e.g. /media + /media/EXTERNAL).
+                if later.destination.hasPrefix(entry.destination + "/") {
+                    guard entry.isShare && later.isShare else {
+                        throw GuestSpecificationError.invalidMount(entry.destination)
+                    }
+                } else if entry.destination.hasPrefix(later.destination + "/") {
+                    throw GuestSpecificationError.invalidMount(entry.destination)
+                }
             }
         }
         guard !network.identifierPrefix.isEmpty,

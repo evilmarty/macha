@@ -117,4 +117,144 @@ final class CoreUpdateCheckerTests: XCTestCase {
         XCTAssertEqual(options.coreVersion, "2026.12.4")
         XCTAssertEqual(options.coreImageDigest, "sha256:abcdef")
     }
+
+    func testStartupCoreResolutionKeepsPinnedVersionWithoutFetchingLatest() async {
+        var fetchCalls = 0
+        let resolution = await MachaRuntime.resolveStartupCore(
+            savedVersion: "2026.12.2",
+            hasExistingLegacyImage: true,
+            existingLegacyImageVersion: "2026.12.1",
+            configuredVersion: "2026.12.1",
+            fetchLatestVersion: {
+                fetchCalls += 1
+                return "2026.12.3"
+            }
+        )
+        XCTAssertEqual(fetchCalls, 0)
+        XCTAssertEqual(resolution, .init(
+            version: "2026.12.2",
+            reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
+            reuseExistingReference: nil
+        ))
+    }
+
+    func testStartupCoreResolutionPreservesLegacyStableImageWithoutAutoUpdating() async {
+        var fetchCalls = 0
+        let fromLabel = await MachaRuntime.resolveStartupCore(
+            savedVersion: nil,
+            hasExistingLegacyImage: true,
+            existingLegacyImageVersion: "2026.12.2",
+            configuredVersion: "2026.12.1",
+            fetchLatestVersion: {
+                fetchCalls += 1
+                return "2026.12.3"
+            }
+        )
+        XCTAssertEqual(fetchCalls, 0)
+        XCTAssertEqual(fromLabel, .init(
+            version: "2026.12.2",
+            reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
+            reuseExistingReference: "ghcr.io/home-assistant/home-assistant:stable"
+        ))
+
+        let fromConfigured = await MachaRuntime.resolveStartupCore(
+            savedVersion: nil,
+            hasExistingLegacyImage: true,
+            existingLegacyImageVersion: nil,
+            configuredVersion: "2026.12.2",
+            fetchLatestVersion: {
+                fetchCalls += 1
+                return "2026.12.3"
+            }
+        )
+        XCTAssertEqual(fetchCalls, 0)
+        XCTAssertEqual(fromConfigured, .init(
+            version: "2026.12.2",
+            reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
+            reuseExistingReference: "ghcr.io/home-assistant/home-assistant:stable"
+        ))
+    }
+
+    func testStartupCoreResolutionUsesConfiguredVersionWhenLegacyImageMissing() async {
+        var fetchCalls = 0
+        let resolution = await MachaRuntime.resolveStartupCore(
+            savedVersion: nil,
+            hasExistingLegacyImage: false,
+            existingLegacyImageVersion: nil,
+            configuredVersion: "2026.12.2",
+            fetchLatestVersion: {
+                fetchCalls += 1
+                return "2026.12.3"
+            }
+        )
+        XCTAssertEqual(fetchCalls, 0)
+        XCTAssertEqual(resolution, .init(
+            version: "2026.12.2",
+            reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
+            reuseExistingReference: nil
+        ))
+    }
+
+    func testStartupCoreResolutionFetchesLatestOnlyOnFreshInstall() async {
+        var fetchCalls = 0
+        let freshOnline = await MachaRuntime.resolveStartupCore(
+            savedVersion: nil,
+            hasExistingLegacyImage: false,
+            existingLegacyImageVersion: nil,
+            configuredVersion: nil,
+            fetchLatestVersion: {
+                fetchCalls += 1
+                return "2026.12.3"
+            }
+        )
+        XCTAssertEqual(fetchCalls, 1)
+        XCTAssertEqual(freshOnline, .init(
+            version: "2026.12.3",
+            reference: "ghcr.io/home-assistant/home-assistant:2026.12.3",
+            reuseExistingReference: nil
+        ))
+
+        let freshOffline = await MachaRuntime.resolveStartupCore(
+            savedVersion: nil,
+            hasExistingLegacyImage: false,
+            existingLegacyImageVersion: nil,
+            configuredVersion: nil,
+            fetchLatestVersion: {
+                fetchCalls += 1
+                return nil
+            }
+        )
+        XCTAssertEqual(fetchCalls, 2)
+        XCTAssertEqual(freshOffline, .init(
+            version: CoreVersion.minimumSupportedString,
+            reference: "ghcr.io/home-assistant/home-assistant:stable",
+            reuseExistingReference: nil
+        ))
+    }
+
+    func testCoreVersionExtractionFromConfigAndImageLabels() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let configDir = dir.appendingPathComponent("config", isDirectory: true)
+        try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        XCTAssertNil(MachaRuntime.readConfiguredCoreVersion(in: dir))
+
+        try "2026.12.2\n".write(to: configDir.appendingPathComponent(".HA_VERSION"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(MachaRuntime.readConfiguredCoreVersion(in: dir), "2026.12.2")
+
+        try "2026.11.0\n".write(to: configDir.appendingPathComponent(".HA_VERSION"), atomically: true, encoding: .utf8)
+        XCTAssertNil(MachaRuntime.readConfiguredCoreVersion(in: dir))
+
+        XCTAssertEqual(
+            MachaRuntime.coreVersion(fromLabels: ["io.hass.version": "2026.12.2", "org.opencontainers.image.version": "2026.12.1"]),
+            "2026.12.2"
+        )
+        XCTAssertEqual(
+            MachaRuntime.coreVersion(fromLabels: ["org.opencontainers.image.version": "2026.12.2"]),
+            "2026.12.2"
+        )
+        XCTAssertNil(MachaRuntime.coreVersion(fromLabels: ["io.hass.version": "2026.11.9"]))
+        XCTAssertNil(MachaRuntime.coreVersion(fromLabels: nil))
+    }
 }

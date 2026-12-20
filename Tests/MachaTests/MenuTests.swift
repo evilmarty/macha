@@ -86,7 +86,7 @@ final class MenuTests: XCTestCase {
         defer { NSStatusBar.system.removeStatusItem(delegate.item) }
         delegate.updateMenu(state: .stopped, launchError: nil, logsAvailable: false)
         let submenu = try XCTUnwrap(delegate.item.menu?.items[2].submenu)
-        let logs = submenu.items[2]
+        let logs = submenu.items[3]
         delegate.menuWillOpen(submenu)
         XCTAssertFalse(logs.isEnabled)
 
@@ -184,14 +184,14 @@ final class MenuTests: XCTestCase {
         delegate.updateMenu(state: .failed("First failure"), launchError: nil, logsAvailable: true)
         let menu = try XCTUnwrap(delegate.item.menu)
         let submenu = try XCTUnwrap(menu.items[2].submenu)
-        XCTAssertEqual(submenu.items.map(\.title), ["Start", "Restart", "Logs", "", "Show Error…"])
+        XCTAssertEqual(submenu.items.map(\.title), ["Start", "Restart", "", "Logs", "", "Show Error…"])
 
         delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
                             launchError: nil, logsAvailable: true)
         XCTAssertTrue(delegate.item.menu === menu)
         XCTAssertTrue(menu.items[2].submenu === submenu)
-        XCTAssertEqual(submenu.items.map(\.title), ["Stop", "Restart", "Logs"])
-        XCTAssertTrue(submenu.items.allSatisfy(\.isEnabled))
+        XCTAssertEqual(submenu.items.map(\.title), ["Stop", "Restart", "", "Logs"])
+        XCTAssertTrue(submenu.items.filter { !$0.isSeparatorItem }.allSatisfy(\.isEnabled))
         XCTAssertEqual(submenu.items[0].action.map(NSStringFromSelector), "stopCore")
         XCTAssertEqual(menu.items[0].representedObject as? String, "http://starscream.local:8123")
 
@@ -201,13 +201,13 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(submenu.items[0].title, "Start")
         XCTAssertEqual(submenu.items[0].action.map(NSStringFromSelector), "startCore")
         XCTAssertFalse(submenu.items[1].isEnabled)
-        XCTAssertFalse(submenu.items[2].isEnabled)
+        XCTAssertFalse(submenu.items[3].isEnabled)
 
         delegate.updateMenu(state: .failed("Another failure"), launchError: nil, logsAvailable: true)
         XCTAssertNil(menu.items[2].badge)
         XCTAssertEqual(delegate.indicator(for: .failed("Another failure")), .stopped)
         XCTAssertNotNil(menu.items[2].image)
-        XCTAssertEqual(submenu.items.map(\.title), ["Start", "Restart", "Logs", "", "Show Error…"])
+        XCTAssertEqual(submenu.items.map(\.title), ["Start", "Restart", "", "Logs", "", "Show Error…"])
     }
 
     func testRunningMenuUsesPreferredAddressAndCoreControls() throws {
@@ -230,11 +230,12 @@ final class MenuTests: XCTestCase {
         XCTAssertNotNil(menu.items[2].image)
         XCTAssertEqual(delegate.indicator(for: .running([])), .running)
         let submenu = try XCTUnwrap(menu.items[2].submenu)
-        XCTAssertEqual(submenu.items.map(\.title), ["Stop", "Restart", "Logs"])
-        XCTAssertTrue(submenu.items.allSatisfy(\.isEnabled))
+        XCTAssertEqual(submenu.items.map(\.title), ["Stop", "Restart", "", "Logs"])
+        XCTAssertTrue(submenu.items[2].isSeparatorItem)
+        XCTAssertTrue(submenu.items.filter { !$0.isSeparatorItem }.allSatisfy(\.isEnabled))
         XCTAssertEqual(submenu.items[0].action.map(NSStringFromSelector), "stopCore")
         XCTAssertEqual(submenu.items[1].action.map(NSStringFromSelector), "restartCore")
-        XCTAssertEqual(submenu.items[2].action.map(NSStringFromSelector), "showLogs")
+        XCTAssertEqual(submenu.items[3].action.map(NSStringFromSelector), "showLogs")
     }
 
     func testMenuReflectsStoppedAndTransitionalStates() throws {
@@ -263,7 +264,7 @@ final class MenuTests: XCTestCase {
             XCTAssertEqual(submenu.items[0].title, action)
             XCTAssertEqual(submenu.items[0].isEnabled, enabled)
             XCTAssertFalse(submenu.items[1].isEnabled)
-            XCTAssertTrue(submenu.items[2].isEnabled)
+            XCTAssertTrue(submenu.items[3].isEnabled)
         }
         XCTAssertEqual(delegate.tooltip(for: .starting("Waiting for Core to respond")),
                        "Core: Waiting for Core to respond…")
@@ -343,15 +344,15 @@ final class MenuTests: XCTestCase {
         XCTAssertFalse(failed.items[0].isEnabled)
         XCTAssertEqual(delegate.indicator(for: .failed("Core failed")), .stopped)
         let submenu = try XCTUnwrap(failed.items[2].submenu)
-        XCTAssertEqual(submenu.items.map(\.title), ["Start", "Restart", "Logs", "", "Show Error…"])
+        XCTAssertEqual(submenu.items.map(\.title), ["Start", "Restart", "", "Logs", "", "Show Error…"])
         XCTAssertTrue(submenu.items[0].isEnabled)
-        XCTAssertEqual(submenu.items[4].action.map(NSStringFromSelector), "showError")
+        XCTAssertEqual(submenu.items[5].action.map(NSStringFromSelector), "showError")
 
         let unavailable = delegate.makeMenu(state: nil, launchError: "Unavailable", logsAvailable: false)
         XCTAssertEqual(delegate.indicator(for: nil), .starting)
         let unavailableSubmenu = try XCTUnwrap(unavailable.items[2].submenu)
         XCTAssertFalse(unavailableSubmenu.items[0].isEnabled)
-        XCTAssertFalse(unavailableSubmenu.items[2].isEnabled)
+        XCTAssertFalse(unavailableSubmenu.items[3].isEnabled)
         XCTAssertEqual(unavailableSubmenu.items.last?.title, "Show Error…")
     }
 
@@ -406,36 +407,38 @@ final class MenuTests: XCTestCase {
 
         // Duck DNS is stopped and has ingress -> submenu has disabled Open in browser, enabled Start, disabled Restart, disabled Logs
         let duckSubmenu = try XCTUnwrap(appItems[0].submenu)
-        XCTAssertEqual(duckSubmenu.items.map(\.title), ["Open in browser", "", "Start", "Restart", "Logs"])
+        XCTAssertEqual(duckSubmenu.items.map(\.title), ["Open in browser", "", "Start", "Restart", "", "Logs"])
         XCTAssertFalse(duckSubmenu.items[0].isEnabled)
         XCTAssertTrue(duckSubmenu.items[2].isEnabled)
         XCTAssertEqual(duckSubmenu.items[2].action.map(NSStringFromSelector), "startApp:")
         XCTAssertFalse(duckSubmenu.items[3].isEnabled)
-        XCTAssertFalse(duckSubmenu.items[4].isEnabled)
+        XCTAssertTrue(duckSubmenu.items[4].isSeparatorItem)
+        XCTAssertFalse(duckSubmenu.items[5].isEnabled)
 
-        // MariaDB has no UI -> submenu has Stop, Restart, Logs
+        // MariaDB has no UI -> submenu has Stop, Restart, separator, Logs
         let mariaSubmenu = try XCTUnwrap(appItems[1].submenu)
-        XCTAssertEqual(mariaSubmenu.items.map(\.title), ["Stop", "Restart", "Logs"])
+        XCTAssertEqual(mariaSubmenu.items.map(\.title), ["Stop", "Restart", "", "Logs"])
         XCTAssertTrue(mariaSubmenu.items[0].isEnabled)
         XCTAssertEqual(mariaSubmenu.items[0].action.map(NSStringFromSelector), "stopApp:")
         XCTAssertTrue(mariaSubmenu.items[1].isEnabled)
         XCTAssertEqual(mariaSubmenu.items[1].action.map(NSStringFromSelector), "restartApp:")
-        XCTAssertFalse(mariaSubmenu.items[2].isEnabled)
+        XCTAssertTrue(mariaSubmenu.items[2].isSeparatorItem)
+        XCTAssertFalse(mariaSubmenu.items[3].isEnabled)
 
         // App log availability updates on menuWillOpen and opens <slug>.log in Console
         let mariaLog = logsDir.appendingPathComponent("core_mariadb.log")
         try Data("MariaDB ready\n".utf8).write(to: mariaLog)
         delegate.menuWillOpen(mariaSubmenu)
-        XCTAssertTrue(mariaSubmenu.items[2].isEnabled)
-        XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(mariaSubmenu.items[2].action),
-                                                      to: mariaSubmenu.items[2].target,
-                                                      from: mariaSubmenu.items[2]))
+        XCTAssertTrue(mariaSubmenu.items[3].isEnabled)
+        XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(mariaSubmenu.items[3].action),
+                                                      to: mariaSubmenu.items[3].target,
+                                                      from: mariaSubmenu.items[3]))
         XCTAssertEqual(openedLogs.map(\.0), [mariaLog])
         XCTAssertEqual(openedLogs.map(\.1), ["com.apple.Console"])
 
         // Studio Code Server has ingress and is running -> Open in browser opens ingress URL
         let vscodeSubmenu = try XCTUnwrap(appItems[2].submenu)
-        XCTAssertEqual(vscodeSubmenu.items.map(\.title), ["Open in browser", "", "Stop", "Restart", "Logs"])
+        XCTAssertEqual(vscodeSubmenu.items.map(\.title), ["Open in browser", "", "Stop", "Restart", "", "Logs"])
         let vscodeOpen = vscodeSubmenu.items[0]
         XCTAssertTrue(vscodeOpen.isEnabled)
         XCTAssertEqual(vscodeOpen.representedObject as? String,
@@ -509,31 +512,35 @@ final class MenuTests: XCTestCase {
                             coreUpdateAvailable: false)
         let menu = try XCTUnwrap(delegate.item.menu)
         let coreSubmenu = try XCTUnwrap(menu.items[2].submenu)
-        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Stop", "Restart", "Logs"])
+        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Stop", "Restart", "", "Logs"])
 
-        // MariaDB (updateAvailable: true) has "Update"; Mosquitto (updateAvailable: false) does not
+        // MariaDB (updateAvailable: true) has "Update" at top with divider; Mosquitto (updateAvailable: false) does not
         let mariaSubmenu = try XCTUnwrap(menu.items[3].submenu)
-        XCTAssertEqual(mariaSubmenu.items.map(\.title), ["Stop", "Restart", "Update", "Logs"])
-        XCTAssertTrue(mariaSubmenu.items[2].isEnabled)
-        XCTAssertEqual(mariaSubmenu.items[2].representedObject as? String, "core_mariadb")
+        XCTAssertEqual(mariaSubmenu.items.map(\.title), ["Update", "", "Stop", "Restart", "", "Logs"])
+        XCTAssertTrue(mariaSubmenu.items[0].isEnabled)
+        XCTAssertEqual(mariaSubmenu.items[0].representedObject as? String, "core_mariadb")
+        XCTAssertTrue(mariaSubmenu.items[1].isSeparatorItem)
+        XCTAssertTrue(mariaSubmenu.items[4].isSeparatorItem)
 
         let mosquittoSubmenu = try XCTUnwrap(menu.items[4].submenu)
-        XCTAssertEqual(mosquittoSubmenu.items.map(\.title), ["Stop", "Restart", "Logs"])
+        XCTAssertEqual(mosquittoSubmenu.items.map(\.title), ["Stop", "Restart", "", "Logs"])
 
-        // When a Core update becomes available, "Update" appears in Core submenu
+        // When a Core update becomes available, "Update" appears at top of Core submenu with a divider
         delegate.updateMenu(state: .running(["http://ha.local:8123"]),
                             launchError: nil, logsAvailable: true,
                             installedApps: [upToDateApp],
                             coreUpdateAvailable: true)
-        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Stop", "Restart", "Update", "Logs"])
-        XCTAssertTrue(coreSubmenu.items[2].isEnabled)
+        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Update", "", "Stop", "Restart", "", "Logs"])
+        XCTAssertTrue(coreSubmenu.items[0].isEnabled)
+        XCTAssertTrue(coreSubmenu.items[1].isSeparatorItem)
+        XCTAssertTrue(coreSubmenu.items[4].isSeparatorItem)
 
-        // Clearing the Core update removes "Update" again
+        // Clearing the Core update removes "Update" and its divider again
         delegate.updateMenu(state: .running(["http://ha.local:8123"]),
                             launchError: nil, logsAvailable: true,
                             installedApps: [upToDateApp],
                             coreUpdateAvailable: false)
-        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Stop", "Restart", "Logs"])
+        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Stop", "Restart", "", "Logs"])
     }
 
     func testPreferencesWindowConfiguresResetsAndCommunicatesRestart() throws {

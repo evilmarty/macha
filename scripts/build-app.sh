@@ -29,7 +29,7 @@ swift build -c release -j 4
 mkdir -p dist/macha.app/Contents/MacOS
 mkdir -p dist/macha.app/Contents/Resources
 cp .build/release/macha dist/macha.app/Contents/MacOS/macha
-ditto .build/release/Macha_MachaCore.bundle dist/macha.app/Contents/Resources/macha_MachaCore.bundle
+rm -rf dist/macha.app/Contents/Resources/macha_MachaCore.bundle
 cp Support/AppIcon.icns dist/macha.app/Contents/Resources/AppIcon.icns
 cp Support/Info.plist dist/macha.app/Contents/Info.plist
 codesign --force --sign "$CODE_SIGN_IDENTITY" --entitlements Support/entitlements.plist dist/macha.app

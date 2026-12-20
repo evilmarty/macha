@@ -289,19 +289,46 @@ public actor MachaRuntime: SupervisorRuntime {
                 let savedOptions = try SupervisorSetup.readOptions(directory: directory)
                 let channel = savedOptions.channel ?? "stable"
                 let repository = savedOptions.coreImage ?? CoreUpdateChecker.defaultImageRepository
-                let latestCoreVersion = await coreUpdateChecker.refreshBestEffort(channel: channel)
-                let resolvedReference: String
-                if let savedVersion = savedOptions.coreVersion, CoreVersion.isSupported(savedVersion) {
-                    installedCoreVersion = savedVersion
-                    resolvedReference = CoreUpdateChecker.imageReference(for: savedVersion, repository: repository)
-                } else if let latestCoreVersion {
-                    installedCoreVersion = latestCoreVersion
-                    resolvedReference = CoreUpdateChecker.imageReference(for: latestCoreVersion, repository: repository)
+                let hasSupportedSavedVersion = savedOptions.coreVersion.map(CoreVersion.isSupported) ?? false
+                let legacyReference = CoreUpdateChecker.imageReference(for: "stable", repository: repository)
+                let legacyImage: Image?
+                let legacyImageVersion: String?
+                if !hasSupportedSavedVersion,
+                   let existing = try await store.getOrNil(reference: legacyReference) {
+                    legacyImage = existing
+                    let labels = try? await existing.config(for: .current).config?.labels
+                    legacyImageVersion = Self.coreVersion(fromLabels: labels)
                 } else {
-                    installedCoreVersion = CoreVersion.minimumSupportedString
-                    resolvedReference = Self.imageReference
+                    legacyImage = nil
+                    legacyImageVersion = nil
                 }
-                let image = try await installedImage(store: store, reference: resolvedReference, report: report)
+                let configuredVersion = !hasSupportedSavedVersion
+                    ? Self.readConfiguredCoreVersion(in: directory)
+                    : nil
+                let resolution = await Self.resolveStartupCore(
+                    savedVersion: savedOptions.coreVersion,
+                    repository: repository,
+                    hasExistingLegacyImage: legacyImage != nil,
+                    existingLegacyImageVersion: legacyImageVersion,
+                    configuredVersion: configuredVersion,
+                    fetchLatestVersion: { [coreUpdateChecker] in
+                        await coreUpdateChecker.refreshBestEffort(channel: channel)
+                    }
+                )
+                installedCoreVersion = resolution.version
+                let image: Image
+                if let reuseReference = resolution.reuseExistingReference, let legacyImage {
+                    report(.progress("Preparing Home Assistant Core"))
+                    if let tagged = try await store.getOrNil(reference: resolution.reference) {
+                        image = tagged
+                    } else if let tagged = try? await store.tag(existing: reuseReference, new: resolution.reference) {
+                        image = tagged
+                    } else {
+                        image = legacyImage
+                    }
+                } else {
+                    image = try await installedImage(store: store, reference: resolution.reference, report: report)
+                }
                 let imageDigest = try await image.descriptor(for: .current).digest
                 if savedOptions.coreVersion != installedCoreVersion || savedOptions.coreImageDigest != imageDigest {
                     try? SupervisorSetup.saveCoreImage(version: installedCoreVersion, digest: imageDigest,
@@ -785,6 +812,82 @@ public actor MachaRuntime: SupervisorRuntime {
             if stopped { report(.failed("Core restart failed. Open Logs for details.")) }
             throw original
         }
+    }
+
+    struct StartupCoreResolution: Equatable, Sendable {
+        let version: String
+        let reference: String
+        let reuseExistingReference: String?
+    }
+
+    static func readConfiguredCoreVersion(in directory: URL) -> String? {
+        let versionFile = directory
+            .appendingPathComponent("config", isDirectory: true)
+            .appendingPathComponent(".HA_VERSION")
+        guard let contents = try? String(contentsOf: versionFile, encoding: .utf8) else {
+            return nil
+        }
+        let trimmed = contents.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = CoreVersion(trimmed), parsed.isSupported else {
+            return nil
+        }
+        return parsed.rawValue
+    }
+
+    static func coreVersion(fromLabels labels: [String: String]?) -> String? {
+        guard let labels else { return nil }
+        for key in ["io.hass.version", "org.opencontainers.image.version"] {
+            if let raw = labels[key], let parsed = CoreVersion(raw), parsed.isSupported {
+                return parsed.rawValue
+            }
+        }
+        return nil
+    }
+
+    static func resolveStartupCore(
+        savedVersion: String?,
+        repository: String = CoreUpdateChecker.defaultImageRepository,
+        hasExistingLegacyImage: Bool,
+        existingLegacyImageVersion: String?,
+        configuredVersion: String?,
+        fetchLatestVersion: () async -> String?
+    ) async -> StartupCoreResolution {
+        if let savedVersion, CoreVersion.isSupported(savedVersion) {
+            return StartupCoreResolution(
+                version: savedVersion,
+                reference: CoreUpdateChecker.imageReference(for: savedVersion, repository: repository),
+                reuseExistingReference: nil
+            )
+        }
+        if hasExistingLegacyImage {
+            let version = existingLegacyImageVersion
+                ?? configuredVersion
+                ?? CoreVersion.minimumSupportedString
+            return StartupCoreResolution(
+                version: version,
+                reference: CoreUpdateChecker.imageReference(for: version, repository: repository),
+                reuseExistingReference: CoreUpdateChecker.imageReference(for: "stable", repository: repository)
+            )
+        }
+        if let configuredVersion, CoreVersion.isSupported(configuredVersion) {
+            return StartupCoreResolution(
+                version: configuredVersion,
+                reference: CoreUpdateChecker.imageReference(for: configuredVersion, repository: repository),
+                reuseExistingReference: nil
+            )
+        }
+        if let latest = await fetchLatestVersion(), CoreVersion.isSupported(latest) {
+            return StartupCoreResolution(
+                version: latest,
+                reference: CoreUpdateChecker.imageReference(for: latest, repository: repository),
+                reuseExistingReference: nil
+            )
+        }
+        return StartupCoreResolution(
+            version: CoreVersion.minimumSupportedString,
+            reference: CoreUpdateChecker.imageReference(for: "stable", repository: repository),
+            reuseExistingReference: nil
+        )
     }
 
     static func resolveCoreUpdateTarget(

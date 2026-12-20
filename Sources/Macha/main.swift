@@ -261,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         submenu.delegate = self
         submenu.addItem(command("Start", #selector(startCore)))
         submenu.addItem(command("Restart", #selector(restartCore)))
+        submenu.addItem(.separator())
         submenu.addItem(command("Logs", #selector(showLogs)))
         core.submenu = submenu
         menu.addItem(core)
@@ -295,7 +296,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         core.badge = nil
         core.image = indicator(for: state, updateAvailable: coreUpdateAvailable).image
         let submenu = core.submenu!
-        let startStop = submenu.items[0]
+        if let existingUpdateIndex = submenu.items.firstIndex(where: { $0.action == #selector(updateCore) }) {
+            if coreUpdateAvailable {
+                submenu.items[existingUpdateIndex].isEnabled = coreRunning
+            } else {
+                if existingUpdateIndex + 1 < submenu.items.count,
+                   submenu.items[existingUpdateIndex + 1].isSeparatorItem {
+                    submenu.removeItem(at: existingUpdateIndex + 1)
+                }
+                submenu.removeItem(at: existingUpdateIndex)
+            }
+        } else if coreUpdateAvailable {
+            let updateItem = command("Update", #selector(updateCore))
+            updateItem.isEnabled = coreRunning
+            submenu.insertItem(updateItem, at: 0)
+            submenu.insertItem(.separator(), at: 1)
+        }
+
+        let controlOffset = coreUpdateAvailable ? 2 : 0
+        let startStop = submenu.items[controlOffset]
         switch state {
         case .running:
             startStop.title = "Stop"
@@ -314,19 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             startStop.action = #selector(startCore)
             startStop.isEnabled = false
         }
-        submenu.items[1].isEnabled = coreRunning
-
-        if let existingUpdateIndex = submenu.items.firstIndex(where: { $0.action == #selector(updateCore) }) {
-            if coreUpdateAvailable {
-                submenu.items[existingUpdateIndex].isEnabled = coreRunning
-            } else {
-                submenu.removeItem(at: existingUpdateIndex)
-            }
-        } else if coreUpdateAvailable {
-            let updateItem = command("Update", #selector(updateCore))
-            updateItem.isEnabled = coreRunning
-            submenu.insertItem(updateItem, at: 2)
-        }
+        submenu.items[controlOffset + 1].isEnabled = coreRunning
 
         submenu.items.first(where: { $0.action == #selector(showLogs) })?.isEnabled = logsAvailable
 
@@ -396,25 +403,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let submenu = item.submenu else { return }
         let exposesUI = app.hasIngress || app.webUI != nil
         let hasUpdate = app.updateAvailable
-        let expectedCount = (exposesUI ? 5 : 3) + (hasUpdate ? 1 : 0)
+        let expectedCount = 4 + (exposesUI ? 2 : 0) + (hasUpdate ? 2 : 0)
         let currentlyHasUpdate = submenu.items.contains(where: { $0.action == #selector(updateApp(_:)) })
         if submenu.items.count != expectedCount || currentlyHasUpdate != hasUpdate {
             submenu.removeAllItems()
+            if hasUpdate {
+                submenu.addItem(command("Update", #selector(updateApp(_:))))
+                submenu.addItem(.separator())
+            }
             if exposesUI {
                 submenu.addItem(command("Open in browser", #selector(openAppUI(_:))))
                 submenu.addItem(.separator())
             }
             submenu.addItem(command("Start", #selector(startApp(_:))))
             submenu.addItem(command("Restart", #selector(restartApp(_:))))
-            if hasUpdate {
-                submenu.addItem(command("Update", #selector(updateApp(_:))))
-            }
+            submenu.addItem(.separator())
             submenu.addItem(command("Logs", #selector(showAppLogs(_:))))
         }
 
         var offset = 0
+        if hasUpdate {
+            let updateItem = submenu.items[offset]
+            updateItem.representedObject = app.slug
+            updateItem.isEnabled = coreRunning && app.state != .starting && app.state != .stopping
+            offset += 2
+        }
         if exposesUI {
-            let open = submenu.items[0]
+            let open = submenu.items[offset]
             if let url = app.uiURL(coreAddress: coreAddress) {
                 open.representedObject = url.absoluteString
                 open.isEnabled = true
@@ -422,7 +437,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 open.representedObject = nil
                 open.isEnabled = false
             }
-            offset = 2
+            offset += 2
         }
 
         let startStop = submenu.items[offset]
@@ -450,15 +465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         restart.representedObject = app.slug
         restart.isEnabled = coreRunning && app.state == .running
 
-        var nextOffset = offset + 2
-        if hasUpdate {
-            let updateItem = submenu.items[nextOffset]
-            updateItem.representedObject = app.slug
-            updateItem.isEnabled = coreRunning && app.state != .starting && app.state != .stopping
-            nextOffset += 1
-        }
-
-        let logsItem = submenu.items[nextOffset]
+        let logsItem = submenu.items[offset + 3]
         logsItem.representedObject = app.slug
         logsItem.isEnabled = appLogAvailable(for: app.slug)
     }

@@ -140,6 +140,7 @@ public actor MachaRuntime: SupervisorRuntime {
     private var installedCoreVersion: String = CoreVersion.minimumSupportedString
     private var sharedFolderOrigins: SharedFolderOrigins
     private var allowHostPowerControl: Bool
+    private var serialPortConfigurations: [SerialPortConfiguration]
     public nonisolated let logs: LogStore
     private nonisolated let coreLog: SupervisorLog
     public nonisolated let supervisorLog: SupervisorLog
@@ -179,6 +180,7 @@ public actor MachaRuntime: SupervisorRuntime {
         self.preferences = preferences
         self.sharedFolderOrigins = preferences?.sharedFolderOrigins ?? .default
         self.allowHostPowerControl = preferences?.allowHostPowerControl ?? false
+        self.serialPortConfigurations = preferences?.serialPortConfigurations ?? []
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent("macha.lock").path, O_CREAT | O_RDWR, 0o600)
@@ -230,6 +232,10 @@ public actor MachaRuntime: SupervisorRuntime {
 
     public func updateAllowHostPowerControl(_ allow: Bool) {
         allowHostPowerControl = allow
+    }
+
+    public func updateSerialPortConfigurations(_ configurations: [SerialPortConfiguration]) {
+        serialPortConfigurations = configurations.sorted { $0.devicePath < $1.devicePath }
     }
 
     public func start(report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String] {
@@ -378,6 +384,9 @@ public actor MachaRuntime: SupervisorRuntime {
                     logGenerations: preferences?.logGenerations ?? 3,
                     sharedFolderOrigins: { [weak self] in
                         await self?.sharedFolderOrigins ?? .default
+                    },
+                    serialPortConfigurations: { [weak self] in
+                        await self?.serialPortConfigurations ?? []
                     },
                     isHostPowerControlEnabled: { [weak self] in
                         await self?.allowHostPowerControl ?? false
@@ -1304,7 +1313,8 @@ public actor MachaRuntime: SupervisorRuntime {
                 name: record.slug,
                 state: InstalledApp.State(record.state),
                 hasIngress: record.ingress != nil,
-                sharedFolders: SupervisorSharedFolders.sharedFolders(for: record.mappings)
+                sharedFolders: SupervisorSharedFolders.sharedFolders(for: record.mappings),
+                usesUART: record.usesUART
             )
         }
     }

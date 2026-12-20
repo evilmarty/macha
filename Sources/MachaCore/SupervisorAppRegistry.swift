@@ -192,6 +192,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     let stdin: Bool
     let ulimits: [SupervisorAppUlimit]
     let journald: Bool
+    let uart: Bool?
     let mappings: [SupervisorAppMapping]?
     var boot: SupervisorAppBoot
     let bootConfig: SupervisorAppBootConfig
@@ -204,6 +205,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     var state: State
 
     var usesAuthAPI: Bool { authAPI ?? false }
+    var usesUART: Bool { uart ?? false }
     var declaredServices: [SupervisorAppServiceAccess] { services ?? [] }
     var declaredDiscovery: [String] { discovery ?? [] }
 
@@ -216,6 +218,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
          ingress: SupervisorAppIngress? = nil,
          useInit: Bool = true, tmpfs: Bool = false, stdin: Bool = false,
          ulimits: [SupervisorAppUlimit] = [], journald: Bool = false,
+         uart: Bool? = nil,
          mappings: [SupervisorAppMapping]? = nil,
          boot: SupervisorAppBoot = .manual, bootConfig: SupervisorAppBootConfig = .auto,
          autoUpdate: Bool = false, watchdog: Bool = false, watchdogURL: String? = nil,
@@ -241,6 +244,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
         self.stdin = stdin
         self.ulimits = ulimits
         self.journald = journald
+        self.uart = uart
         self.mappings = mappings
         self.boot = boot
         self.bootConfig = bootConfig

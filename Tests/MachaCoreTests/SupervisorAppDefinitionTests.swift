@@ -208,7 +208,8 @@ final class SupervisorAppDefinitionTests: XCTestCase {
             ],
             "ports": ["22/tcp": NSNull()]
         ])
-        XCTAssertEqual(definition.degradedCapabilities, ["host_dbus", "audio", "uart"])
+        XCTAssertEqual(definition.degradedCapabilities, ["host_dbus", "audio"])
+        XCTAssertTrue(definition.uart)
         XCTAssertEqual(definition.mappings.first, .init(folder: .localApps, readOnly: false))
         XCTAssertEqual(definition.mappings.first?.destination, "/local_apps")
 
@@ -219,6 +220,7 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         XCTAssertEqual(legacy.mappings, [.init(folder: .addons, readOnly: false)])
         XCTAssertEqual(legacy.mappings.first?.destination, "/addons")
         XCTAssertTrue(legacy.degradedCapabilities.isEmpty)
+        XCTAssertFalse(legacy.uart)
 
         for field in ["host_dbus", "audio", "uart"] {
             XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: [

@@ -69,6 +69,7 @@ actor SupervisorRuntimeSession {
         log: SupervisorLog, coreLog: SupervisorLog? = nil, status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
         logMaxBytes: UInt64 = 1_048_576, logGenerations: Int = 3,
         sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)? = nil,
+        serialPortConfigurations: (@Sendable () async -> [SerialPortConfiguration])? = nil,
         isHostPowerControlEnabled: @escaping @Sendable () async -> Bool = { false },
         performHostPowerAction: (@Sendable (HostPowerAction) async throws -> Void)? = nil,
         core: @escaping @Sendable () async throws -> LinuxContainer,
@@ -190,12 +191,15 @@ actor SupervisorRuntimeSession {
                 do { try log.record(message) }
                 catch { NSLog("macha: unable to write app job log") }
             })
+            let serialPortRegistry = SerialPortRegistry()
             let factory = SupervisorAppVMFactory(
                 store: store, snapshots: snapshots, kernel: kernel, initfs: initfs,
                 runs: directory.appendingPathComponent("runs"), output: output, errors: errors, appLogs: appLogs,
                 sharedDirectory: directory,
                 sharedFolderOrigins: sharedFolderOrigins,
                 activeSharedMounts: { usage in await mounts.activeSharedMounts(for: usage) },
+                serialPortConfigurations: serialPortConfigurations,
+                serialPortRegistry: serialPortRegistry,
                 timezone: { await status.currentTimezone },
                 coreVersion: { await status.currentCoreVersion() },
                 handler: { request in await service.router.response(to: request) },

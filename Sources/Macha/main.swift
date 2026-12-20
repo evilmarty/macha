@@ -773,11 +773,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let loadedPreferences = try? MachaPreferences(defaults: defaults)
             let initialOrigins = loadedPreferences?.sharedFolderOrigins ?? .default
             let initialAllowHostPowerControl = loadedPreferences?.allowHostPowerControl ?? false
+            let initialSerialPorts = loadedPreferences?.serialPortConfigurations ?? []
             controller = PreferencesWindowController(
                 dataDirectory: directory,
                 defaults: defaults,
                 initialOrigins: initialOrigins,
                 initialAllowHostPowerControl: initialAllowHostPowerControl,
+                initialSerialPortConfigurations: initialSerialPorts,
                 initialWiFiLocationStatus: locationPermission.status,
                 coreState: supervisor?.state,
                 installedApps: supervisor?.installedApps ?? [],
@@ -788,6 +790,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 onAllowHostPowerControlChange: { [weak self] allow in
                     guard let runtime = self?.runtime else { return }
                     Task { await runtime.updateAllowHostPowerControl(allow) }
+                },
+                onSerialPortConfigurationsChange: { [weak self] configurations in
+                    guard let runtime = self?.runtime else { return }
+                    Task { await runtime.updateSerialPortConfigurations(configurations) }
                 },
                 requestWiFiLocationAuthorization: { [weak locationPermission] in
                     locationPermission?.requestAuthorization()

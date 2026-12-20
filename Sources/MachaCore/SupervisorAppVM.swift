@@ -17,6 +17,8 @@ struct SupervisorAppVMFactory: Sendable {
     var sharedDirectory: URL? = nil
     var sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)? = nil
     var activeSharedMounts: (@Sendable (SupervisorMount.Usage) async -> [SupervisorMountsEndpoint.ActiveSharedMount])? = nil
+    var serialPortConfigurations: (@Sendable () async -> [SerialPortConfiguration])? = nil
+    var serialPortRegistry: SerialPortRegistry? = nil
     var timezone: (@Sendable () async -> String)? = nil
     var coreVersion: (@Sendable () async -> String)? = nil
     let handler: SupervisorHTTPTransport.Handler
@@ -138,6 +140,9 @@ private actor SupervisorAppVM: SupervisorAppGuest {
     private var socketDirectory: URL?
     private var guestAddress: String?
     private var forwarders: [PortForwarder] = []
+    private var serialBridges: [SerialPortBridge] = []
+    private var claimedSerialRegistry: SerialPortRegistry?
+    private var claimedSerialSlug: String?
     private var forwardingFailure: String?
     private var report: (@Sendable (String) -> Void)?
     private var created = false
@@ -315,7 +320,14 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             }
         }
         if let dns = interface.ipv4Gateway { config.dns = DNS(nameservers: [dns.description]) }
-        let vmm = VZVirtualMachineManager(kernel: factory.kernel, initialFilesystem: factory.initfs)
+        if record.usesUART {
+            let configured = await factory.serialPortConfigurations?() ?? []
+            try await attachSerialPorts(configured: configured, record: record, factory: factory, config: &config)
+        }
+        let baseVMM = VZVirtualMachineManager(kernel: factory.kernel, initialFilesystem: factory.initfs)
+        let vmm: any VirtualMachineManager = serialBridges.isEmpty
+            ? baseVMM
+            : SerialPortVirtualMachineManager(base: baseVMM, bridges: serialBridges)
         let container = try LinuxContainer(
             id, rootfs: rootfs, vmm: vmm,
             vm: VMResources(cpus: 2, memoryInBytes: 512 * 1024 * 1024 + VMResources.guestMemoryOverhead),
@@ -553,6 +565,15 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         defer { stopping = false }
         stdinStream?.finish()
         stdinStream = nil
+        for bridge in serialBridges {
+            bridge.close()
+        }
+        serialBridges.removeAll()
+        if let registry = claimedSerialRegistry, let slug = claimedSerialSlug {
+            await registry.releaseAll(for: slug)
+            claimedSerialRegistry = nil
+            claimedSerialSlug = nil
+        }
         var failures: [String] = []
         if let reservation {
             do {
@@ -623,6 +644,73 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             report?("App could not be stopped after port forwarding failed: \(error.localizedDescription)")
             do { try await container.stop() }
             catch { report?("App VM cleanup also failed: \(error.localizedDescription)") }
+        }
+    }
+
+    private func attachSerialPorts(
+        configured: [SerialPortConfiguration],
+        record: SupervisorAppRecord,
+        factory: SupervisorAppVMFactory,
+        config: inout LinuxContainer.Configuration
+    ) async throws {
+        guard !configured.isEmpty else { return }
+        let byPath = Dictionary(uniqueKeysWithValues: configured.map { ($0.devicePath, $0) })
+        let requested = SerialPortDeviceSelection.extractRequestedDevicePaths(from: record.options)
+        let requestedConfigured = requested.compactMap { byPath[$0] }
+
+        let candidates: [SerialPortConfiguration]
+        let failOnUnavailable: Bool
+        if !requestedConfigured.isEmpty {
+            if let registry = factory.serialPortRegistry {
+                try await registry.claim(requestedConfigured.map(\.devicePath), for: record.slug)
+                claimedSerialRegistry = registry
+                claimedSerialSlug = record.slug
+            }
+            candidates = requestedConfigured
+            failOnUnavailable = true
+        } else {
+            if let registry = factory.serialPortRegistry {
+                let (claimed, skipped) = await registry.claimAvailable(configured.map(\.devicePath), for: record.slug)
+                for item in skipped {
+                    factory.report("App \(record.slug) skipping serial device \(item.path): already in use by \(item.owner).")
+                }
+                if !claimed.isEmpty {
+                    claimedSerialRegistry = registry
+                    claimedSerialSlug = record.slug
+                }
+                candidates = claimed.compactMap { byPath[$0] }
+            } else {
+                candidates = configured
+            }
+            failOnUnavailable = false
+        }
+
+        for item in candidates {
+            do {
+                let bridge = try SerialPortBridge(
+                    devicePath: item.devicePath,
+                    baudRate: item.baudRate,
+                    onDisconnect: { path, reason in
+                        factory.report("App \(record.slug) serial device \(path) disconnected: \(reason)")
+                    }
+                )
+                serialBridges.append(bridge)
+                let guestDevice = "/dev/hvc\(serialBridges.count)"
+                config.mounts.append(.any(
+                    type: "none",
+                    source: guestDevice,
+                    destination: item.devicePath,
+                    options: ["bind"]
+                ))
+            } catch {
+                if let registry = factory.serialPortRegistry {
+                    await registry.release([item.devicePath], for: record.slug)
+                }
+                if failOnUnavailable {
+                    throw error
+                }
+                factory.report("App \(record.slug) could not open serial device \(item.devicePath): \(error.localizedDescription)")
+            }
         }
     }
 }

@@ -15,6 +15,7 @@ public struct InstalledApp: Equatable, Sendable {
     public let hasIngress: Bool
     public let webUI: String?
     public let sharedFolders: Set<SharedFolder>
+    public let usesUART: Bool
     public let updateAvailable: Bool
     public let restartRequired: Bool
     public let latestVersion: String?
@@ -23,6 +24,7 @@ public struct InstalledApp: Equatable, Sendable {
     public init(slug: String, name: String, state: State,
                 hasIngress: Bool = false, webUI: String? = nil,
                 sharedFolders: Set<SharedFolder> = [],
+                usesUART: Bool = false,
                 updateAvailable: Bool = false, restartRequired: Bool = false,
                 latestVersion: String? = nil,
                 progress: Double? = nil) {
@@ -32,6 +34,7 @@ public struct InstalledApp: Equatable, Sendable {
         self.hasIngress = hasIngress
         self.webUI = webUI
         self.sharedFolders = sharedFolders
+        self.usesUART = usesUART
         self.updateAvailable = updateAvailable
         self.restartRequired = restartRequired
         self.latestVersion = latestVersion

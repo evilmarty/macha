@@ -129,10 +129,12 @@ public struct MachaPreferences: Sendable {
     public let logGenerations: Int
     public let sharedFolderOrigins: SharedFolderOrigins
     public let allowHostPowerControl: Bool
+    public let serialPortConfigurations: [SerialPortConfiguration]
 
     public static let domain = "app.macha.supervisor"
     public static let sharedFolderOriginsKey = "SharedFolderOrigins"
     public static let allowHostPowerControlKey = "AllowHostPowerControl"
+    public static let serialPortConfigurationsKey = "SerialPortConfigurations"
 
     public init(defaults: UserDefaults = .standard) throws {
         func invalid(_ key: String) -> RuntimeError {
@@ -179,6 +181,37 @@ public struct MachaPreferences: Sendable {
         } else {
             sharedFolderOrigins = .default
         }
+        if let rawSerialPorts = defaults.object(forKey: Self.serialPortConfigurationsKey) {
+            guard let entries = rawSerialPorts as? [[String: Any]] else {
+                throw invalid(Self.serialPortConfigurationsKey)
+            }
+            var parsed: [SerialPortConfiguration] = []
+            var seen: Set<String> = []
+            for entry in entries {
+                guard let path = entry["devicePath"] as? String,
+                      SerialPortConfiguration.isValidDevicePath(path),
+                      seen.insert(path).inserted else {
+                    throw invalid(Self.serialPortConfigurationsKey)
+                }
+                let baudRate: UInt32
+                if let rawBaud = entry["baudRate"] {
+                    guard let number = rawBaud as? NSNumber,
+                          CFGetTypeID(number) != CFBooleanGetTypeID(),
+                          CFNumberIsFloatType(number as CFNumber) == false,
+                          let parsedRate = UInt32(exactly: number.int64Value),
+                          SerialPortConfiguration.isValidBaudRate(parsedRate) else {
+                        throw invalid(Self.serialPortConfigurationsKey)
+                    }
+                    baudRate = parsedRate
+                } else {
+                    baudRate = SerialPortConfiguration.defaultBaudRate
+                }
+                parsed.append(SerialPortConfiguration(devicePath: path, baudRate: baudRate))
+            }
+            serialPortConfigurations = parsed.sorted { $0.devicePath < $1.devicePath }
+        } else {
+            serialPortConfigurations = []
+        }
         let initialValues: [String: Any] = [
             "StartCoreAutomatically": startCoreAutomatically,
             Self.allowHostPowerControlKey: allowHostPowerControl,
@@ -203,6 +236,20 @@ public struct MachaPreferences: Sendable {
             defaults.removeObject(forKey: sharedFolderOriginsKey)
         } else {
             defaults.set(origins.serialized, forKey: sharedFolderOriginsKey)
+        }
+    }
+
+    public static func saveSerialPortConfigurations(
+        _ configurations: [SerialPortConfiguration], to defaults: UserDefaults = .standard
+    ) {
+        let sorted = configurations.sorted { $0.devicePath < $1.devicePath }
+        if sorted.isEmpty {
+            defaults.removeObject(forKey: serialPortConfigurationsKey)
+        } else {
+            let serialized: [[String: Any]] = sorted.map {
+                ["devicePath": $0.devicePath, "baudRate": Int($0.baudRate)]
+            }
+            defaults.set(serialized, forKey: serialPortConfigurationsKey)
         }
     }
 

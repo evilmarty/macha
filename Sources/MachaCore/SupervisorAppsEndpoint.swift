@@ -896,10 +896,11 @@ actor SupervisorAppsEndpoint {
         value["system_managed_config_entry"] = record.systemManagedConfigEntry ?? NSNull()
         value["machine"] = app?.config["machine"] as? [String] ?? []
         value["network_description"] = app?.config["ports_description"] as? [String: String] ?? [:]
-        for key in ["host_ipc", "host_uts", "host_dbus", "gpio", "usb", "uart",
+        for key in ["host_ipc", "host_uts", "host_dbus", "gpio", "usb",
                     "kernel_modules", "devicetree", "udev", "video", "audio"] {
             value[key] = app?.config[key] as? Bool ?? false
         }
+        value["uart"] = record.usesUART || (app?.config["uart"] as? Bool ?? false)
         value["stdin"] = record.stdin
         value["tmpfs"] = record.tmpfs
         value["journald"] = record.journald
@@ -1619,6 +1620,7 @@ actor SupervisorAppsEndpoint {
                 hasIngress: record.ingress != nil,
                 webUI: webUI,
                 sharedFolders: SupervisorSharedFolders.sharedFolders(for: record.mappings),
+                usesUART: record.usesUART,
                 updateAvailable: updateAvailable,
                 restartRequired: state == .running && restartRequiredSlugs.contains(record.slug),
                 latestVersion: updateAvailable ? latest : nil

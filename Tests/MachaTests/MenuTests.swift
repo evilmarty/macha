@@ -899,6 +899,94 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(openSettingsCount, 2)
     }
 
+    func testPreferencesSerialPortConfigurationsAndRestartNotice() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let uartApp = InstalledApp(
+            slug: "zigbee2mqtt",
+            name: "Zigbee2MQTT",
+            state: .running,
+            usesUART: true
+        )
+        let plainApp = InstalledApp(
+            slug: "mosquitto",
+            name: "Mosquitto",
+            state: .running,
+            usesUART: false
+        )
+
+        var observedChanges: [[SerialPortConfiguration]] = []
+        var restartCalls: [(Bool, [String])] = []
+        let controller = PreferencesWindowController(
+            dataDirectory: root,
+            defaults: defaults,
+            initialOrigins: .default,
+            initialSerialPortConfigurations: [],
+            coreState: .running(["http://localhost:8123"]),
+            installedApps: [uartApp, plainApp],
+            availableSerialDevices: { ["/dev/cu.usbserial-1410"] },
+            onOriginsChange: { _ in },
+            onSerialPortConfigurationsChange: { observedChanges.append($0) },
+            onRestart: { restartCore, slugs in restartCalls.append((restartCore, slugs)) }
+        )
+        defer { controller.close() }
+
+        XCTAssertTrue(controller.serialPortConfigurations.isEmpty)
+        XCTAssertFalse(controller.isRestartButtonVisible)
+
+        controller.setSerialPortEnabled(true, devicePath: "/dev/cu.usbserial-1410")
+        XCTAssertEqual(controller.serialPortConfigurations, [
+            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200)
+        ])
+        XCTAssertEqual(observedChanges.last, [
+            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200)
+        ])
+        XCTAssertEqual(try MachaPreferences(defaults: defaults).serialPortConfigurations, [
+            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200)
+        ])
+        XCTAssertTrue(controller.isRestartButtonVisible)
+        XCTAssertEqual(controller.restartButtonTitle, "Restart App")
+
+        controller.setSerialPortBaudRate(57_600, for: "/dev/cu.usbserial-1410")
+        XCTAssertEqual(controller.serialPortConfigurations, [
+            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 57_600)
+        ])
+        XCTAssertEqual(try MachaPreferences(defaults: defaults).serialPortConfigurations, [
+            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 57_600)
+        ])
+
+        controller.restartAffected()
+        XCTAssertEqual(restartCalls.count, 1)
+        XCTAssertFalse(restartCalls[0].0)
+        XCTAssertEqual(restartCalls[0].1, ["zigbee2mqtt"])
+
+        controller.setSerialPortBaudRate(nil, for: "/dev/cu.usbserial-1410")
+        XCTAssertTrue(controller.serialPortConfigurations.isEmpty)
+        XCTAssertTrue(try MachaPreferences(defaults: defaults).serialPortConfigurations.isEmpty)
+
+        XCTAssertEqual(
+            PreferencesWindowController.friendlySerialDeviceName(for: "/dev/cu.Bluetooth-Incoming-Port"),
+            "Bluetooth Incoming Port"
+        )
+        XCTAssertEqual(
+            PreferencesWindowController.friendlySerialDeviceName(for: "/dev/cu.debug-console"),
+            "Debug Console"
+        )
+        XCTAssertEqual(
+            PreferencesWindowController.friendlySerialDeviceName(for: "/dev/cu.usbserial-1410"),
+            "USB Serial (1410)"
+        )
+        XCTAssertEqual(
+            PreferencesWindowController.friendlySerialDeviceName(for: "/dev/cu.usbmodem1234", connected: false),
+            "USB Modem (1234) (Disconnected)"
+        )
+    }
+
     func testStatusBarIconReflectsCoreRunningState() throws {
         _ = NSApplication.shared
         let delegate = AppDelegate()

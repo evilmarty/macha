@@ -20,27 +20,37 @@ final class PreferencesWindowController: NSWindowController {
     private let dataDirectory: URL
     private let defaults: UserDefaults
     private let chooseFolder: (SharedFolder, URL) -> URL?
+    private let availableSerialDevices: () -> [String]
     private let onOriginsChange: (SharedFolderOrigins) -> Void
     private let onAllowHostPowerControlChange: (Bool) -> Void
+    private let onSerialPortConfigurationsChange: ([SerialPortConfiguration]) -> Void
     private let requestWiFiLocationAuthorization: () -> Void
     private let openWiFiLocationSettings: () -> Void
     private let onRestart: (_ restartCore: Bool, _ appSlugs: [String]) -> Void
 
     private(set) var origins: SharedFolderOrigins
     private(set) var allowHostPowerControl: Bool
+    private(set) var serialPortConfigurations: [SerialPortConfiguration]
+    private(set) var detectedSerialDevices: [String] = []
     private(set) var wifiLocationStatus: WiFiLocationStatus
     private(set) var validationError: String?
     private var coreState: CoreState?
     private var installedApps: [InstalledApp] = []
     private var coreRunningOrigins: SharedFolderOrigins?
     private var appRunningOrigins: [String: SharedFolderOrigins] = [:]
+    private var appRunningSerialPorts: [String: [SerialPortConfiguration]] = [:]
     private var restartingCore = false
     private var coreRestartObservedTransition = false
     private var restartingApps: Set<String> = []
     private var appRestartObservedTransition: Set<String> = []
     private var hasChangedFolders = false
+    private var hasChangedSerialPorts = false
 
     private var rows: [SharedFolder: FolderRow] = [:]
+    private let serialPortsListStack = NSStackView()
+    private let serialRefreshButton = NSButton(frame: .zero)
+    private let serialRefreshImageView = NSImageView()
+    private var serialDeviceOrder: [String] = []
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
     private let restartSeparator = NSBox()
     private let noticeStack = NSStackView()
@@ -86,14 +96,22 @@ final class PreferencesWindowController: NSWindowController {
         guard !restartingCore else { return [] }
         return installedApps.compactMap { app in
             guard app.state == .running,
-                  !restartingApps.contains(app.slug),
-                  let baseline = appRunningOrigins[app.slug] else {
+                  !restartingApps.contains(app.slug) else {
                 return nil
             }
-            let affected = app.sharedFolders.contains {
-                origins.customURL(for: $0) != baseline.customURL(for: $0)
+            let folderAffected: Bool = if let baseline = appRunningOrigins[app.slug] {
+                app.sharedFolders.contains {
+                    origins.customURL(for: $0) != baseline.customURL(for: $0)
+                }
+            } else {
+                false
             }
-            return affected ? app.slug : nil
+            let serialAffected: Bool = if app.usesUART, let baseline = appRunningSerialPorts[app.slug] {
+                serialPortConfigurations != baseline
+            } else {
+                false
+            }
+            return (folderAffected || serialAffected) ? app.slug : nil
         }.sorted()
     }
 
@@ -106,12 +124,15 @@ final class PreferencesWindowController: NSWindowController {
         defaults: UserDefaults = .standard,
         initialOrigins: SharedFolderOrigins,
         initialAllowHostPowerControl: Bool = false,
+        initialSerialPortConfigurations: [SerialPortConfiguration] = [],
         initialWiFiLocationStatus: WiFiLocationStatus = .notDetermined,
         coreState: CoreState? = nil,
         installedApps: [InstalledApp] = [],
         chooseFolder: ((SharedFolder, URL) -> URL?)? = nil,
+        availableSerialDevices: (() -> [String])? = nil,
         onOriginsChange: @escaping (SharedFolderOrigins) -> Void,
         onAllowHostPowerControlChange: @escaping (Bool) -> Void = { _ in },
+        onSerialPortConfigurationsChange: @escaping ([SerialPortConfiguration]) -> Void = { _ in },
         requestWiFiLocationAuthorization: @escaping () -> Void = {},
         openWiFiLocationSettings: @escaping () -> Void = {},
         onRestart: @escaping (_ restartCore: Bool, _ appSlugs: [String]) -> Void
@@ -120,6 +141,9 @@ final class PreferencesWindowController: NSWindowController {
         self.defaults = defaults
         self.origins = initialOrigins
         self.allowHostPowerControl = initialAllowHostPowerControl
+        self.serialPortConfigurations = initialSerialPortConfigurations.sorted { $0.devicePath < $1.devicePath }
+        self.availableSerialDevices = availableSerialDevices ?? { SerialPortConfiguration.availableHostDevices() }
+        self.detectedSerialDevices = self.availableSerialDevices()
         self.wifiLocationStatus = initialWiFiLocationStatus
         self.coreState = coreState
         self.installedApps = installedApps
@@ -128,10 +152,14 @@ final class PreferencesWindowController: NSWindowController {
         }
         for app in installedApps where app.state == .running {
             self.appRunningOrigins[app.slug] = initialOrigins
+            if app.usesUART {
+                self.appRunningSerialPorts[app.slug] = self.serialPortConfigurations
+            }
         }
         self.chooseFolder = chooseFolder ?? Self.presentOpenPanel
         self.onOriginsChange = onOriginsChange
         self.onAllowHostPowerControlChange = onAllowHostPowerControlChange
+        self.onSerialPortConfigurationsChange = onSerialPortConfigurationsChange
         self.requestWiFiLocationAuthorization = requestWiFiLocationAuthorization
         self.openWiFiLocationSettings = openWiFiLocationSettings
         self.onRestart = onRestart
@@ -172,6 +200,7 @@ final class PreferencesWindowController: NSWindowController {
                 restartingApps.removeAll()
                 appRestartObservedTransition.removeAll()
                 appRunningOrigins.removeAll()
+                appRunningSerialPorts.removeAll()
                 coreRunningOrigins = coreIsRunning ? origins : nil
             }
         } else {
@@ -195,11 +224,19 @@ final class PreferencesWindowController: NSWindowController {
                 appRunningOrigins.removeValue(forKey: slug)
             }
         }
+        for slug in Array(appRunningSerialPorts.keys) {
+            if appsBySlug[slug]?.state != .running {
+                appRunningSerialPorts.removeValue(forKey: slug)
+            }
+        }
         for app in installedApps {
             switch app.state {
             case .running:
                 if appRunningOrigins[app.slug] == nil {
                     appRunningOrigins[app.slug] = origins
+                }
+                if app.usesUART, appRunningSerialPorts[app.slug] == nil {
+                    appRunningSerialPorts[app.slug] = serialPortConfigurations
                 }
             case .stopping, .starting:
                 if currentlyPendingApps.contains(app.slug) {
@@ -226,6 +263,9 @@ final class PreferencesWindowController: NSWindowController {
                         restartingApps.remove(slug)
                         appRestartObservedTransition.remove(slug)
                         appRunningOrigins[slug] = origins
+                        if app.usesUART {
+                            appRunningSerialPorts[slug] = serialPortConfigurations
+                        }
                     }
                 case .stopped, .interrupted:
                     restartingApps.remove(slug)
@@ -279,6 +319,87 @@ final class PreferencesWindowController: NSWindowController {
         refreshUI()
     }
 
+    func setSerialPortEnabled(_ enabled: Bool, devicePath: String) {
+        guard SerialPortConfiguration.isValidDevicePath(devicePath) else { return }
+        var updated = serialPortConfigurations
+        if enabled {
+            if !updated.contains(where: { $0.devicePath == devicePath }) {
+                updated.append(SerialPortConfiguration(devicePath: devicePath))
+            }
+        } else {
+            updated.removeAll { $0.devicePath == devicePath }
+        }
+        updated.sort { $0.devicePath < $1.devicePath }
+        guard updated != serialPortConfigurations else { return }
+        serialPortConfigurations = updated
+        hasChangedSerialPorts = true
+        MachaPreferences.saveSerialPortConfigurations(updated, to: defaults)
+        onSerialPortConfigurationsChange(updated)
+        refreshUI()
+    }
+
+    func setSerialPortBaudRate(_ baudRate: UInt32?, for devicePath: String) {
+        guard SerialPortConfiguration.isValidDevicePath(devicePath) else { return }
+        var updated = serialPortConfigurations
+        if let baudRate {
+            guard SerialPortConfiguration.isValidBaudRate(baudRate) else { return }
+            let config = SerialPortConfiguration(devicePath: devicePath, baudRate: baudRate)
+            if let index = updated.firstIndex(where: { $0.devicePath == devicePath }) {
+                updated[index] = config
+            } else {
+                updated.append(config)
+            }
+        } else {
+            updated.removeAll { $0.devicePath == devicePath }
+        }
+        updated.sort { $0.devicePath < $1.devicePath }
+        guard updated != serialPortConfigurations else { return }
+        serialPortConfigurations = updated
+        hasChangedSerialPorts = true
+        MachaPreferences.saveSerialPortConfigurations(updated, to: defaults)
+        onSerialPortConfigurationsChange(updated)
+        refreshUI()
+    }
+
+    @objc func refreshSerialDevices() {
+        serialRefreshImageView.addSymbolEffect(.rotate.clockwise, options: .nonRepeating)
+        detectedSerialDevices = availableSerialDevices()
+        refreshUI()
+    }
+
+    static func friendlySerialDeviceName(for devicePath: String, connected: Bool = true) -> String {
+        let rawName = URL(fileURLWithPath: devicePath).lastPathComponent
+        let stripped = rawName.hasPrefix("cu.") ? String(rawName.dropFirst(3)) : rawName
+
+        let friendly: String
+        switch stripped {
+        case "Bluetooth-Incoming-Port":
+            friendly = "Bluetooth Incoming Port"
+        case "debug-console":
+            friendly = "Debug Console"
+        default:
+            if stripped.hasPrefix("usbserial-") {
+                let id = String(stripped.dropFirst("usbserial-".count))
+                friendly = id.isEmpty ? "USB Serial" : "USB Serial (\(id))"
+            } else if stripped.hasPrefix("usbmodem") {
+                let id = String(stripped.dropFirst("usbmodem".count)).trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
+                friendly = id.isEmpty ? "USB Modem" : "USB Modem (\(id))"
+            } else if stripped.hasPrefix("SLAB_USBtoUART") {
+                let suffix = String(stripped.dropFirst("SLAB_USBtoUART".count)).trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
+                friendly = suffix.isEmpty ? "Silicon Labs USB-to-UART" : "Silicon Labs USB-to-UART (\(suffix))"
+            } else if stripped.hasPrefix("wchusbserial") {
+                let id = String(stripped.dropFirst("wchusbserial".count)).trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
+                friendly = id.isEmpty ? "CH340 USB Serial" : "CH340 USB Serial (\(id))"
+            } else {
+                friendly = stripped
+                    .replacingOccurrences(of: "-", with: " ")
+                    .replacingOccurrences(of: "_", with: " ")
+            }
+        }
+
+        return connected ? friendly : "\(friendly) (Disconnected)"
+    }
+
     func updateWiFiLocationStatus(_ status: WiFiLocationStatus) {
         guard wifiLocationStatus != status else { return }
         wifiLocationStatus = status
@@ -330,7 +451,7 @@ final class PreferencesWindowController: NSWindowController {
             popUp.target = self
             popUp.action = #selector(folderSelectionChanged(_:))
             popUp.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            popUp.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
+            popUp.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
 
             rows[folder] = FolderRow(folder: folder, popUpButton: popUp)
             return [nameLabel, popUp]
@@ -391,6 +512,58 @@ final class PreferencesWindowController: NSWindowController {
         wifiStack.alignment = .leading
         wifiStack.spacing = 4
 
+        let serialSeparator = NSBox()
+        serialSeparator.boxType = .separator
+
+        let serialTitleLabel = NSTextField(labelWithString: "Serial Ports")
+        serialTitleLabel.font = .boldSystemFont(ofSize: 13)
+        serialTitleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        serialRefreshButton.title = ""
+        serialRefreshButton.isBordered = false
+        serialRefreshButton.bezelStyle = .accessoryBarAction
+        serialRefreshButton.target = self
+        serialRefreshButton.action = #selector(refreshSerialDevices)
+        serialRefreshButton.toolTip = "Refresh serial ports"
+        serialRefreshButton.setAccessibilityLabel("Refresh serial ports")
+        serialRefreshButton.setContentHuggingPriority(.required, for: .horizontal)
+        serialRefreshButton.translatesAutoresizingMaskIntoConstraints = false
+
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        serialRefreshImageView.image = NSImage(
+            systemSymbolName: "arrow.clockwise",
+            accessibilityDescription: "Refresh serial ports"
+        )?.withSymbolConfiguration(symbolConfig)
+        serialRefreshImageView.contentTintColor = .secondaryLabelColor
+        serialRefreshImageView.translatesAutoresizingMaskIntoConstraints = false
+        serialRefreshButton.addSubview(serialRefreshImageView)
+        NSLayoutConstraint.activate([
+            serialRefreshButton.widthAnchor.constraint(equalToConstant: 22),
+            serialRefreshButton.heightAnchor.constraint(equalToConstant: 22),
+            serialRefreshImageView.centerXAnchor.constraint(equalTo: serialRefreshButton.centerXAnchor),
+            serialRefreshImageView.centerYAnchor.constraint(equalTo: serialRefreshButton.centerYAnchor)
+        ])
+
+        let serialHeaderRow = NSStackView(views: [serialTitleLabel, serialRefreshButton])
+        serialHeaderRow.orientation = .horizontal
+        serialHeaderRow.alignment = .centerY
+        serialHeaderRow.spacing = 8
+
+        let serialSubtitleLabel = NSTextField(
+            wrappingLabelWithString: "Choose a baud rate to share a serial device with apps that support it. Changes take effect after restarting affected apps."
+        )
+        serialSubtitleLabel.font = .systemFont(ofSize: 11)
+        serialSubtitleLabel.textColor = .secondaryLabelColor
+
+        serialPortsListStack.orientation = .vertical
+        serialPortsListStack.alignment = .leading
+        serialPortsListStack.spacing = 10
+
+        let serialStack = NSStackView(views: [serialHeaderRow, serialSubtitleLabel, serialPortsListStack])
+        serialStack.orientation = .vertical
+        serialStack.alignment = .leading
+        serialStack.spacing = 8
+
         restartSeparator.boxType = .separator
 
         restartNoticeLabel.font = .systemFont(ofSize: 11)
@@ -419,6 +592,8 @@ final class PreferencesWindowController: NSWindowController {
             foldersHeaderStack,
             grid,
             errorLabel,
+            serialSeparator,
+            serialStack,
             separator,
             hostStack,
             wifiSeparator,
@@ -455,6 +630,11 @@ final class PreferencesWindowController: NSWindowController {
             wifiStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             wifiRow.widthAnchor.constraint(equalTo: wifiStack.widthAnchor),
             wifiLocationDescriptionLabel.widthAnchor.constraint(equalTo: wifiStack.widthAnchor),
+            serialSeparator.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            serialStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            serialHeaderRow.widthAnchor.constraint(equalTo: serialStack.widthAnchor),
+            serialSubtitleLabel.widthAnchor.constraint(equalTo: serialStack.widthAnchor),
+            serialPortsListStack.widthAnchor.constraint(equalTo: serialStack.widthAnchor),
             restartSeparator.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             noticeStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             restartButton.widthAnchor.constraint(equalTo: noticeStack.widthAnchor),
@@ -488,6 +668,7 @@ final class PreferencesWindowController: NSWindowController {
             guard let row = rows[folder] else { continue }
             rebuildPopUp(row.popUpButton, for: folder)
         }
+        rebuildSerialPortRows()
 
         if let validationError {
             errorLabel.stringValue = validationError
@@ -514,7 +695,7 @@ final class PreferencesWindowController: NSWindowController {
             if needsCore && needsApps {
                 restartButton.title = "Restart Core & Apps"
                 restartNoticeLabel.stringValue =
-                    "Restart Core and affected apps for updated folder mappings to take effect."
+                    "Restart Core and affected apps for updated settings to take effect."
             } else if needsCore {
                 restartButton.title = "Restart Core"
                 restartNoticeLabel.stringValue =
@@ -522,11 +703,11 @@ final class PreferencesWindowController: NSWindowController {
             } else if pendingApps.count == 1 {
                 restartButton.title = "Restart App"
                 restartNoticeLabel.stringValue =
-                    "Restart the affected app for updated folder mappings to take effect."
+                    "Restart the affected app for updated settings to take effect."
             } else {
                 restartButton.title = "Restart Apps"
                 restartNoticeLabel.stringValue =
-                    "Restart affected apps for updated folder mappings to take effect."
+                    "Restart affected apps for updated settings to take effect."
             }
         } else if isRestarting {
             restartSeparator.isHidden = false
@@ -543,12 +724,12 @@ final class PreferencesWindowController: NSWindowController {
             restartButton.isEnabled = false
             restartSpinner.stopAnimation(nil)
             restartSpinner.isHidden = true
-            if hasChangedFolders {
+            if hasChangedFolders || hasChangedSerialPorts {
                 restartSeparator.isHidden = false
                 noticeStack.isHidden = false
                 restartNoticeLabel.isHidden = false
                 restartNoticeLabel.stringValue =
-                    "Updated folder mappings will take effect the next time Core or an app starts."
+                    "Updated settings will take effect the next time Core or an app starts."
                 restartNoticeLabel.textColor = .secondaryLabelColor
             } else {
                 restartSeparator.isHidden = true
@@ -642,6 +823,97 @@ final class PreferencesWindowController: NSWindowController {
                 refreshUI()
             }
         }
+    }
+
+    private func rebuildSerialPortRows() {
+        for view in serialPortsListStack.arrangedSubviews {
+            serialPortsListStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        let detectedSet = Set(detectedSerialDevices)
+        let configuredByPath = Dictionary(
+            uniqueKeysWithValues: serialPortConfigurations.map { ($0.devicePath, $0) }
+        )
+        let allPaths = Array(detectedSet.union(configuredByPath.keys)).sorted()
+        serialDeviceOrder = allPaths
+
+        if allPaths.isEmpty {
+            let emptyLabel = NSTextField(labelWithString: "No serial devices found.")
+            emptyLabel.font = .systemFont(ofSize: 12)
+            emptyLabel.textColor = .secondaryLabelColor
+            serialPortsListStack.addArrangedSubview(emptyLabel)
+            return
+        }
+
+        var firstSerialPopUp: NSPopUpButton?
+        let grid = NSGridView(views: allPaths.enumerated().map { index, path in
+            let configured = configuredByPath[path]
+            let isConnected = detectedSet.contains(path)
+            let friendlyName = Self.friendlySerialDeviceName(for: path, connected: isConnected)
+
+            let nameLabel = NSTextField(labelWithString: "\(friendlyName):")
+            nameLabel.font = .systemFont(ofSize: 13)
+            nameLabel.toolTip = path
+            nameLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+            let baudPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
+            baudPopUp.tag = index
+            baudPopUp.target = self
+            baudPopUp.action = #selector(serialPortBaudRateChanged(_:))
+            baudPopUp.toolTip = path
+            baudPopUp.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            baudPopUp.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
+            if firstSerialPopUp == nil {
+                firstSerialPopUp = baudPopUp
+            }
+
+            let disabledItem = NSMenuItem(title: "Disabled", action: nil, keyEquivalent: "")
+            disabledItem.tag = 0
+            baudPopUp.menu?.addItem(disabledItem)
+            baudPopUp.menu?.addItem(.separator())
+
+            var rates = SerialPortConfiguration.supportedBaudRates
+            if let configured, !rates.contains(configured.baudRate) {
+                rates.append(configured.baudRate)
+                rates.sort()
+            }
+            for rate in rates {
+                let item = NSMenuItem(title: "\(rate) baud", action: nil, keyEquivalent: "")
+                item.tag = Int(rate)
+                baudPopUp.menu?.addItem(item)
+                if configured?.baudRate == rate {
+                    baudPopUp.select(item)
+                }
+            }
+            if configured == nil {
+                baudPopUp.select(disabledItem)
+            }
+
+            return [nameLabel, baudPopUp]
+        })
+        grid.rowSpacing = 10
+        grid.columnSpacing = 10
+        grid.yPlacement = .center
+        grid.column(at: 0).xPlacement = .trailing
+        grid.column(at: 1).xPlacement = .fill
+
+        serialPortsListStack.addArrangedSubview(grid)
+        grid.widthAnchor.constraint(equalTo: serialPortsListStack.widthAnchor).isActive = true
+        if let firstSerialPopUp,
+           let firstFolder = Self.displayedFolders.first,
+           let firstFolderPopUp = rows[firstFolder]?.popUpButton {
+            firstSerialPopUp.leadingAnchor.constraint(equalTo: firstFolderPopUp.leadingAnchor).isActive = true
+        }
+    }
+
+    @objc private func serialPortBaudRateChanged(_ sender: NSPopUpButton) {
+        guard serialDeviceOrder.indices.contains(sender.tag),
+              let rate = sender.selectedItem?.tag else {
+            return
+        }
+        let path = serialDeviceOrder[sender.tag]
+        setSerialPortBaudRate(rate > 0 ? UInt32(rate) : nil, for: path)
     }
 
     @objc private func hostPowerControlChanged(_ sender: NSButton) {

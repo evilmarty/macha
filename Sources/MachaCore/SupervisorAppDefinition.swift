@@ -34,6 +34,7 @@ struct SupervisorAppDefinition: Sendable {
     let stdin: Bool
     let ulimits: [SupervisorAppUlimit]
     let journald: Bool
+    let uart: Bool
     let degradedCapabilities: [String]
     let machine: [String]
     let mappings: [SupervisorAppMapping]
@@ -91,7 +92,7 @@ struct SupervisorAppDefinition: Sendable {
             }
         }
         var degradedCapabilities: [String] = []
-        for field in ["host_dbus", "audio", "uart"] {
+        for field in ["host_dbus", "audio"] {
             if try Self.boolean(field, in: configuration, default: false) {
                 degradedCapabilities.append(field)
             }
@@ -342,6 +343,7 @@ struct SupervisorAppDefinition: Sendable {
         stdin = try Self.boolean("stdin", in: configuration, default: false)
         self.ulimits = ulimits
         journald = try Self.boolean("journald", in: configuration, default: false)
+        uart = try Self.boolean("uart", in: configuration, default: false)
         self.degradedCapabilities = degradedCapabilities
         self.machine = machine
         self.mappings = mappings
@@ -375,7 +377,7 @@ struct SupervisorAppDefinition: Sendable {
                                    discovery: discovery.isEmpty ? nil : discovery,
                                    environment: environment, ports: ports, ingress: resolvedIngress,
                                    useInit: useInit, tmpfs: tmpfs, stdin: stdin, ulimits: ulimits,
-                                   journald: journald, mappings: mappings,
+                                   journald: journald, uart: uart ? true : nil, mappings: mappings,
                                    boot: bootConfig == .auto ? .auto : .manual,
                                    bootConfig: bootConfig,
                                    watchdogURL: watchdogURL,

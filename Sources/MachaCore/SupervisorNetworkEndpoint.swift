@@ -303,6 +303,10 @@ actor SupervisorNetworkEndpoint {
         return .error(404, "Not Found")
     }
 
+    func invalidateCache() {
+        cachedInterfaces = nil
+    }
+
     private func currentInterfaces() -> [Interface] {
         if let cachedInterfaces { return cachedInterfaces }
         let fresh = enumerateInterfaces()

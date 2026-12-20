@@ -508,3 +508,63 @@ enum MacOSNetworkProvider {
         }
     }
 }
+
+final class MacOSNetworkChangeObserver: @unchecked Sendable {
+    static let watchedPatterns: [String] = [
+        "State:/Network/Global/(IPv4|IPv6|DNS)",
+        "State:/Network/Interface/[^/]+/(Link|AirPort)",
+        "(State|Setup):/Network/Service/[^/]+/(IPv4|IPv6|DNS)"
+    ]
+
+    private final class CallbackBox: @unchecked Sendable {
+        let onChange: @Sendable () -> Void
+        init(_ onChange: @escaping @Sendable () -> Void) {
+            self.onChange = onChange
+        }
+    }
+
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "app.macha.network-observer")
+    private var store: SCDynamicStore?
+
+    init?(onChange: @escaping @Sendable () -> Void) {
+        let box = CallbackBox(onChange)
+        var context = SCDynamicStoreContext(
+            version: 0,
+            info: Unmanaged.passUnretained(box).toOpaque(),
+            retain: { ptr in
+                UnsafeRawPointer(Unmanaged<CallbackBox>.fromOpaque(ptr).retain().toOpaque())
+            },
+            release: { ptr in
+                Unmanaged<CallbackBox>.fromOpaque(ptr).release()
+            },
+            copyDescription: nil
+        )
+        let callback: SCDynamicStoreCallBack = { _, _, info in
+            guard let info else { return }
+            let box = Unmanaged<CallbackBox>.fromOpaque(info).takeUnretainedValue()
+            box.onChange()
+        }
+        guard let store = SCDynamicStoreCreate(nil, "app.macha.network-observer" as CFString, callback, &context),
+              SCDynamicStoreSetNotificationKeys(store, nil, Self.watchedPatterns as CFArray),
+              SCDynamicStoreSetDispatchQueue(store, queue) else {
+            return nil
+        }
+        self.store = store
+    }
+
+    func stop() {
+        let activeStore: SCDynamicStore? = lock.withLock {
+            let current = store
+            store = nil
+            return current
+        }
+        if let activeStore {
+            SCDynamicStoreSetDispatchQueue(activeStore, nil)
+        }
+    }
+
+    deinit {
+        stop()
+    }
+}

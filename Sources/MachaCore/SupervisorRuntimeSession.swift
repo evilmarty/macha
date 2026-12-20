@@ -26,6 +26,7 @@ actor SupervisorRuntimeSession {
     private let transport: SupervisorHTTPTransport
     private let coreProxy: SupervisorCoreAPIProxy
     private let ingress: SupervisorIngress
+    private let networkObserver: MacOSNetworkChangeObserver?
     private var stopped = false
 
     private init(jobs: SupervisorJobs, storage: SupervisorBackupStorage, status: SupervisorStatusEndpoint,
@@ -33,7 +34,7 @@ actor SupervisorRuntimeSession {
                  store: ImageStore, image: Image, snapshots: SnapshotManager,
                  kernel: Kernel, initfs: Mount, socketDirectory: URL,
                  transport: SupervisorHTTPTransport, coreProxy: SupervisorCoreAPIProxy,
-                 ingress: SupervisorIngress) {
+                 ingress: SupervisorIngress, networkObserver: MacOSNetworkChangeObserver?) {
         self.jobs = jobs
         self.storage = storage
         self.status = status
@@ -51,6 +52,7 @@ actor SupervisorRuntimeSession {
         self.transport = transport
         self.coreProxy = coreProxy
         self.ingress = ingress
+        self.networkObserver = networkObserver
     }
 
     func updateImage(_ newImage: Image) {
@@ -110,6 +112,7 @@ actor SupervisorRuntimeSession {
                 return try JSONDecoder().decode(Payload.self, from: output).users
             }
         )
+        var networkObserver: MacOSNetworkChangeObserver?
         do {
             let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("apps/runtime")) { _ in
                 guard let onAppsChange else { return }
@@ -139,6 +142,9 @@ actor SupervisorRuntimeSession {
                 performPowerAction: performHostPowerAction
             )
             let network = SupervisorNetworkEndpoint(status: status)
+            networkObserver = MacOSNetworkChangeObserver {
+                Task { await network.invalidateCache() }
+            }
             let hardware = SupervisorHardwareEndpoint()
             let platformPlugins = SupervisorPlatformPluginsEndpoint()
             await storage.attachMounts(mounts)
@@ -249,8 +255,9 @@ actor SupervisorRuntimeSession {
                                             store: store,
                                             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
                                             socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy,
-                                            ingress: ingress)
+                                            ingress: ingress, networkObserver: networkObserver)
         } catch {
+            networkObserver?.stop()
             let original = error
             do {
                 try await coreProxy.stop()
@@ -264,6 +271,7 @@ actor SupervisorRuntimeSession {
 
     func stop() async throws {
         guard !stopped else { return }
+        networkObserver?.stop()
         try await appRuntime.suspend()
         try await coreProxy.stop()
         try await transport.stop()

@@ -258,6 +258,60 @@ final class SupervisorNetworkEndpointTests: XCTestCase {
         XCTAssertEqual(MacOSNetworkProvider.channelFrequencyMHz(channelNumber: 1, band: .band6GHz), 5955)
     }
 
+    func testInvalidateCacheRefreshesWithoutReloadAndObserverLifecycle() async throws {
+        let state = LockedBox([
+            SupervisorNetworkEndpoint.Interface(
+                interface: "en1",
+                type: "wireless",
+                enabled: true,
+                connected: true,
+                primary: true,
+                mac: "11:22:33:44:55:66",
+                ipv4: .init(method: "auto", address: ["192.168.0.10/24"], nameservers: ["192.168.0.1"], gateway: "192.168.0.1", ready: true),
+                ipv6: .init(method: "disabled", address: [], nameservers: [], gateway: nil, ready: false)
+            )
+        ])
+        let endpoint = SupervisorNetworkEndpoint(
+            readVirtualNetwork: {
+                .init(interface: "vmnet", address: "192.0.2.0/24", gateway: "192.0.2.1",
+                      dns: "192.0.2.1", internetAvailable: true)
+            },
+            enumerateInterfaces: { state.value }
+        )
+
+        let first = try decodeData(await endpoint.response(to: .init(method: "GET", target: "/network/interface/en1/info", range: nil, body: Data())))
+        let firstV4 = try XCTUnwrap(first["ipv4"] as? [String: Any])
+        XCTAssertEqual(firstV4["address"] as? [String], ["192.168.0.10/24"])
+
+        // Update underlying state: cached value remains until invalidated
+        state.value = [
+            .init(
+                interface: "en1",
+                type: "wireless",
+                enabled: true,
+                connected: true,
+                primary: true,
+                mac: "11:22:33:44:55:66",
+                ipv4: .init(method: "auto", address: ["192.168.0.25/24"], nameservers: ["192.168.0.1"], gateway: "192.168.0.1", ready: true),
+                ipv6: .init(method: "disabled", address: [], nameservers: [], gateway: nil, ready: false)
+            )
+        ]
+        let stillCached = try decodeData(await endpoint.response(to: .init(method: "GET", target: "/network/interface/en1/info", range: nil, body: Data())))
+        let stillCachedV4 = try XCTUnwrap(stillCached["ipv4"] as? [String: Any])
+        XCTAssertEqual(stillCachedV4["address"] as? [String], ["192.168.0.10/24"])
+
+        // Invalidating cache triggers fresh enumeration on next read without POST /network/reload
+        await endpoint.invalidateCache()
+        let refreshed = try decodeData(await endpoint.response(to: .init(method: "GET", target: "/network/interface/en1/info", range: nil, body: Data())))
+        let refreshedV4 = try XCTUnwrap(refreshed["ipv4"] as? [String: Any])
+        XCTAssertEqual(refreshedV4["address"] as? [String], ["192.168.0.25/24"])
+
+        // Smoke test real SCDynamicStore observer start/stop lifecycle
+        let observer = try XCTUnwrap(MacOSNetworkChangeObserver {})
+        observer.stop()
+        observer.stop()
+    }
+
     func testRouterDispatchesNetworkRoutes() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("macha-net-router-\(UUID().uuidString)")
         let logsDir = dir.appendingPathComponent("logs", isDirectory: true)

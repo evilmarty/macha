@@ -30,7 +30,20 @@ mkdir -p dist/macha.app/Contents/MacOS
 mkdir -p dist/macha.app/Contents/Resources
 cp .build/release/macha dist/macha.app/Contents/MacOS/macha
 rm -rf dist/macha.app/Contents/Resources/macha_MachaCore.bundle
-cp Support/AppIcon.icns dist/macha.app/Contents/Resources/AppIcon.icns
+partial_plist=$(mktemp)
+trap 'rm -f "$partial_plist"' EXIT
+xcrun actool Support/AppIcon.icon \
+    --compile dist/macha.app/Contents/Resources \
+    --output-format human-readable-text \
+    --notices --warnings --errors \
+    --output-partial-info-plist "$partial_plist" \
+    --app-icon AppIcon \
+    --include-all-app-icons \
+    --enable-on-demand-resources NO \
+    --development-region en \
+    --target-device mac \
+    --minimum-deployment-target 26.0 \
+    --platform macosx
 cp Support/Info.plist dist/macha.app/Contents/Info.plist
 codesign --force --sign "$CODE_SIGN_IDENTITY" --entitlements Support/entitlements.plist dist/macha.app
 codesign --verify --strict dist/macha.app

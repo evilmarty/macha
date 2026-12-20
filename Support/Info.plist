@@ -6,6 +6,8 @@
     <string>macha</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>app.macha.supervisor</string>
     <key>CFBundleName</key>

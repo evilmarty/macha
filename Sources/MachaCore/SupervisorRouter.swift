@@ -196,7 +196,7 @@ struct SupervisorRouter: Sendable {
         }
         if normalizedPath.hasPrefix("/host/"), normalizedPath != "/host/info" {
             guard let host else { return .error(503, "Supervisor operation is not available") }
-            return await host.response(to: normalizedRequest)
+            return await host.response(to: normalizedRequest, version: version)
         }
         if normalizedPath.hasPrefix("/network/") {
             if let network {

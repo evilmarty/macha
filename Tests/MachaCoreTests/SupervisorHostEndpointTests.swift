@@ -99,7 +99,7 @@ final class SupervisorHostEndpointTests: XCTestCase {
         XCTAssertEqual(rebootRes.status, 400)
         let shutdownRes = await endpoint.response(to: .init(method: "POST", target: "/host/shutdown", range: nil, body: Data()))
         XCTAssertEqual(shutdownRes.status, 400)
-        let disksRes = await endpoint.response(to: .init(method: "GET", target: "/host/disks/default/usage", range: nil, body: Data()))
+        let disksRes = await endpoint.response(to: .init(method: "GET", target: "/host/disks", range: nil, body: Data()))
         XCTAssertEqual(disksRes.status, 400)
     }
 
@@ -219,6 +219,169 @@ final class SupervisorHostEndpointTests: XCTestCase {
 
         let reloadRes = await router.response(to: .init(method: "POST", target: "/host/reload", range: nil, body: Data()))
         XCTAssertEqual(reloadRes.status, 200)
+    }
+
+    func testDefaultDiskUsageBreakdownDepthSymlinksAndOrigins() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let customMedia = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: customMedia) }
+
+        let logsDir = dir.appendingPathComponent("logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let log = try SupervisorLog(directory: logsDir)
+
+        try writeFile(dir.appendingPathComponent("config/configuration.yaml"), bytes: 120)
+        try writeFile(dir.appendingPathComponent("config/nested/db.sqlite"), bytes: 380)
+        try writeFile(dir.appendingPathComponent("apps/data/core_mosquitto/data.bin"), bytes: 200)
+        try writeFile(dir.appendingPathComponent("app_configs/core_mosquitto/config.yaml"), bytes: 50)
+        try writeFile(dir.appendingPathComponent("media/ignored_default.bin"), bytes: 999)
+        try writeFile(customMedia.appendingPathComponent("clips/video.mp4"), bytes: 300)
+        try writeFile(dir.appendingPathComponent("share/shared.txt"), bytes: 40)
+        try writeFile(dir.appendingPathComponent("backups/local/snap.tar"), bytes: 150)
+        try writeFile(dir.appendingPathComponent("ssl/fullchain.pem"), bytes: 60)
+
+        // Symlink inside config must not be followed or double-counted
+        try FileManager.default.createSymbolicLink(
+            at: dir.appendingPathComponent("config/link_to_backup"),
+            withDestinationURL: dir.appendingPathComponent("backups/local/snap.tar")
+        )
+
+        let origins = SharedFolderOrigins(customPaths: [.media: customMedia.path])
+        let endpoint = SupervisorHostEndpoint(
+            logs: SupervisorLogEndpoint(log: log),
+            directory: dir,
+            sharedFolderOrigins: { origins },
+            readVolumeUsage: { _ in .init(totalBytes: 10_000, usedBytes: 4_000) }
+        )
+
+        // V1 default (max_depth=1)
+        let v1Res = await endpoint.response(to: .init(method: "GET", target: "/host/disks/default/usage", range: nil, body: Data()), version: .v1)
+        XCTAssertEqual(v1Res.status, 200)
+        let v1Data = try decodeData(v1Res)
+        XCTAssertEqual(v1Data["id"] as? String, "root")
+        XCTAssertEqual(v1Data["label"] as? String, "Root")
+        XCTAssertEqual(v1Data["total_bytes"] as? Int, 10_000)
+        XCTAssertEqual(v1Data["used_bytes"] as? Int, 4_000)
+
+        let v1Children = try XCTUnwrap(v1Data["children"] as? [[String: Any]])
+        let v1IDs = v1Children.compactMap { $0["id"] as? String }
+        XCTAssertEqual(v1IDs, ["system", "addons_data", "addons_config", "media", "share", "backup", "ssl", "homeassistant"])
+
+        var byID: [String: [String: Any]] = [:]
+        for entry in v1Children {
+            if let id = entry["id"] as? String {
+                byID[id] = entry
+            }
+        }
+        XCTAssertEqual(byID["homeassistant"]?["used_bytes"] as? Int, 500)
+        XCTAssertNil(byID["homeassistant"]?["children"])
+        XCTAssertEqual(byID["addons_data"]?["used_bytes"] as? Int, 200)
+        XCTAssertEqual(byID["addons_config"]?["used_bytes"] as? Int, 50)
+        XCTAssertEqual(byID["media"]?["used_bytes"] as? Int, 300)
+        XCTAssertEqual(byID["share"]?["used_bytes"] as? Int, 40)
+        XCTAssertEqual(byID["backup"]?["used_bytes"] as? Int, 150)
+        XCTAssertEqual(byID["ssl"]?["used_bytes"] as? Int, 60)
+        XCTAssertEqual(byID["system"]?["used_bytes"] as? Int, 4_000 - (500 + 200 + 50 + 300 + 40 + 150 + 60))
+
+        // V2 with max_depth=2
+        let v2Res = await endpoint.response(to: .init(method: "GET", target: "/host/disks/default/usage?max_depth=2", range: nil, body: Data()), version: .v2)
+        XCTAssertEqual(v2Res.status, 200)
+        let v2Data = try decodeData(v2Res)
+        let v2Children = try XCTUnwrap(v2Data["children"] as? [[String: Any]])
+        XCTAssertEqual(v2Children.compactMap { $0["id"] as? String },
+                       ["system", "apps_data", "apps_config", "media", "share", "backup", "ssl", "homeassistant"])
+        let haEntry: [String: Any] = try XCTUnwrap(v2Children.first { ($0["id"] as? String) == "homeassistant" })
+        let haSub = try XCTUnwrap(haEntry["children"] as? [[String: Any]])
+        XCTAssertEqual(haSub.count, 1)
+        XCTAssertEqual(haSub[0]["id"] as? String, "nested")
+        XCTAssertEqual(haSub[0]["used_bytes"] as? Int, 380)
+
+        // Validation errors
+        let postRes = await endpoint.response(to: .init(method: "POST", target: "/host/disks/default/usage", range: nil, body: Data()))
+        XCTAssertEqual(postRes.status, 405)
+        let zeroDepth = await endpoint.response(to: .init(method: "GET", target: "/host/disks/default/usage?max_depth=0", range: nil, body: Data()))
+        XCTAssertEqual(zeroDepth.status, 400)
+        let badDepth = await endpoint.response(to: .init(method: "GET", target: "/host/disks/default/usage?max_depth=abc", range: nil, body: Data()))
+        XCTAssertEqual(badDepth.status, 400)
+        let unknownQuery = await endpoint.response(to: .init(method: "GET", target: "/host/disks/default/usage?foo=1", range: nil, body: Data()))
+        XCTAssertEqual(unknownQuery.status, 400)
+    }
+
+    func testMountDiskUsage() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        actor FakeMountDriver: SupervisorMountDriver {
+            var mountedPaths: Set<String> = []
+            func setMounted(_ mounted: Bool, path: String) {
+                if mounted { mountedPaths.insert(path) } else { mountedPaths.remove(path) }
+            }
+            func mount(_ mount: SupervisorMount, at mountPoint: URL) async throws {
+                try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+                mountedPaths.insert(mountPoint.path)
+            }
+            func unmount(at mountPoint: URL) async throws {
+                mountedPaths.remove(mountPoint.path)
+            }
+            func isMounted(at mountPoint: URL) async -> Bool {
+                mountedPaths.contains(mountPoint.path)
+            }
+        }
+
+        let driver = FakeMountDriver()
+        let mounts = try SupervisorMountsEndpoint(directory: dir, driver: driver)
+        let createBody = try JSONSerialization.data(withJSONObject: [
+            "name": "nas_media",
+            "type": "nfs",
+            "usage": "media",
+            "server": "192.0.2.10",
+            "path": "/export/media",
+        ])
+        let created = await mounts.response(to: .init(method: "POST", target: "/mounts", range: nil, body: createBody))
+        XCTAssertEqual(created.status, 200)
+
+        let mountPoint = await mounts.mountPoint(for: "nas_media")
+        try writeFile(mountPoint.appendingPathComponent("movies/a.mkv"), bytes: 250)
+        try writeFile(mountPoint.appendingPathComponent("readme.txt"), bytes: 50)
+
+        let logsDir = dir.appendingPathComponent("logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let log = try SupervisorLog(directory: logsDir)
+        let endpoint = SupervisorHostEndpoint(
+            logs: SupervisorLogEndpoint(log: log),
+            directory: dir,
+            mounts: mounts,
+            readVolumeUsage: { _ in .init(totalBytes: 2_000, usedBytes: 300) }
+        )
+
+        // Unknown mount -> 404
+        let missing = await endpoint.response(to: .init(method: "GET", target: "/host/disks/unknown_mount/usage", range: nil, body: Data()))
+        XCTAssertEqual(missing.status, 404)
+
+        // Default max_depth=0 returns totals only
+        let totals = try decodeData(await endpoint.response(to: .init(method: "GET", target: "/host/disks/nas_media/usage", range: nil, body: Data())))
+        XCTAssertEqual(totals["id"] as? String, "nas_media")
+        XCTAssertEqual(totals["total_bytes"] as? Int, 2_000)
+        XCTAssertEqual(totals["used_bytes"] as? Int, 300)
+        XCTAssertNil(totals["children"])
+
+        // max_depth=2 returns folder + other
+        let detailed = try decodeData(await endpoint.response(to: .init(method: "GET", target: "/host/disks/nas_media/usage?max_depth=2", range: nil, body: Data())))
+        let children = try XCTUnwrap(detailed["children"] as? [[String: Any]])
+        XCTAssertEqual(children.compactMap { $0["id"] as? String }, ["movies", "other"])
+        XCTAssertEqual(children[0]["used_bytes"] as? Int, 250)
+        XCTAssertEqual(children[1]["used_bytes"] as? Int, 50)
+
+        // Unmounted -> 400
+        await driver.setMounted(false, path: mountPoint.path)
+        let unmounted = await endpoint.response(to: .init(method: "GET", target: "/host/disks/nas_media/usage", range: nil, body: Data()))
+        XCTAssertEqual(unmounted.status, 400)
+    }
+
+    private func writeFile(_ url: URL, bytes: Int) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 0x41, count: bytes).write(to: url)
     }
 
     private func makeTempDirectory() throws -> URL {

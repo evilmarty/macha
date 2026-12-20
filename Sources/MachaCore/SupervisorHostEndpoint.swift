@@ -37,6 +37,10 @@ struct SupervisorHostEndpoint: Sendable {
     static let defaultIdentifier = "macha"
 
     private let logs: SupervisorLogEndpoint
+    private let directory: URL?
+    private let sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)?
+    private let mounts: SupervisorMountsEndpoint?
+    private let readVolumeUsage: @Sendable (URL) throws -> SupervisorDiskUsage.VolumeUsage
     private let bootID: @Sendable () -> String
     private let hostname: @Sendable () -> String
     private let isPowerControlEnabled: @Sendable () async -> Bool
@@ -45,12 +49,20 @@ struct SupervisorHostEndpoint: Sendable {
 
     init(
         logs: SupervisorLogEndpoint,
+        directory: URL? = nil,
+        sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)? = nil,
+        mounts: SupervisorMountsEndpoint? = nil,
+        readVolumeUsage: @escaping @Sendable (URL) throws -> SupervisorDiskUsage.VolumeUsage = SupervisorDiskUsage.readVolumeUsage,
         bootID: @escaping @Sendable () -> String = SupervisorHostEndpoint.currentBootID,
         hostname: @escaping @Sendable () -> String = { Host.current().localizedName ?? "macha" },
         isPowerControlEnabled: @escaping @Sendable () async -> Bool = { false },
         performPowerAction: (@Sendable (HostPowerAction) async throws -> Void)? = nil
     ) {
         self.logs = logs
+        self.directory = directory
+        self.sharedFolderOrigins = sharedFolderOrigins
+        self.mounts = mounts
+        self.readVolumeUsage = readVolumeUsage
         self.bootID = bootID
         self.hostname = hostname
         self.isPowerControlEnabled = isPowerControlEnabled
@@ -120,7 +132,7 @@ struct SupervisorHostEndpoint: Sendable {
 
     private static let fallbackBootID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
 
-    func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
         guard request.upload == nil,
               let url = URLComponents(string: request.target),
               url.scheme == nil, url.host == nil,
@@ -135,6 +147,10 @@ struct SupervisorHostEndpoint: Sendable {
 
         if parts.count >= 2, parts[1] == "logs" {
             return handleLogs(parts: parts, request: request, hasQuery: url.query != nil)
+        }
+
+        if parts.count == 4, parts[1] == "disks", parts[3] == "usage" {
+            return await handleDiskUsage(disk: parts[2], queryItems: url.queryItems, request: request, version: version)
         }
 
         guard request.range == nil, url.query == nil else {
@@ -271,6 +287,162 @@ struct SupervisorHostEndpoint: Sendable {
             }
         }
         return json(["result": "ok", "data": [:] as [String: Any]])
+    }
+
+    private func handleDiskUsage(
+        disk: String,
+        queryItems: [URLQueryItem]?,
+        request: SupervisorHTTPRequest,
+        version: SupervisorAPIVersion
+    ) async -> SupervisorHTTPResponse {
+        guard request.method == "GET" else { return .error(405, "Method not allowed") }
+        guard request.range == nil, validEmptyBody(request.body) else {
+            return .error(400, "Invalid disk usage request")
+        }
+
+        if disk == "default" {
+            guard let maxDepth = parseMaxDepth(queryItems, defaultValue: 1, minimum: 1) else {
+                return .error(400, "Invalid max_depth parameter")
+            }
+            return await defaultDiskUsage(maxDepth: maxDepth, version: version)
+        }
+
+        guard let maxDepth = parseMaxDepth(queryItems, defaultValue: 0, minimum: 0) else {
+            return .error(400, "Invalid max_depth parameter")
+        }
+        return await mountDiskUsage(name: disk, maxDepth: maxDepth)
+    }
+
+    private func defaultDiskUsage(maxDepth: Int, version: SupervisorAPIVersion) async -> SupervisorHTTPResponse {
+        guard let directory else {
+            return .error(503, "Disk usage is not available")
+        }
+        let origins = await sharedFolderOrigins?() ?? .default
+        let dataID = version == .v2 ? "apps_data" : "addons_data"
+        let configID = version == .v2 ? "apps_config" : "addons_config"
+        let knownPaths: [(id: String, url: URL)] = [
+            (dataID, directory.appendingPathComponent("apps/data", isDirectory: true)),
+            (configID, origins.customURL(for: .appConfigs) ?? directory.appendingPathComponent("app_configs", isDirectory: true)),
+            ("media", origins.customURL(for: .media) ?? directory.appendingPathComponent("media", isDirectory: true)),
+            ("share", origins.customURL(for: .share) ?? directory.appendingPathComponent("share", isDirectory: true)),
+            ("backup", origins.customURL(for: .backup) ?? directory.appendingPathComponent("backups/local", isDirectory: true)),
+            ("ssl", origins.customURL(for: .ssl) ?? directory.appendingPathComponent("ssl", isDirectory: true)),
+            ("homeassistant", directory.appendingPathComponent("config", isDirectory: true)),
+        ]
+        let volumeReader = readVolumeUsage
+        let result: Result<(SupervisorDiskUsage.VolumeUsage, [SupervisorDiskUsage.DirectoryEntry], Int64), Error> =
+            await Task.detached(priority: .utility) {
+                do {
+                    let volume = try volumeReader(directory)
+                    let rootDevice = SupervisorDiskUsage.deviceID(of: directory)
+                    var entries: [SupervisorDiskUsage.DirectoryEntry] = []
+                    var sameDeviceKnownBytes: Int64 = 0
+                    for (id, url) in knownPaths {
+                        let measured = SupervisorDiskUsage.directoryStructure(at: url, maxDepth: maxDepth)
+                        entries.append(
+                            SupervisorDiskUsage.DirectoryEntry(
+                                id: id,
+                                label: id,
+                                usedBytes: measured.usedBytes,
+                                children: measured.children
+                            )
+                        )
+                        if let rootDevice, SupervisorDiskUsage.deviceID(of: url) == rootDevice {
+                            sameDeviceKnownBytes += measured.usedBytes
+                        }
+                    }
+                    let systemBytes = max(0, volume.usedBytes - sameDeviceKnownBytes)
+                    return .success((volume, entries, systemBytes))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+        switch result {
+        case .failure:
+            return .error(500, "Could not read disk usage")
+        case .success(let (volume, entries, systemBytes)):
+            let systemEntry = SupervisorDiskUsage.DirectoryEntry(
+                id: "system",
+                label: "System",
+                usedBytes: systemBytes
+            )
+            let data: [String: Any] = [
+                "id": "root",
+                "label": "Root",
+                "total_bytes": volume.totalBytes,
+                "used_bytes": volume.usedBytes,
+                "children": ([systemEntry] + entries).map { $0.json() },
+            ]
+            return json(["result": "ok", "data": data])
+        }
+    }
+
+    private func mountDiskUsage(name: String, maxDepth: Int) async -> SupervisorHTTPResponse {
+        guard let mounts, let status = await mounts.mountStatus(named: name) else {
+            return .error(404, "Mount \(name) not found")
+        }
+        guard status.mounted else {
+            return .error(400, "Mount \(name) is not mounted")
+        }
+        let mountURL = status.url
+        let volumeReader = readVolumeUsage
+        let result: Result<(SupervisorDiskUsage.VolumeUsage, [SupervisorDiskUsage.DirectoryEntry]?), Error> =
+            await Task.detached(priority: .utility) {
+                do {
+                    let volume = try volumeReader(mountURL)
+                    guard maxDepth >= 2 else {
+                        return .success((volume, nil))
+                    }
+                    let measured = SupervisorDiskUsage.directoryStructure(at: mountURL, maxDepth: maxDepth)
+                    let folderSum = measured.children.reduce(Int64(0)) { $0 + $1.usedBytes }
+                    guard folderSum <= volume.usedBytes else {
+                        return .success((volume, nil))
+                    }
+                    var children = measured.children
+                    let otherBytes = volume.usedBytes - folderSum
+                    if otherBytes > 0 {
+                        children.append(
+                            SupervisorDiskUsage.DirectoryEntry(
+                                id: "other",
+                                label: "Other",
+                                usedBytes: otherBytes
+                            )
+                        )
+                    }
+                    return .success((volume, children.isEmpty ? nil : children))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+        switch result {
+        case .failure:
+            return .error(500, "Could not read disk usage for mount \(name)")
+        case .success(let (volume, children)):
+            var data: [String: Any] = [
+                "id": name,
+                "label": name,
+                "total_bytes": volume.totalBytes,
+                "used_bytes": volume.usedBytes,
+            ]
+            if let children {
+                data["children"] = children.map { $0.json() }
+            }
+            return json(["result": "ok", "data": data])
+        }
+    }
+
+    private func parseMaxDepth(_ queryItems: [URLQueryItem]?, defaultValue: Int, minimum: Int) -> Int? {
+        guard let queryItems, !queryItems.isEmpty else { return defaultValue }
+        guard queryItems.count == 1,
+              queryItems[0].name == "max_depth",
+              let raw = queryItems[0].value,
+              let parsed = Int(raw),
+              parsed >= minimum else {
+            return nil
+        }
+        return parsed
     }
 
     private func validPowerActionBody(_ body: Data) -> Bool {

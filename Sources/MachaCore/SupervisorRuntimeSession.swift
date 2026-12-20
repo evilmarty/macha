@@ -125,15 +125,18 @@ actor SupervisorRuntimeSession {
             let resolution = SupervisorResolutionEndpoint(directory: directory)
             let security = SupervisorSecurityEndpoint(directory: directory)
             let time = SupervisorTimeEndpoint(status: status)
+            let mounts = try SupervisorMountsEndpoint(directory: directory)
             let host = SupervisorHostEndpoint(
                 logs: SupervisorLogEndpoint(log: log),
+                directory: directory,
+                sharedFolderOrigins: sharedFolderOrigins,
+                mounts: mounts,
                 isPowerControlEnabled: isHostPowerControlEnabled,
                 performPowerAction: performHostPowerAction
             )
             let network = SupervisorNetworkEndpoint(status: status)
             let hardware = SupervisorHardwareEndpoint()
             let platformPlugins = SupervisorPlatformPluginsEndpoint()
-            let mounts = try SupervisorMountsEndpoint(directory: directory)
             await storage.attachMounts(mounts)
             let service = SupervisorBackupService(
                 jobs: jobs, storage: storage, log: log, coreLog: coreLog, status: status, apps: apps, ingress: ingress,

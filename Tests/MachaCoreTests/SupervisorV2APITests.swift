@@ -66,7 +66,7 @@ final class SupervisorV2APITests: XCTestCase {
             resolution: SupervisorResolutionEndpoint(),
             security: SupervisorSecurityEndpoint(),
             time: SupervisorTimeEndpoint(status: status),
-            host: SupervisorHostEndpoint(logs: logEndpoint),
+            host: SupervisorHostEndpoint(logs: logEndpoint, directory: directory),
             network: network ?? SupervisorNetworkEndpoint(
                 readVirtualNetwork: {
                     .init(interface: "vmnet", address: "192.0.2.0/24", gateway: "192.0.2.1",
@@ -562,6 +562,28 @@ final class SupervisorV2APITests: XCTestCase {
             XCTAssertNotNil(v2Stats["cpu_system_usage"])
             XCTAssertNotNil(v2Stats["online_cpus"])
         }
+    }
+
+    func testV2HostDiskUsageTerminology() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let router = try makeRouter(directory: dir)
+
+        let v1 = try decodeData(await router.response(to: req("/host/disks/default/usage")))
+        let v1Children = try XCTUnwrap(v1["children"] as? [[String: Any]])
+        let v1IDs = v1Children.compactMap { $0["id"] as? String }
+        XCTAssertTrue(v1IDs.contains("addons_data"))
+        XCTAssertTrue(v1IDs.contains("addons_config"))
+        XCTAssertFalse(v1IDs.contains("apps_data"))
+
+        let v2 = try decodeData(await router.response(to: req("/v2/host/disks/default/usage")))
+        let v2Children = try XCTUnwrap(v2["children"] as? [[String: Any]])
+        let v2IDs = v2Children.compactMap { $0["id"] as? String }
+        XCTAssertTrue(v2IDs.contains("apps_data"))
+        XCTAssertTrue(v2IDs.contains("apps_config"))
+        XCTAssertFalse(v2IDs.contains("addons_data"))
     }
 
     func testAppGatewayV2RoutingAndAuthorization() async throws {

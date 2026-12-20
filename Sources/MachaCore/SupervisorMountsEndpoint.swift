@@ -241,6 +241,13 @@ actor SupervisorMountsEndpoint {
         mountsDirectory.appendingPathComponent(name, isDirectory: true)
     }
 
+    func mountStatus(named name: String) async -> (url: URL, mounted: Bool)? {
+        guard mounts[name] != nil else { return nil }
+        let url = mountPoint(for: name)
+        let mounted = await driver.isMounted(at: url)
+        return (url, mounted)
+    }
+
     func backupMountURL(named name: String) -> URL? {
         guard let mount = mounts[name], mount.usage == .backup,
               states[name] == .active else { return nil }

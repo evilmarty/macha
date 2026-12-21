@@ -1,3 +1,4 @@
+import Containerization
 import Foundation
 import XCTest
 @testable import MachaCore
@@ -438,5 +439,74 @@ final class SupervisorAppDefinitionTests: XCTestCase {
             config["machine"] = invalid
             XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: config))
         }
+    }
+
+    func testRealtimeDefinitionRecordAndProcessConfiguration() throws {
+        let base: [String: Any] = ["version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"]
+        let digest = "sha256:" + String(repeating: "a", count: 64)
+
+        let defaultDef = try SupervisorAppDefinition(slug: "core_rt", configuration: base)
+        XCTAssertFalse(defaultDef.realtime)
+        let defaultRecord = defaultDef.record(imageDigest: digest)
+        XCTAssertNil(defaultRecord.realtime)
+        XCTAssertFalse(defaultRecord.usesRealtime)
+
+        var defaultProcess = LinuxProcessConfiguration()
+        try SupervisorAppVMFactory.applyProcessLimitsAndCapabilities(to: &defaultProcess, for: defaultRecord)
+        XCTAssertFalse(defaultProcess.capabilities.bounding.contains(.sysNice))
+        XCTAssertFalse(defaultProcess.capabilities.effective.contains(.sysNice))
+        XCTAssertFalse(defaultProcess.capabilities.permitted.contains(.sysNice))
+        XCTAssertTrue(defaultProcess.rlimits.isEmpty)
+
+        var rtConfig = base
+        rtConfig["realtime"] = true
+        let rtDef = try SupervisorAppDefinition(slug: "core_rt", configuration: rtConfig)
+        XCTAssertTrue(rtDef.realtime)
+        XCTAssertTrue(rtDef.degradedCapabilities.isEmpty)
+        let rtRecord = rtDef.record(imageDigest: digest)
+        XCTAssertEqual(rtRecord.realtime, true)
+        XCTAssertTrue(rtRecord.usesRealtime)
+        XCTAssertEqual(try PropertyListDecoder().decode(SupervisorAppRecord.self,
+                                                        from: PropertyListEncoder().encode(rtRecord)), rtRecord)
+
+        // Legacy records without a `realtime` key decode as false.
+        var legacyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(rtRecord)) as? [String: Any])
+        legacyJSON.removeValue(forKey: "realtime")
+        let legacyDecoded = try JSONDecoder().decode(SupervisorAppRecord.self,
+                                                     from: JSONSerialization.data(withJSONObject: legacyJSON))
+        XCTAssertFalse(legacyDecoded.usesRealtime)
+
+        var rtProcess = LinuxProcessConfiguration()
+        try SupervisorAppVMFactory.applyProcessLimitsAndCapabilities(to: &rtProcess, for: rtRecord)
+        XCTAssertTrue(rtProcess.capabilities.bounding.contains(.sysNice))
+        XCTAssertTrue(rtProcess.capabilities.effective.contains(.sysNice))
+        XCTAssertTrue(rtProcess.capabilities.permitted.contains(.sysNice))
+        XCTAssertEqual(rtProcess.rlimits, [
+            LinuxRLimit(kind: .realtimePriority, hard: 99, soft: 90),
+            LinuxRLimit(kind: .lockedMemory, hard: 128 * 1024 * 1024, soft: 128 * 1024 * 1024)
+        ])
+
+        // Explicit ulimits override realtime defaults without duplicating kinds.
+        var overrideConfig = rtConfig
+        overrideConfig["ulimits"] = [
+            "rtprio": ["soft": 50, "hard": 80],
+            "rttime": 200_000,
+            "nofile": 4096
+        ]
+        let overrideRecord = try SupervisorAppDefinition(slug: "core_rt", configuration: overrideConfig)
+            .record(imageDigest: digest)
+        var overrideProcess = LinuxProcessConfiguration()
+        try SupervisorAppVMFactory.applyProcessLimitsAndCapabilities(to: &overrideProcess, for: overrideRecord)
+        XCTAssertEqual(overrideProcess.rlimits, [
+            LinuxRLimit(kind: .lockedMemory, hard: 128 * 1024 * 1024, soft: 128 * 1024 * 1024),
+            LinuxRLimit(kind: .openFiles, hard: 4096, soft: 4096),
+            LinuxRLimit(kind: .realtimePriority, hard: 80, soft: 50),
+            LinuxRLimit(kind: .realtimeTimeout, hard: 200_000, soft: 200_000)
+        ])
+
+        // Non-boolean realtime values are rejected.
+        var badConfig = base
+        badConfig["realtime"] = "yes"
+        XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_rt", configuration: badConfig))
     }
 }

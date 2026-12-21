@@ -378,6 +378,7 @@ actor SupervisorAppRuntime {
             ports: definition.ports, ingress: newIngress, useInit: definition.useInit,
             tmpfs: definition.tmpfs, stdin: definition.stdin,
             ulimits: definition.ulimits, journald: definition.journald,
+            realtime: definition.realtime ? true : nil,
             uart: definition.uart ? true : nil,
             audio: definition.audio ? true : nil,
             audioInput: definition.audio ? original.audioInput : nil,

@@ -192,6 +192,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     let stdin: Bool
     let ulimits: [SupervisorAppUlimit]
     let journald: Bool
+    let realtime: Bool?
     let uart: Bool?
     let audio: Bool?
     var audioInput: String?
@@ -208,6 +209,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     var state: State
 
     var usesAuthAPI: Bool { authAPI ?? false }
+    var usesRealtime: Bool { realtime ?? false }
     var usesUART: Bool { uart ?? false }
     var usesAudio: Bool { audio ?? false }
     var declaredServices: [SupervisorAppServiceAccess] { services ?? [] }
@@ -222,7 +224,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
          ingress: SupervisorAppIngress? = nil,
          useInit: Bool = true, tmpfs: Bool = false, stdin: Bool = false,
          ulimits: [SupervisorAppUlimit] = [], journald: Bool = false,
-         uart: Bool? = nil, audio: Bool? = nil,
+         realtime: Bool? = nil, uart: Bool? = nil, audio: Bool? = nil,
          audioInput: String? = nil, audioOutput: String? = nil,
          mappings: [SupervisorAppMapping]? = nil,
          boot: SupervisorAppBoot = .manual, bootConfig: SupervisorAppBootConfig = .auto,
@@ -249,6 +251,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
         self.stdin = stdin
         self.ulimits = ulimits
         self.journald = journald
+        self.realtime = realtime
         self.uart = uart
         self.audio = audio
         self.audioInput = audioInput

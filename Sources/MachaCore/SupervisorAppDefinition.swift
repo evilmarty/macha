@@ -34,6 +34,7 @@ struct SupervisorAppDefinition: Sendable {
     let stdin: Bool
     let ulimits: [SupervisorAppUlimit]
     let journald: Bool
+    let realtime: Bool
     let uart: Bool
     let audio: Bool
     let degradedCapabilities: [String]
@@ -87,7 +88,7 @@ struct SupervisorAppDefinition: Sendable {
         }
         for field in ["host_network", "host_pid", "host_ipc", "host_uts", "full_access",
                       "docker_api", "video", "gpio",
-                      "devicetree", "kernel_modules", "realtime", "udev"] {
+                      "devicetree", "kernel_modules", "udev"] {
             if try Self.boolean(field, in: configuration, default: false) {
                 throw SupervisorAppDefinitionError.unsupported(field)
             }
@@ -366,6 +367,7 @@ struct SupervisorAppDefinition: Sendable {
         stdin = try Self.boolean("stdin", in: configuration, default: false)
         self.ulimits = ulimits
         journald = try Self.boolean("journald", in: configuration, default: false)
+        realtime = try Self.boolean("realtime", in: configuration, default: false)
         let manifestUART = try Self.boolean("uart", in: configuration, default: false)
         uart = manifestUART || usb || declaresSerialDevices
         audio = try Self.boolean("audio", in: configuration, default: false)
@@ -402,7 +404,8 @@ struct SupervisorAppDefinition: Sendable {
                                    discovery: discovery.isEmpty ? nil : discovery,
                                    environment: environment, ports: ports, ingress: resolvedIngress,
                                    useInit: useInit, tmpfs: tmpfs, stdin: stdin, ulimits: ulimits,
-                                   journald: journald, uart: uart ? true : nil,
+                                   journald: journald, realtime: realtime ? true : nil,
+                                   uart: uart ? true : nil,
                                    audio: audio ? true : nil, mappings: mappings,
                                    boot: bootConfig == .auto ? .auto : .manual,
                                    bootConfig: bootConfig,

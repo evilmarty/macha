@@ -82,6 +82,39 @@ struct SupervisorAppVMFactory: Sendable {
         return image.digest
     }
 
+    static let realtimeDefaultRlimits: [SupervisorAppUlimit] = [
+        SupervisorAppUlimit(name: "RLIMIT_RTPRIO", soft: 90, hard: 99),
+        SupervisorAppUlimit(name: "RLIMIT_MEMLOCK", soft: 128 * 1024 * 1024, hard: 128 * 1024 * 1024)
+    ]
+
+    static func applyProcessLimitsAndCapabilities(
+        to process: inout LinuxProcessConfiguration,
+        for record: SupervisorAppRecord
+    ) throws {
+        if record.usesRealtime {
+            if !process.capabilities.bounding.contains(.sysNice) {
+                process.capabilities.bounding.append(.sysNice)
+            }
+            if !process.capabilities.effective.contains(.sysNice) {
+                process.capabilities.effective.append(.sysNice)
+            }
+            if !process.capabilities.permitted.contains(.sysNice) {
+                process.capabilities.permitted.append(.sysNice)
+            }
+        }
+        var effectiveLimits: [SupervisorAppUlimit] = []
+        if record.usesRealtime {
+            let explicitNames = Set(record.ulimits.map(\.name))
+            effectiveLimits.append(contentsOf: realtimeDefaultRlimits.filter { !explicitNames.contains($0.name) })
+        }
+        effectiveLimits.append(contentsOf: record.ulimits)
+        if !effectiveLimits.isEmpty {
+            process.rlimits = try effectiveLimits.map { limit in
+                LinuxRLimit(kind: try LinuxRLimit.Kind(limit.name), hard: limit.hard, soft: limit.soft)
+            }
+        }
+    }
+
     func launch(_ record: SupervisorAppRecord, data: URL) async throws -> any SupervisorAppGuest {
         let guest = SupervisorAppVM()
         do {
@@ -259,11 +292,7 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             stdinStream = stream
             process.stdin = stream
         }
-        if !record.ulimits.isEmpty {
-            process.rlimits = try record.ulimits.map { limit in
-                LinuxRLimit(kind: try LinuxRLimit.Kind(limit.name), hard: limit.hard, soft: limit.soft)
-            }
-        }
+        try SupervisorAppVMFactory.applyProcessLimitsAndCapabilities(to: &process, for: record)
         var config = LinuxContainer.Configuration()
         config.process = process
         config.useInit = record.useInit

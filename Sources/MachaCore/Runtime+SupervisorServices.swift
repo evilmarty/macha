@@ -121,8 +121,29 @@ extension MachaRuntime {
         reportEvent?(.coreRestartRequired(required))
     }
 
+    static func backupActivity(for job: SupervisorJob?, progress: Double?) -> CoreBackupActivity? {
+        guard let job, job.state == .running else { return nil }
+        switch job.kind {
+        case .backup:
+            return .backingUp(progress)
+        case .restore:
+            return .restoring(progress)
+        case .coreUpdate where job.stage == "backup":
+            return .backingUp(progress)
+        default:
+            return nil
+        }
+    }
+
     func reportJobProgress(_ job: SupervisorJob?) {
-        guard let job, job.state == .running, let progress = job.progress else {
+        guard let job, job.state == .running else {
+            reportEvent?(.coreBackupActivity(nil))
+            reportEvent?(.operationProgress([]))
+            return
+        }
+        let fraction = job.progress.map { Double(min(max($0, 0), 100)) / 100.0 }
+        reportEvent?(.coreBackupActivity(Self.backupActivity(for: job, progress: fraction)))
+        guard let fraction else {
             reportEvent?(.operationProgress([]))
             return
         }
@@ -130,7 +151,7 @@ extension MachaRuntime {
             reportEvent?(.operationProgress([]))
             return
         }
-        reportEvent?(.operationProgress([Double(min(max(progress, 0), 100)) / 100.0]))
+        reportEvent?(.operationProgress([fraction]))
     }
 
 }

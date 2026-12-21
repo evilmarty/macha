@@ -201,6 +201,7 @@ actor SupervisorJobs {
         try save(job, recovering: false)
         jobs[job.id] = job
         activeID = job.id
+        onProgressChange(job)
         report("Supervisor job \(job.id.uuidString.lowercased()) \(kind.rawValue) started.")
         return job
     }
@@ -342,6 +343,7 @@ actor SupervisorJobs {
             throw SupervisorJobError.invalidTransition
         }
         recoveryRequired = true
+        onProgressChange(nil)
         report("Supervisor job \(id.uuidString.lowercased()) requires recovery.")
     }
 
@@ -394,6 +396,7 @@ actor SupervisorJobs {
             throw SupervisorJobError.invalidTransition
         }
         recoveryRequired = true
+        onProgressChange(nil)
     }
 
     func completeRestoreFinalization(_ id: UUID) throws {

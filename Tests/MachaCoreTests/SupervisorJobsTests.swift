@@ -64,10 +64,10 @@ final class SupervisorJobsTests: XCTestCase {
     func testProgressUpdatesNotifyObserverAndClearOnCompletion() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let events = OSAllocatedUnfairLock<[(Int?, String?)]>(initialState: [])
+        let events = OSAllocatedUnfairLock<[(SupervisorJob.Kind?, Int?, String?)]>(initialState: [])
         let jobs = try SupervisorJobs(directory: directory, onProgressChange: { job in
             events.withLock {
-                $0.append((job?.progress, job?.stage))
+                $0.append((job?.kind, job?.progress, job?.stage))
             }
         })
         let job = try await jobs.start(.backup)
@@ -77,13 +77,19 @@ final class SupervisorJobsTests: XCTestCase {
         _ = try await jobs.succeed(job.id, reference: "12345678")
 
         let recorded = events.withLock { $0 }
-        XCTAssertEqual(recorded.count, 3)
-        XCTAssertEqual(recorded[0].0, 40)
-        XCTAssertEqual(recorded[0].1, "archiving")
-        XCTAssertEqual(recorded[1].0, 85)
-        XCTAssertEqual(recorded[1].1, "copying")
-        XCTAssertNil(recorded[2].0)
-        XCTAssertNil(recorded[2].1)
+        XCTAssertEqual(recorded.count, 4)
+        XCTAssertEqual(recorded[0].0, .backup)
+        XCTAssertNil(recorded[0].1)
+        XCTAssertNil(recorded[0].2)
+        XCTAssertEqual(recorded[1].0, .backup)
+        XCTAssertEqual(recorded[1].1, 40)
+        XCTAssertEqual(recorded[1].2, "archiving")
+        XCTAssertEqual(recorded[2].0, .backup)
+        XCTAssertEqual(recorded[2].1, 85)
+        XCTAssertEqual(recorded[2].2, "copying")
+        XCTAssertNil(recorded[3].0)
+        XCTAssertNil(recorded[3].1)
+        XCTAssertNil(recorded[3].2)
     }
 
     func testInterruptedJobBlocksUntilExplicitRecovery() async throws {

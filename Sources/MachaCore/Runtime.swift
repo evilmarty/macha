@@ -12,6 +12,7 @@ public enum RuntimeEvent: Sendable {
     case installedApps([InstalledApp])
     case coreUpdateAvailable(String?)
     case coreRestartRequired(Bool)
+    case coreBackupActivity(CoreBackupActivity?)
     case failed(String)
     case discoveryWarning(String)
     case bluetoothProxyStatus(BluetoothProxyStatus)

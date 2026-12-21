@@ -1,6 +1,7 @@
 import CoreFoundation
 import Darwin
 import Foundation
+import IOKit
 
 actor SupervisorStatusEndpoint {
     struct Facts: Sendable {
@@ -18,6 +19,7 @@ actor SupervisorStatusEndpoint {
         let operatingSystem: String
         let osVersionLatest: String?
         let osUpdateAvailable: Bool
+        let board: String?
         let architecture: String
         let port: Int
         let ssl: Bool
@@ -38,6 +40,7 @@ actor SupervisorStatusEndpoint {
              guestAddress: String, gateway: String, subnet: String,
              hostname: String, operatingSystem: String,
              osVersionLatest: String? = nil, osUpdateAvailable: Bool? = nil,
+             board: String? = nil,
              architecture: String,
              port: Int, ssl: Bool, diskFree: Double, diskTotal: Double,
              diskUsed: Double, healthy: Bool, internetAvailable: Bool,
@@ -64,6 +67,7 @@ actor SupervisorStatusEndpoint {
             self.osUpdateAvailable = osUpdateAvailable ?? (osVersionLatest.map {
                 MacOSVersion.isNewer($0, than: operatingSystem)
             } ?? false)
+            self.board = board
             self.architecture = architecture
             self.port = port
             self.ssl = ssl
@@ -381,7 +385,7 @@ actor SupervisorStatusEndpoint {
                     "version_latest": facts.osVersionLatest as Any? ?? null,
                     "version_pending": null,
                     "update_available": facts.osUpdateAvailable,
-                    "board": null, "boot": null, "data_disk": null,
+                    "board": facts.board as Any? ?? null, "boot": null, "data_disk": null,
                     "boot_slots": [String: String]()
                 ]
             case "/host/info":
@@ -811,6 +815,46 @@ actor SupervisorStatusEndpoint {
             return "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
         }
         return "macOS \(version.majorVersion).\(version.minorVersion)"
+    }
+
+    static func hostBoardString() -> String? {
+        let entry = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/product")
+        if entry != IO_OBJECT_NULL {
+            defer { IOObjectRelease(entry) }
+            let raw = IORegistryEntryCreateCFProperty(
+                entry,
+                "product-name" as CFString,
+                kCFAllocatorDefault,
+                0
+            )?.takeRetainedValue()
+            if let productName = decodeIORegistryString(raw) {
+                return productName
+            }
+        }
+        return sysctlString("hw.model")
+    }
+
+    static func decodeIORegistryString(_ value: Any?) -> String? {
+        if let string = value as? String {
+            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        if let data = value as? Data {
+            let bytes = data.prefix { $0 != 0 }
+            guard let string = String(data: bytes, encoding: .utf8) else { return nil }
+            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        return nil
+    }
+
+    private static func sysctlString(_ name: String) -> String? {
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 1 else { return nil }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return nil }
+        let value = String(cString: buffer).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 
     private static func success(_ data: [String: Any]) throws -> SupervisorHTTPResponse {

@@ -25,6 +25,7 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         let os = try await data(endpoint, "/os/info")
         XCTAssertEqual(os["version"] as? String, "macOS 26.2")
         XCTAssertEqual(os["update_available"] as? Bool, false)
+        XCTAssertTrue(os["board"] is NSNull)
         XCTAssertEqual(
             SupervisorStatusEndpoint.hostOperatingSystemString(.init(majorVersion: 26, minorVersion: 2, patchVersion: 0)),
             "macOS 26.2"
@@ -33,6 +34,31 @@ final class SupervisorStatusEndpointTests: XCTestCase {
             SupervisorStatusEndpoint.hostOperatingSystemString(.init(majorVersion: 15, minorVersion: 3, patchVersion: 1)),
             "macOS 15.3.1"
         )
+        XCTAssertEqual(
+            SupervisorStatusEndpoint.decodeIORegistryString(Data("Mac mini (2024)\0".utf8)),
+            "Mac mini (2024)"
+        )
+        XCTAssertEqual(
+            SupervisorStatusEndpoint.decodeIORegistryString("MacBook Pro"),
+            "MacBook Pro"
+        )
+        XCTAssertNil(SupervisorStatusEndpoint.decodeIORegistryString(Data("\0".utf8)))
+        XCTAssertNil(SupervisorStatusEndpoint.decodeIORegistryString(nil))
+        XCTAssertFalse((SupervisorStatusEndpoint.hostBoardString() ?? "").isEmpty)
+    }
+
+    func testStatusReportsBoardInOSInfo() async throws {
+        let factsWithBoard = SupervisorStatusEndpoint.Facts(
+            supervisorVersion: "0.1.0", coreVersion: "2026.12.2", image: "example/core",
+            guestAddress: "192.0.2.2", gateway: "192.0.2.1", subnet: "192.0.2.0/24",
+            hostname: "test-host", operatingSystem: "macOS 26.2",
+            board: "Mac mini (2024)", architecture: "aarch64",
+            port: 9999, ssl: false, diskFree: 10, diskTotal: 100, diskUsed: 90,
+            healthy: true, internetAvailable: true
+        )
+        let endpoint = SupervisorStatusEndpoint(timezone: "UTC") { factsWithBoard }
+        let os = try await data(endpoint, "/os/info")
+        XCTAssertEqual(os["board"] as? String, "Mac mini (2024)")
     }
 
     func testStatusReportsHostPowerFeaturesWhenEnabled() async throws {

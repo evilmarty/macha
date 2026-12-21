@@ -23,6 +23,7 @@ extension MachaRuntime {
                      hostname: Host.current().localizedName ?? "macha",
                      operatingSystem: SupervisorStatusEndpoint.hostOperatingSystemString(),
                      osVersionLatest: latestOSVersion,
+                     board: SupervisorStatusEndpoint.hostBoardString(),
                      architecture: "aarch64", port: 8123, ssl: false, diskFree: free / gib,
                      diskTotal: total / gib, diskUsed: (total - free) / gib,
                      healthy: cleanupFailure == nil, internetAvailable: internet,

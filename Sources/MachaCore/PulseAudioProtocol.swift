@@ -630,8 +630,8 @@ enum PulseAudioPCMConverter {
             guard sampleCount > 0 else { return Data() }
             var out = Data(count: sampleCount * 4)
             let scale: Float = clampedGain / 128.0
-            input.withUnsafeBytes { src in
-                out.withUnsafeMutableBytes { dst in
+            input.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+                out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
                     for i in 0..<sampleCount {
                         let sample = Int(src[i]) - 128
                         let value = Float(sample) * scale
@@ -646,8 +646,8 @@ enum PulseAudioPCMConverter {
             guard sampleCount > 0 else { return Data() }
             var out = Data(count: sampleCount * 4)
             let scale: Float = clampedGain / 8388608.0
-            input.withUnsafeBytes { src in
-                out.withUnsafeMutableBytes { dst in
+            input.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+                out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
                     for i in 0..<sampleCount {
                         let b0 = Int32(src[i * 3])
                         let b1 = Int32(src[i * 3 + 1]) << 8
@@ -664,8 +664,8 @@ enum PulseAudioPCMConverter {
             guard sampleCount > 0 else { return Data() }
             var out = Data(count: sampleCount * 4)
             let scale: Float = clampedGain / 8388608.0
-            input.withUnsafeBytes { src in
-                out.withUnsafeMutableBytes { dst in
+            input.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+                out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
                     for i in 0..<sampleCount {
                         let b0 = Int32(Int8(bitPattern: src[i * 3])) << 16
                         let b1 = Int32(src[i * 3 + 1]) << 8
@@ -794,8 +794,8 @@ enum PulseAudioPCMConverter {
 
         case .u8:
             var out = Data(count: sampleCount)
-            input.withUnsafeBytes { src in
-                out.withUnsafeMutableBytes { dst in
+            input.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+                out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
                     for i in 0..<sampleCount {
                         let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
                         let clamped = max(-1.0, min(1.0, Float(bitPattern: bits)))
@@ -808,8 +808,8 @@ enum PulseAudioPCMConverter {
 
         case .s24le:
             var out = Data(count: sampleCount * 3)
-            input.withUnsafeBytes { src in
-                out.withUnsafeMutableBytes { dst in
+            input.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+                out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
                     for i in 0..<sampleCount {
                         let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
                         let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))
@@ -824,8 +824,8 @@ enum PulseAudioPCMConverter {
 
         case .s24be:
             var out = Data(count: sampleCount * 3)
-            input.withUnsafeBytes { src in
-                out.withUnsafeMutableBytes { dst in
+            input.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+                out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
                     for i in 0..<sampleCount {
                         let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
                         let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))

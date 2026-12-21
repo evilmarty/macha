@@ -33,10 +33,10 @@ macHA runs Home Assistant Core and each app in lightweight, isolated Linux virtu
 
 ## Download & Install
 
-Pre-built releases are published on the [GitHub Releases](https://github.com/evilmarty/macha/releases/latest) page as `macHA-<version>.zip`:
+Pre-built releases are published on the [GitHub Releases](https://github.com/evilmarty/macha/releases/latest) page as `macHA-<version>.dmg` and `macHA-<version>.zip`:
 
-1. Download the latest `macHA-<version>.zip` archive from [GitHub Releases](https://github.com/evilmarty/macha/releases/latest).
-2. Unzip the archive and move `macHA.app` into `/Applications` (required for automatic in-app updates).
+1. Download the latest `macHA-<version>.dmg` (or `macHA-<version>.zip`) from [GitHub Releases](https://github.com/evilmarty/macha/releases/latest).
+2. Open the disk image and drag `macHA.app` into `/Applications` (or unzip the archive and move `macHA.app` into `/Applications`; installing in `/Applications` is required for automatic in-app updates).
 3. Because pre-built releases are ad-hoc signed rather than notarized with an Apple Developer ID, macOS Gatekeeper may block the first launch. Clear the quarantine attribute or allow it in **System Settings > Privacy & Security**, then open the app:
 
 ```sh

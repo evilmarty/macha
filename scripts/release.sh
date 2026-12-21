@@ -24,6 +24,11 @@ if [ ! -x /usr/libexec/PlistBuddy ]; then
     exit 1
 fi
 
+if ! command -v diskutil >/dev/null 2>&1; then
+    echo "Error: diskutil is required but not installed." >&2
+    exit 1
+fi
+
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$info_plist" 2>/dev/null || true)
 case "$version" in
     ''|*[[:space:]]*)
@@ -48,15 +53,26 @@ case "$release_err" in
 esac
 
 archive_path="dist/macHA-${version}.zip"
-rm -rf dist/macHA.app "$archive_path"
+dmg_path="dist/macHA-${version}.dmg"
+rm -rf dist/macHA.app "$archive_path" "$dmg_path"
 
 CODE_SIGN_IDENTITY="${CODE_SIGN_IDENTITY:--}" sh scripts/build-app.sh
 
 ditto -c -k --sequesterRsrc --keepParent dist/macHA.app "$archive_path"
 
-gh release create "$tag" "$archive_path" \
+dmg_staging=$(mktemp -d)
+trap 'rm -rf "$dmg_staging"' EXIT
+ditto dist/macHA.app "$dmg_staging/macHA.app"
+ln -s /Applications "$dmg_staging/Applications"
+diskutil image create from \
+    --volumeName "macHA ${version}" \
+    --format UDZO \
+    "$dmg_staging" \
+    "$dmg_path"
+
+gh release create "$tag" "$archive_path" "$dmg_path" \
     --title "macHA ${version}" \
     --generate-notes \
     "$@"
 
-echo "Published GitHub release $tag with $archive_path"
+echo "Published GitHub release $tag with $archive_path and $dmg_path"

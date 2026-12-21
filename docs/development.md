@@ -26,7 +26,7 @@ CODE_SIGN_IDENTITY="Apple Development: ..." sh scripts/build-app.sh
 
 ## Creating a GitHub Release
 
-Use `scripts/release.sh` to build `dist/macHA.app` (defaulting to ad-hoc signing `CODE_SIGN_IDENTITY="-"` unless overridden), package it as `dist/macHA-<version>.zip`, and publish a GitHub release tagged `v<version>` using `CFBundleShortVersionString` from `Support/Info.plist`:
+Use `scripts/release.sh` to build `dist/macHA.app` (defaulting to ad-hoc signing `CODE_SIGN_IDENTITY="-"` unless overridden), package it as `dist/macHA-<version>.zip` and `dist/macHA-<version>.dmg`, and publish a GitHub release tagged `v<version>` using `CFBundleShortVersionString` from `Support/Info.plist`:
 
 ```sh
 sh scripts/release.sh

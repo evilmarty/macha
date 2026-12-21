@@ -1779,27 +1779,26 @@ actor SupervisorAppsEndpoint {
     }
 
     private static func runGit(_ arguments: [String]) async throws {
-        let success = await Task.detached(priority: .utility) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            process.arguments = arguments
-            var environment = ProcessInfo.processInfo.environment
-            environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
-            environment["GIT_TERMINAL_PROMPT"] = "0"
-            environment["GIT_CONFIG_NOSYSTEM"] = "1"
-            environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
-            process.environment = environment
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            do {
-                try process.run()
-                process.waitUntilExit()
-                return process.terminationStatus == 0
-            } catch {
-                return false
-            }
-        }.value
-        guard success else { throw SupervisorAppsError.repositoryUnavailable }
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        environment["GIT_CONFIG_NOSYSTEM"] = "1"
+        environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        let result: SubprocessResult
+        do {
+            result = try await SubprocessRunner.run(
+                executable: "/usr/bin/git",
+                arguments: arguments,
+                environment: environment,
+                standardOutput: .discard,
+                standardError: .discard
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw SupervisorAppsError.repositoryUnavailable
+        }
+        guard result.exitCode == 0 else { throw SupervisorAppsError.repositoryUnavailable }
     }
 
     private static func parseRepositorySource(_ source: String) throws -> (url: String, branch: String?) {

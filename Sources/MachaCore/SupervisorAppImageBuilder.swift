@@ -255,24 +255,13 @@ enum SupervisorAppImageBuilder {
     }
 
     static func defaultRunCommand(_ executable: String, _ arguments: [String], _ currentDirectory: URL?) async throws -> (exitCode: Int32, stderr: String) {
-        try await withCheckedThrowingContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executable)
-            process.arguments = arguments
-            process.currentDirectoryURL = currentDirectory
-            let stderrPipe = Pipe()
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = stderrPipe
-            process.terminationHandler = { proc in
-                let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                let stderr = String(decoding: data, as: UTF8.self)
-                continuation.resume(returning: (proc.terminationStatus, stderr))
-            }
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(throwing: error)
-            }
-        }
+        let result = try await SubprocessRunner.run(
+            executable: executable,
+            arguments: arguments,
+            currentDirectory: currentDirectory,
+            standardOutput: .discard,
+            standardError: .capture()
+        )
+        return (result.exitCode, result.stderrString)
     }
 }

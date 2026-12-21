@@ -205,30 +205,24 @@ struct SystemSupervisorMountDriver: SupervisorMountDriver {
     }
 
     private func runProcess(executable: String, arguments: [String]) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executable)
-            process.arguments = arguments
-            let stderr = Pipe()
-            process.standardError = stderr
-            process.standardOutput = FileHandle.nullDevice
-            process.terminationHandler = { proc in
-                if proc.terminationStatus == 0 {
-                    continuation.resume()
-                } else {
-                    let data = stderr.fileHandleForReading.readDataToEndOfFile()
-                    let message = String(decoding: data, as: UTF8.self)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    continuation.resume(throwing: SupervisorMountsError.mountFailed(
-                        message.isEmpty ? "\(executable) exited with status \(proc.terminationStatus)" : message
-                    ))
-                }
-            }
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(throwing: SupervisorMountsError.mountFailed(error.localizedDescription))
-            }
+        let result: SubprocessResult
+        do {
+            result = try await SubprocessRunner.run(
+                executable: executable,
+                arguments: arguments,
+                standardOutput: .discard,
+                standardError: .capture()
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw SupervisorMountsError.mountFailed(error.localizedDescription)
+        }
+        guard result.exitCode == 0 else {
+            let message = result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw SupervisorMountsError.mountFailed(
+                message.isEmpty ? "\(executable) exited with status \(result.exitCode)" : message
+            )
         }
     }
 }

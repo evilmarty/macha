@@ -180,80 +180,21 @@ actor MacOSUpdateChecker {
     }
 
     private static func defaultRun(arguments: [String]) async throws -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/softwareupdate")
-        process.arguments = arguments
-        let stdout = Pipe()
-        let stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
-        process.standardInput = FileHandle.nullDevice
-
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let state = ContinuationState(continuation: continuation)
-
-                let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-                timer.schedule(deadline: .now() + .seconds(Int(defaultTimeoutSeconds)))
-                timer.setEventHandler {
-                    if process.isRunning {
-                        process.terminate()
-                    }
-                    state.resume(throwing: MacOSUpdateCheckerError.timedOut)
-                }
-
-                process.terminationHandler = { terminated in
-                    timer.cancel()
-                    let outData = stdout.fileHandleForReading.readDataToEndOfFile()
-                    let errData = stderr.fileHandleForReading.readDataToEndOfFile()
-                    guard terminated.terminationStatus == 0 else {
-                        state.resume(throwing: MacOSUpdateCheckerError.commandFailed(terminated.terminationStatus))
-                        return
-                    }
-                    let outString = String(data: outData, encoding: .utf8) ?? ""
-                    let errString = String(data: errData, encoding: .utf8) ?? ""
-                    state.resume(returning: outString.isEmpty ? errString : outString)
-                }
-
-                do {
-                    try process.run()
-                    timer.resume()
-                } catch {
-                    timer.cancel()
-                    state.resume(throwing: error)
-                }
+        do {
+            let result = try await SubprocessRunner.run(
+                executable: "/usr/sbin/softwareupdate",
+                arguments: arguments,
+                standardOutput: .capture(),
+                standardError: .capture(),
+                timeout: .seconds(Int64(defaultTimeoutSeconds))
+            )
+            guard result.exitCode == 0 else {
+                throw MacOSUpdateCheckerError.commandFailed(result.exitCode)
             }
-        } onCancel: {
-            if process.isRunning {
-                process.terminate()
-            }
+            let outString = result.stdoutString
+            return outString.isEmpty ? result.stderrString : outString
+        } catch is SubprocessError {
+            throw MacOSUpdateCheckerError.timedOut
         }
-    }
-}
-
-private final class ContinuationState: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<String, Error>?
-
-    init(continuation: CheckedContinuation<String, Error>) {
-        self.continuation = continuation
-    }
-
-    func resume(returning value: String) {
-        let cont = take()
-        cont?.resume(returning: value)
-    }
-
-    func resume(throwing error: Error) {
-        let cont = take()
-        cont?.resume(throwing: error)
-    }
-
-    private func take() -> CheckedContinuation<String, Error>? {
-        lock.lock()
-        defer { lock.unlock() }
-        let cont = continuation
-        continuation = nil
-        return cont
     }
 }

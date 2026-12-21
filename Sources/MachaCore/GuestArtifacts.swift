@@ -50,14 +50,20 @@ enum GuestArtifacts {
             throw CocoaError(.fileWriteUnknown)
         }
         let output = try FileHandle(forWritingTo: temporary)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-        process.arguments = ["-xOf", archive.path, kernelMember]
-        process.standardOutput = output
-        try process.run()
-        process.waitUntilExit()
+        let result: SubprocessResult
+        do {
+            result = try await SubprocessRunner.run(
+                executable: "/usr/bin/tar",
+                arguments: ["-xOf", archive.path, kernelMember],
+                standardOutput: .fileHandle(output),
+                standardError: .discard
+            )
+        } catch {
+            try? output.close()
+            throw error
+        }
         try output.close()
-        guard process.terminationStatus == 0 else { throw ArtifactError.extraction(process.terminationStatus) }
+        guard result.exitCode == 0 else { throw ArtifactError.extraction(result.exitCode) }
         let attrs = try FileManager.default.attributesOfItem(atPath: temporary.path)
         guard (attrs[.size] as? NSNumber)?.intValue ?? 0 > 0 else { throw ArtifactError.invalidKernel }
         try Task.checkCancellation()

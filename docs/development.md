@@ -24,6 +24,16 @@ CODE_SIGN_IDENTITY="Apple Development: ..." sh scripts/build-app.sh
 
 `scripts/build-app.sh` verifies the bundle with `codesign --verify --strict dist/macHA.app`.
 
+## Creating a GitHub Release
+
+Use `scripts/release.sh` to build `dist/macHA.app`, package it as `dist/macHA-<version>.zip`, and publish a GitHub release tagged `v<version>` using `CFBundleShortVersionString` from `Support/Info.plist`:
+
+```sh
+sh scripts/release.sh
+```
+
+The script aborts before building if a GitHub release for that version already exists. Additional flags (such as `--draft` or `--prerelease`) are forwarded to `gh release create`.
+
 ## Running Tests
 
 Run the full Swift unit test suite:

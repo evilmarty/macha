@@ -4,19 +4,48 @@ import XCTest
 
 final class SupervisorHardwareEndpointTests: XCTestCase {
     func testHardwareInfoAndAudio() async throws {
-        let endpoint = SupervisorHardwareEndpoint(enumerateDevices: {
-            [
-                .init(
-                    name: "cu.usbserial-1410",
-                    sysfs: "/dev/cu.usbserial-1410",
-                    devPath: "/dev/cu.usbserial-1410",
-                    subsystem: "tty",
-                    byID: nil,
-                    attributes: [:],
-                    children: []
-                )
-            ]
-        })
+        let endpoint = SupervisorHardwareEndpoint(
+            enumerateDevices: {
+                [
+                    .init(
+                        name: "cu.usbserial-1410",
+                        sysfs: "/dev/cu.usbserial-1410",
+                        devPath: "/dev/cu.usbserial-1410",
+                        subsystem: "tty",
+                        byID: nil,
+                        attributes: [:],
+                        children: []
+                    )
+                ]
+            },
+            enumerateAudio: {
+                HostAudioDeviceSnapshot(devices: [
+                    HostAudioDeviceInfo(
+                        deviceID: 10,
+                        uid: "BuiltInMicrophoneDevice",
+                        name: "MacBook Pro Microphone",
+                        hasInput: true,
+                        hasOutput: false,
+                        isDefaultInput: true
+                    ),
+                    HostAudioDeviceInfo(
+                        deviceID: 11,
+                        uid: "BuiltInSpeakerDevice",
+                        name: "MacBook Pro Speakers",
+                        hasInput: false,
+                        hasOutput: true,
+                        isDefaultOutput: true
+                    ),
+                    HostAudioDeviceInfo(
+                        deviceID: 12,
+                        uid: "USB:Audio/Interface 1",
+                        name: "USB Audio Interface",
+                        hasInput: true,
+                        hasOutput: true
+                    )
+                ])
+            }
+        )
 
         // GET /hardware/info
         let infoRes = endpoint.response(to: .init(method: "GET", target: "/hardware/info", range: nil, body: Data()))
@@ -36,10 +65,16 @@ final class SupervisorHardwareEndpointTests: XCTestCase {
         XCTAssertEqual(audioRes.status, 200)
         let audioData = try decodeData(audioRes)
         let audio = try XCTUnwrap(audioData["audio"] as? [String: Any])
-        let input = try XCTUnwrap(audio["input"] as? [String: Any])
-        let output = try XCTUnwrap(audio["output"] as? [String: Any])
-        XCTAssertTrue(input.isEmpty)
-        XCTAssertTrue(output.isEmpty)
+        let input = try XCTUnwrap(audio["input"] as? [String: String])
+        let output = try XCTUnwrap(audio["output"] as? [String: String])
+        XCTAssertEqual(input, [
+            "macha_input.BuiltInMicrophoneDevice": "MacBook Pro Microphone",
+            "macha_input.USB_Audio_Interface_1": "USB Audio Interface"
+        ])
+        XCTAssertEqual(output, [
+            "macha_output.BuiltInSpeakerDevice": "MacBook Pro Speakers",
+            "macha_output.USB_Audio_Interface_1": "USB Audio Interface"
+        ])
 
         // Method checks and 404
         XCTAssertEqual(endpoint.response(to: .init(method: "POST", target: "/hardware/info", range: nil, body: Data())).status, 405)
@@ -136,6 +171,22 @@ final class SupervisorHardwareEndpointTests: XCTestCase {
             "DEVNAME": "/dev/cu.Bluetooth-Incoming-Port",
             "SUBSYSTEM": "tty",
         ])
+    }
+
+    func testHostAudioDeviceSnapshotDisambiguatesCollidingSanitizedUIDs() {
+        let snapshot = HostAudioDeviceSnapshot(devices: [
+            HostAudioDeviceInfo(deviceID: 21, uid: "usb:mic/1", name: "Mic A", hasInput: true, hasOutput: false),
+            HostAudioDeviceInfo(deviceID: 22, uid: "usb/mic:1", name: "Mic B", hasInput: true, hasOutput: false)
+        ])
+        XCTAssertEqual(snapshot.inputs, [
+            "macha_input.usb_mic_1": "Mic A",
+            "macha_input.usb_mic_1_22": "Mic B"
+        ])
+        XCTAssertTrue(snapshot.outputs.isEmpty)
+        XCTAssertTrue(HostAudioDeviceInfo.isValidProfileName("macha_input.usb_mic_1"))
+        XCTAssertFalse(HostAudioDeviceInfo.isValidProfileName(""))
+        XCTAssertFalse(HostAudioDeviceInfo.isValidProfileName("has space"))
+        XCTAssertFalse(HostAudioDeviceInfo.isValidProfileName("line\nbreak"))
     }
 
     private func decodeData(_ response: SupervisorHTTPResponse) throws -> [String: Any] {

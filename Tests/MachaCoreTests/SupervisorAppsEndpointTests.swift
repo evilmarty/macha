@@ -1404,6 +1404,107 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         try await runtime.suspend()
     }
 
+    func testAudioInputAndOutputOptionsPersistClearAndValidate() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = directory.appendingPathComponent("fixture", isDirectory: true)
+        let audioAppDir = fixture.appendingPathComponent("voiceapp", isDirectory: true)
+        let plainAppDir = fixture.appendingPathComponent("plainapp", isDirectory: true)
+        try FileManager.default.createDirectory(at: audioAppDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: plainAppDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
+                                                withIntermediateDirectories: true)
+        try Data("name: Audio Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
+        try Data("""
+        name: Voice App
+        slug: voiceapp
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/voiceapp
+        audio: true
+        """.utf8).write(to: audioAppDir.appendingPathComponent("config.yaml"))
+        try Data("""
+        name: Plain App
+        slug: plainapp
+        version: "1.0.0"
+        arch: [aarch64]
+        image: ghcr.io/example/plainapp
+        """.utf8).write(to: plainAppDir.appendingPathComponent("config.yaml"))
+
+        let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
+            if arguments.first == "clone", let destination = arguments.last {
+                try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
+            }
+        }
+        let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
+        let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
+        let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
+        let jobsDirectory = directory.appendingPathComponent("jobs")
+        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let jobs = try SupervisorJobs(directory: jobsDirectory)
+        let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: appData, launch: { _, _ in EndpointAppGuest() },
+            resolve: { _ in "sha256:" + String(repeating: "a", count: 64) }, report: { _ in }
+        )
+        try await runtime.activate()
+        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
+
+        let addRepo = await endpoint.response(to: request(
+            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/audio"}"#
+        ))
+        XCTAssertEqual(addRepo.status, 200)
+        let reposResponse = await endpoint.response(to: request("/store/repositories"))
+        let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
+        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/audio" }?["slug"] as? String)
+        let voiceSlug = "\(repoSlug)_voiceapp"
+        let plainSlug = "\(repoSlug)_plainapp"
+
+        let installVoice = await endpoint.response(to: request("/addons/\(voiceSlug)/install", method: "POST"))
+        let installPlain = await endpoint.response(to: request("/addons/\(plainSlug)/install", method: "POST"))
+        XCTAssertEqual(installVoice.status, 200)
+        XCTAssertEqual(installPlain.status, 200)
+
+        // Set audio_input and audio_output on audio-capable app
+        let setAudio = await endpoint.response(to: request(
+            "/addons/\(voiceSlug)/options", method: "POST",
+            body: #"{"audio_input":"macha_input.BuiltInMicrophoneDevice","audio_output":"macha_output.BuiltInSpeakerDevice"}"#
+        ))
+        XCTAssertEqual(setAudio.status, 200)
+        let voiceInfoResp = await endpoint.response(to: request("/addons/\(voiceSlug)/info"))
+        let voiceInfo = try XCTUnwrap(try data(voiceInfoResp)["data"] as? [String: Any])
+        XCTAssertEqual(voiceInfo["audio"] as? Bool, true)
+        XCTAssertEqual(voiceInfo["audio_input"] as? String, "macha_input.BuiltInMicrophoneDevice")
+        XCTAssertEqual(voiceInfo["audio_output"] as? String, "macha_output.BuiltInSpeakerDevice")
+
+        // Clear audio_input via null while preserving audio_output
+        let clearInput = await endpoint.response(to: request(
+            "/addons/\(voiceSlug)/options", method: "POST",
+            body: #"{"audio_input":null}"#
+        ))
+        XCTAssertEqual(clearInput.status, 200)
+        let clearedInfoResp = await endpoint.response(to: request("/addons/\(voiceSlug)/info"))
+        let clearedInfo = try XCTUnwrap(try data(clearedInfoResp)["data"] as? [String: Any])
+        XCTAssertTrue(clearedInfo["audio_input"] is NSNull)
+        XCTAssertEqual(clearedInfo["audio_output"] as? String, "macha_output.BuiltInSpeakerDevice")
+
+        // Reject invalid audio profile and non-audio app
+        let invalidProfile = await endpoint.response(to: request(
+            "/addons/\(voiceSlug)/options", method: "POST",
+            body: #"{"audio_output":"invalid space"}"#
+        ))
+        XCTAssertEqual(invalidProfile.status, 400)
+
+        let unsupportedApp = await endpoint.response(to: request(
+            "/addons/\(plainSlug)/options", method: "POST",
+            body: #"{"audio_output":"macha_output.BuiltInSpeakerDevice"}"#
+        ))
+        XCTAssertEqual(unsupportedApp.status, 400)
+
+        try await runtime.suspend()
+    }
+
     func testOptionsSecretsPwnedValidationAndTranslations() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }

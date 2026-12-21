@@ -210,6 +210,8 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         ])
         XCTAssertEqual(definition.degradedCapabilities, ["host_dbus", "audio"])
         XCTAssertTrue(definition.uart)
+        XCTAssertTrue(definition.audio)
+        XCTAssertTrue(definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64)).usesAudio)
         XCTAssertEqual(definition.mappings.first, .init(folder: .localApps, readOnly: false))
         XCTAssertEqual(definition.mappings.first?.destination, "/local_apps")
 
@@ -221,6 +223,8 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         XCTAssertEqual(legacy.mappings.first?.destination, "/addons")
         XCTAssertTrue(legacy.degradedCapabilities.isEmpty)
         XCTAssertFalse(legacy.uart)
+        XCTAssertFalse(legacy.audio)
+        XCTAssertFalse(legacy.record(imageDigest: "sha256:" + String(repeating: "a", count: 64)).usesAudio)
 
         for field in ["host_dbus", "audio", "uart"] {
             XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: [

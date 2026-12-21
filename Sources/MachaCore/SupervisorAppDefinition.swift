@@ -35,6 +35,7 @@ struct SupervisorAppDefinition: Sendable {
     let ulimits: [SupervisorAppUlimit]
     let journald: Bool
     let uart: Bool
+    let audio: Bool
     let degradedCapabilities: [String]
     let machine: [String]
     let mappings: [SupervisorAppMapping]
@@ -367,6 +368,7 @@ struct SupervisorAppDefinition: Sendable {
         journald = try Self.boolean("journald", in: configuration, default: false)
         let manifestUART = try Self.boolean("uart", in: configuration, default: false)
         uart = manifestUART || usb || declaresSerialDevices
+        audio = try Self.boolean("audio", in: configuration, default: false)
         self.degradedCapabilities = degradedCapabilities
         self.machine = machine
         self.mappings = mappings
@@ -400,7 +402,8 @@ struct SupervisorAppDefinition: Sendable {
                                    discovery: discovery.isEmpty ? nil : discovery,
                                    environment: environment, ports: ports, ingress: resolvedIngress,
                                    useInit: useInit, tmpfs: tmpfs, stdin: stdin, ulimits: ulimits,
-                                   journald: journald, uart: uart ? true : nil, mappings: mappings,
+                                   journald: journald, uart: uart ? true : nil,
+                                   audio: audio ? true : nil, mappings: mappings,
                                    boot: bootConfig == .auto ? .auto : .manual,
                                    bootConfig: bootConfig,
                                    watchdogURL: watchdogURL,

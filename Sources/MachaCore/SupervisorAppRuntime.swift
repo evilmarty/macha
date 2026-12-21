@@ -282,7 +282,8 @@ actor SupervisorAppRuntime {
 
     func configure(_ slug: String, options: Data? = nil, panel: Bool? = nil,
                    boot: SupervisorAppBoot? = nil, autoUpdate: Bool? = nil,
-                   watchdog: Bool? = nil, ports: [SupervisorAppPort]? = nil) async throws {
+                   watchdog: Bool? = nil, ports: [SupervisorAppPort]? = nil,
+                   audioInput: String?? = nil, audioOutput: String?? = nil) async throws {
         let label = "App \(Self.logSlug(slug)) configuration"
         report("\(label) requested.")
         var completed = false
@@ -292,7 +293,8 @@ actor SupervisorAppRuntime {
         operations.insert(slug)
         defer { finishOperation(slug) }
         try await registry.configure(slug, options: options, panel: panel,
-                                     boot: boot, autoUpdate: autoUpdate, watchdog: watchdog, ports: ports)
+                                     boot: boot, autoUpdate: autoUpdate, watchdog: watchdog, ports: ports,
+                                     audioInput: audioInput, audioOutput: audioOutput)
         if let watchdog {
             if watchdog {
                 if let instance = active[slug], watchdogTasks[slug] == nil,
@@ -376,6 +378,10 @@ actor SupervisorAppRuntime {
             ports: definition.ports, ingress: newIngress, useInit: definition.useInit,
             tmpfs: definition.tmpfs, stdin: definition.stdin,
             ulimits: definition.ulimits, journald: definition.journald,
+            uart: definition.uart ? true : nil,
+            audio: definition.audio ? true : nil,
+            audioInput: definition.audio ? original.audioInput : nil,
+            audioOutput: definition.audio ? original.audioOutput : nil,
             mappings: definition.mappings,
             boot: preservedBoot,
             bootConfig: definition.bootConfig,

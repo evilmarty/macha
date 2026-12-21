@@ -123,6 +123,50 @@ final class SupervisorAppRegistryTests: XCTestCase {
         XCTAssertEqual(recovered.first?.options, record.options)
     }
 
+    func testConfigurePersistsAndValidatesAudioDevices() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let digest = "sha256:" + String(repeating: "a", count: 64)
+        let audioApp = SupervisorAppRecord(
+            slug: "core_audio", image: "ghcr.io/example/audio:1", imageDigest: digest,
+            version: "1", options: Data("{}".utf8), audio: true, state: .stopped
+        )
+        let plainApp = SupervisorAppRecord(
+            slug: "core_plain", image: "ghcr.io/example/plain:1", imageDigest: digest,
+            version: "1", options: Data("{}".utf8), state: .stopped
+        )
+
+        do {
+            let registry = try SupervisorAppRegistry(directory: directory)
+            try await registry.register(audioApp)
+            try await registry.register(plainApp)
+            try await registry.configure(
+                audioApp.slug,
+                audioInput: .some("macha_input.BuiltInMicrophoneDevice"),
+                audioOutput: .some("macha_output.BuiltInSpeakerDevice")
+            )
+            do {
+                try await registry.configure(plainApp.slug, audioInput: .some("macha_input.BuiltInMicrophoneDevice"))
+                XCTFail("Apps without audio capability cannot set audio_input")
+            } catch SupervisorAppRegistryError.invalidRecord {}
+            do {
+                try await registry.configure(audioApp.slug, audioOutput: .some("invalid profile"))
+                XCTFail("Invalid audio profile name should be rejected")
+            } catch SupervisorAppRegistryError.invalidRecord {}
+        }
+
+        let reloaded = try SupervisorAppRegistry(directory: directory)
+        let saved = try await reloaded.get(audioApp.slug)
+        XCTAssertEqual(saved?.usesAudio, true)
+        XCTAssertEqual(saved?.audioInput, "macha_input.BuiltInMicrophoneDevice")
+        XCTAssertEqual(saved?.audioOutput, "macha_output.BuiltInSpeakerDevice")
+
+        try await reloaded.configure(audioApp.slug, audioInput: .some(nil))
+        let cleared = try await reloaded.get(audioApp.slug)
+        XCTAssertNil(cleared?.audioInput)
+        XCTAssertEqual(cleared?.audioOutput, "macha_output.BuiltInSpeakerDevice")
+    }
+
     func testRejectsInvalidOrDuplicateRecords() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

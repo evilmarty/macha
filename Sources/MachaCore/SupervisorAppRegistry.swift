@@ -193,6 +193,9 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     let ulimits: [SupervisorAppUlimit]
     let journald: Bool
     let uart: Bool?
+    let audio: Bool?
+    var audioInput: String?
+    var audioOutput: String?
     let mappings: [SupervisorAppMapping]?
     var boot: SupervisorAppBoot
     let bootConfig: SupervisorAppBootConfig
@@ -206,6 +209,7 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
 
     var usesAuthAPI: Bool { authAPI ?? false }
     var usesUART: Bool { uart ?? false }
+    var usesAudio: Bool { audio ?? false }
     var declaredServices: [SupervisorAppServiceAccess] { services ?? [] }
     var declaredDiscovery: [String] { discovery ?? [] }
 
@@ -218,7 +222,8 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
          ingress: SupervisorAppIngress? = nil,
          useInit: Bool = true, tmpfs: Bool = false, stdin: Bool = false,
          ulimits: [SupervisorAppUlimit] = [], journald: Bool = false,
-         uart: Bool? = nil,
+         uart: Bool? = nil, audio: Bool? = nil,
+         audioInput: String? = nil, audioOutput: String? = nil,
          mappings: [SupervisorAppMapping]? = nil,
          boot: SupervisorAppBoot = .manual, bootConfig: SupervisorAppBootConfig = .auto,
          autoUpdate: Bool = false, watchdog: Bool = false, watchdogURL: String? = nil,
@@ -245,6 +250,9 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
         self.ulimits = ulimits
         self.journald = journald
         self.uart = uart
+        self.audio = audio
+        self.audioInput = audioInput
+        self.audioOutput = audioOutput
         self.mappings = mappings
         self.boot = boot
         self.bootConfig = bootConfig
@@ -409,7 +417,8 @@ actor SupervisorAppRegistry {
 
     func configure(_ slug: String, options: Data? = nil, panel: Bool? = nil,
                    boot: SupervisorAppBoot? = nil, autoUpdate: Bool? = nil,
-                   watchdog: Bool? = nil, ports: [SupervisorAppPort]? = nil) throws {
+                   watchdog: Bool? = nil, ports: [SupervisorAppPort]? = nil,
+                   audioInput: String?? = nil, audioOutput: String?? = nil) throws {
         try ensureAvailable()
         guard var record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
         guard record.state == .stopped || record.state == .interrupted || record.state == .running else {
@@ -429,6 +438,8 @@ actor SupervisorAppRegistry {
         if let autoUpdate { record.autoUpdate = autoUpdate }
         if let watchdog { record.watchdog = watchdog }
         if let ports { record.ports = ports }
+        if let audioInput { record.audioInput = audioInput }
+        if let audioOutput { record.audioOutput = audioOutput }
         guard Self.valid(record) else { throw SupervisorAppRegistryError.invalidRecord }
         var next = apps
         next[slug] = record
@@ -598,6 +609,8 @@ actor SupervisorAppRegistry {
                       !entry.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
               }) ?? true,
               !(app.bootConfig == .manualOnly && app.boot == .auto),
+              app.audioInput.map({ app.usesAudio && HostAudioDeviceInfo.isValidProfileName($0) }) ?? true,
+              app.audioOutput.map({ app.usesAudio && HostAudioDeviceInfo.isValidProfileName($0) }) ?? true,
               app.watchdogURL.map({ SupervisorAppWatchdog.validTemplate($0) }) ?? true else { return false }
         var paths = (app.mappings ?? []).map(\.destination)
         if !(app.mappings ?? []).contains(where: { $0.folder == .data }) { paths.append("/data") }

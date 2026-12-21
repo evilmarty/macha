@@ -897,9 +897,10 @@ actor SupervisorAppsEndpoint {
         value["machine"] = app?.config["machine"] as? [String] ?? []
         value["network_description"] = app?.config["ports_description"] as? [String: String] ?? [:]
         for key in ["host_ipc", "host_uts", "host_dbus", "gpio", "usb",
-                    "kernel_modules", "devicetree", "udev", "video", "audio"] {
+                    "kernel_modules", "devicetree", "udev", "video"] {
             value[key] = app?.config[key] as? Bool ?? false
         }
+        value["audio"] = (app?.config["audio"] as? Bool) ?? record.usesAudio
         value["uart"] = (app?.config["uart"] as? Bool) ?? record.usesUART
         value["stdin"] = record.stdin
         value["tmpfs"] = record.tmpfs
@@ -920,8 +921,8 @@ actor SupervisorAppsEndpoint {
             value["ingress_url"] = endpoints.url
             value["ingress_port"] = ingressInfo.port
         }
-        value["audio_input"] = NSNull()
-        value["audio_output"] = NSNull()
+        value["audio_input"] = record.audioInput ?? NSNull()
+        value["audio_output"] = record.audioOutput ?? NSNull()
         if let runtime, let address = try? await runtime.address(record.slug) {
             value["ip_address"] = address
         } else {
@@ -1089,7 +1090,7 @@ actor SupervisorAppsEndpoint {
             case "options":
                 guard let existing else { return .error(404, "App not found") }
                 guard !body.isEmpty,
-                      Set(body.keys).isSubset(of: ["options", "ingress_panel", "boot", "auto_update", "watchdog", "network"]),
+                      Set(body.keys).isSubset(of: ["options", "ingress_panel", "boot", "auto_update", "watchdog", "network", "audio_input", "audio_output"]),
                       body["ingress_panel"] == nil || Self.requestBoolean("ingress_panel", in: body) != nil,
                       body["auto_update"] == nil || Self.requestBoolean("auto_update", in: body) != nil,
                       body["watchdog"] == nil || Self.requestBoolean("watchdog", in: body) != nil else {
@@ -1098,6 +1099,36 @@ actor SupervisorAppsEndpoint {
                 let panel = body["ingress_panel"] == nil ? nil : Self.requestBoolean("ingress_panel", in: body)
                 let autoUpdate = body["auto_update"] == nil ? nil : Self.requestBoolean("auto_update", in: body)
                 let watchdog = body["watchdog"] == nil ? nil : Self.requestBoolean("watchdog", in: body)
+                let audioInput: String??
+                if let rawAudioInput = body["audio_input"] {
+                    if rawAudioInput is NSNull {
+                        audioInput = .some(nil)
+                    } else if let text = rawAudioInput as? String, HostAudioDeviceInfo.isValidProfileName(text) {
+                        guard existing.usesAudio else {
+                            return .error(400, "App does not support audio")
+                        }
+                        audioInput = .some(text)
+                    } else {
+                        return .error(400, "Invalid app audio_input option")
+                    }
+                } else {
+                    audioInput = nil
+                }
+                let audioOutput: String??
+                if let rawAudioOutput = body["audio_output"] {
+                    if rawAudioOutput is NSNull {
+                        audioOutput = .some(nil)
+                    } else if let text = rawAudioOutput as? String, HostAudioDeviceInfo.isValidProfileName(text) {
+                        guard existing.usesAudio else {
+                            return .error(400, "App does not support audio")
+                        }
+                        audioOutput = .some(text)
+                    } else {
+                        return .error(400, "Invalid app audio_output option")
+                    }
+                } else {
+                    audioOutput = nil
+                }
                 let boot: SupervisorAppBoot?
                 if let rawBoot = body["boot"] {
                     guard let text = rawBoot as? String, let parsed = SupervisorAppBoot(rawValue: text) else {
@@ -1203,7 +1234,8 @@ actor SupervisorAppsEndpoint {
                 work = {
                     try await runtime.configure(slug, options: data, panel: panel,
                                                 boot: boot, autoUpdate: autoUpdate, watchdog: watchdog,
-                                                ports: updatedPorts)
+                                                ports: updatedPorts,
+                                                audioInput: audioInput, audioOutput: audioOutput)
                     if let panel {
                         guard let notifyPanel else { throw SupervisorAppRuntimeError.unavailable }
                         try await notifyPanel(slug, panel)

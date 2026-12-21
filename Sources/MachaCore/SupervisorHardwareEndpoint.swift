@@ -36,11 +36,17 @@ struct SupervisorHardwareEndpoint: Sendable {
     }
 
     typealias EnumerateDevices = @Sendable () -> [Device]
+    typealias EnumerateAudio = @Sendable () -> HostAudioDeviceSnapshot
 
     private let enumerateDevices: EnumerateDevices
+    private let enumerateAudio: EnumerateAudio
 
-    init(enumerateDevices: @escaping EnumerateDevices = { SupervisorHardwareEndpoint.systemSerialDevices() }) {
+    init(
+        enumerateDevices: @escaping EnumerateDevices = { SupervisorHardwareEndpoint.systemSerialDevices() },
+        enumerateAudio: @escaping EnumerateAudio = { HostAudioDevices.discover() }
+    ) {
         self.enumerateDevices = enumerateDevices
+        self.enumerateAudio = enumerateAudio
     }
 
     func response(to request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
@@ -66,12 +72,13 @@ struct SupervisorHardwareEndpoint: Sendable {
         case "/hardware/audio":
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
             guard validEmptyBody(request.body) else { return .error(400, "Invalid hardware request") }
+            let audio = enumerateAudio()
             return json([
                 "result": "ok",
                 "data": [
                     "audio": [
-                        "input": [String: Any](),
-                        "output": [String: Any]()
+                        "input": audio.inputs,
+                        "output": audio.outputs
                     ]
                 ]
             ])

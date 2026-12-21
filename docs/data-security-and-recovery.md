@@ -45,7 +45,7 @@ Configured in `Support/entitlements.plist` and `Support/Info.plist`:
 | --- | --- |
 | `com.apple.security.virtualization` | Required to boot Linux VMs via `Virtualization.framework` / `containerization`. |
 | `NSLocalNetworkUsageDescription` | Required to expose Home Assistant on LAN interfaces and relay mDNS discovery. |
-| `NSLocationUsageDescription` | Optional. Allows reading the Mac's current Wi-Fi SSID to report host network status in Home Assistant. Prompted via a banner in **Preferences…** until granted. |
+| `NSLocationUsageDescription` | Optional. Allows reading the Mac's current Wi-Fi SSID to report host network status in Home Assistant. |
 | `NSRemovableVolumesUsageDescription` | Required when external USB/Thunderbolt drives are configured for `backup`, `media`, or `share` mounts. |
 | `NSAppleEventsUsageDescription` | Required only if **Host power control** (`AllowHostPowerControl`) is enabled so macHA can request macOS reboot/shutdown. |
 | `NSBluetoothAlwaysUsageDescription` | Required when the built-in **Bluetooth Proxy** (`BluetoothProxyEnabled`) is enabled to scan and connect to nearby BLE devices (see [Bluetooth Proxy Design](bluetooth-proxy.md)). |

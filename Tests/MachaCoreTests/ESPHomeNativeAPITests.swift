@@ -171,4 +171,82 @@ final class ESPHomeNativeAPITests: XCTestCase {
         XCTAssertEqual(addressType, 1)
         XCTAssertEqual(payload, ad.data)
     }
+
+    func testGATTUUIDEncodingAndMessageRoundTrips() throws {
+        // 16-bit Battery Service UUID 0x180F -> 0000180F-0000-1000-8000-00805F9B34FB
+        let uuid16 = ESPHomeBluetoothUUID.encode128Bit(Data([0x18, 0x0F]))
+        XCTAssertEqual(uuid16.0, 0x0000_180F_0000_1000)
+        XCTAssertEqual(uuid16.1, 0x8000_0080_5F9B_34FB)
+
+        // 128-bit UUID
+        let raw128 = Data([
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+            0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10
+        ])
+        let uuid128 = ESPHomeBluetoothUUID.encode128Bit(raw128)
+        XCTAssertEqual(uuid128.0, 0x0102_0304_0506_0708)
+        XCTAssertEqual(uuid128.1, 0x090A_0B0C_0D0E_0F10)
+
+        let identity = ESPHomeProxyIdentity(macAddress: "02:11:22:33:44:55")
+        XCTAssertTrue(identity.featureFlags.contains(.activeConnections))
+        var session = ESPHomeSessionStateMachine(identity: identity)
+
+        // Subscribe connections free
+        let freeActions = try session.handle(
+            ESPHomeFrame(
+                messageType: ESPHomeMessageType.subscribeBluetoothConnectionsFreeRequest.rawValue,
+                payload: Data()
+            ),
+            scannerState: .running,
+            scannerMode: .passive
+        )
+        XCTAssertTrue(session.isSubscribedToConnectionsFree)
+        XCTAssertEqual(freeActions, [.subscribeConnectionsFree])
+
+        // Device connect v3 request
+        var connectReq = ProtoWriter()
+        connectReq.writeUInt64(field: 1, value: 0xAABBCCDDEEFF)
+        connectReq.writeUInt32(field: 2, value: ESPHomeBluetoothDeviceRequestType.connectV3WithoutCache.rawValue)
+        let connectActions = try session.handle(
+            ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothDeviceRequest.rawValue, payload: connectReq.data),
+            scannerState: .running,
+            scannerMode: .passive
+        )
+        XCTAssertEqual(connectActions, [.deviceRequest(address: 0xAABBCCDDEEFF, type: .connectV3WithoutCache)])
+
+        // Scanner set mode request
+        var modeReq = ProtoWriter()
+        modeReq.writeUInt32(field: 1, value: ESPHomeBluetoothScannerMode.active.rawValue)
+        let modeActions = try session.handle(
+            ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothScannerSetModeRequest.rawValue, payload: modeReq.data),
+            scannerState: .running,
+            scannerMode: .passive
+        )
+        XCTAssertEqual(modeActions, [.scannerSetMode(.active)])
+
+        // GATT services response encoding
+        let service = ESPHomeBluetoothGATTService(
+            uuid: uuid16,
+            handle: 1,
+            characteristics: [
+                ESPHomeBluetoothGATTCharacteristic(
+                    uuid: ESPHomeBluetoothUUID.encode128Bit(Data([0x2A, 0x19])),
+                    handle: 2,
+                    properties: 0x12,
+                    descriptors: [
+                        ESPHomeBluetoothGATTDescriptor(
+                            uuid: ESPHomeBluetoothUUID.encode128Bit(Data([0x29, 0x02])),
+                            handle: 3
+                        )
+                    ]
+                )
+            ]
+        )
+        let servicesFrame = ESPHomeSessionStateMachine.encodeGATTGetServicesResponse(
+            address: 0xAABBCCDDEEFF,
+            services: [service]
+        )
+        XCTAssertEqual(servicesFrame.messageType, ESPHomeMessageType.bluetoothGATTGetServicesResponse.rawValue)
+        XCTAssertFalse(servicesFrame.payload.isEmpty)
+    }
 }

@@ -168,6 +168,7 @@ final class BluetoothProxyService: @unchecked Sendable {
 
     func stop() async {
         scanner.setEventHandler(nil)
+        scanner.disconnectAll()
         scanner.stopScanning()
 
         let (group, serverChannel, clients, flushTask, keepaliveTask) = state.withLock { locked
@@ -244,7 +245,7 @@ final class BluetoothProxyService: @unchecked Sendable {
     }
 
     private func unregisterClient(id: UUID) {
-        let shouldStopScanning = state.withLock { locked -> Bool in
+        let (shouldStopScanning, noClientsLeft) = state.withLock { locked -> (Bool, Bool) in
             let hadSubscribers = locked.clients.values.contains { $0.session.isSubscribedToAdvertisements }
             locked.clients.removeValue(forKey: id)
             let hasSubscribers = locked.clients.values.contains { $0.session.isSubscribedToAdvertisements }
@@ -253,7 +254,10 @@ final class BluetoothProxyService: @unchecked Sendable {
                 locked.flushTask?.cancel()
                 locked.flushTask = nil
             }
-            return hadSubscribers && !hasSubscribers
+            return (hadSubscribers && !hasSubscribers, locked.clients.isEmpty)
+        }
+        if noClientsLeft {
+            scanner.disconnectAll()
         }
         if shouldStopScanning {
             scanner.stopScanning()
@@ -301,6 +305,36 @@ final class BluetoothProxyService: @unchecked Sendable {
                 write(frame: response, to: channel)
             case .subscribed, .unsubscribed:
                 break
+            case .subscribeConnectionsFree:
+                scanner.requestConnectionsFree()
+            case .deviceRequest(let address, let requestType):
+                switch requestType {
+                case .connect, .connectV3WithCache, .connectV3WithoutCache:
+                    scanner.connect(address: address)
+                case .disconnect:
+                    scanner.disconnect(address: address)
+                case .clearCache, .pair, .unpair:
+                    let unsupported = ESPHomeSessionStateMachine.encodeGATTErrorResponse(
+                        address: address,
+                        handle: 0,
+                        error: Int32(ENOTSUP)
+                    )
+                    write(frame: unsupported, to: channel)
+                }
+            case .gattGetServices(let address):
+                scanner.getServices(address: address)
+            case .gattRead(let address, let handle):
+                scanner.readCharacteristic(address: address, handle: handle)
+            case .gattWrite(let address, let handle, let response, let data):
+                scanner.writeCharacteristic(address: address, handle: handle, response: response, data: data)
+            case .gattReadDescriptor(let address, let handle):
+                scanner.readDescriptor(address: address, handle: handle)
+            case .gattWriteDescriptor(let address, let handle, let data):
+                scanner.writeDescriptor(address: address, handle: handle, data: data)
+            case .gattNotify(let address, let handle, let enable):
+                scanner.setNotify(address: address, handle: handle, enable: enable)
+            case .scannerSetMode(let mode):
+                scanner.setScanMode(mode)
             case .close:
                 channel.close(promise: nil)
             }
@@ -322,16 +356,85 @@ final class BluetoothProxyService: @unchecked Sendable {
                 state: scannerState,
                 mode: scannerMode
             )
+            broadcastToAdSubscribers(frame)
+        case .connectionsFreeChanged(let free, let limit, let allocated):
+            let frame = ESPHomeSessionStateMachine.encodeConnectionsFreeResponse(
+                free: free,
+                limit: limit,
+                allocated: allocated
+            )
             let subscribers = state.withLock { locked in
                 locked.clients.values
-                    .filter { $0.session.isSubscribedToAdvertisements }
+                    .filter { $0.session.isSubscribedToConnectionsFree }
                     .map(\.channel)
             }
             for channel in subscribers {
                 write(frame: frame, to: channel)
             }
+        case .connectionChanged(let address, let connected, let mtu, let error):
+            broadcastToAuthenticatedClients(
+                ESPHomeSessionStateMachine.encodeDeviceConnectionResponse(
+                    address: address,
+                    connected: connected,
+                    mtu: mtu,
+                    error: error
+                )
+            )
+        case .gattServices(let address, let services):
+            broadcastToAuthenticatedClients(
+                ESPHomeSessionStateMachine.encodeGATTGetServicesResponse(
+                    address: address,
+                    services: services
+                )
+            )
+        case .gattServicesDone(let address):
+            broadcastToAuthenticatedClients(
+                ESPHomeSessionStateMachine.encodeGATTGetServicesDoneResponse(address: address)
+            )
+        case .gattReadResponse(let address, let handle, let data):
+            broadcastToAuthenticatedClients(
+                ESPHomeSessionStateMachine.encodeGATTReadResponse(address: address, handle: handle, data: data)
+            )
+        case .gattWriteResponse(let address, let handle):
+            broadcastToAuthenticatedClients(
+                ESPHomeSessionStateMachine.encodeGATTWriteResponse(address: address, handle: handle)
+            )
+        case .gattNotifyResponse(let address, let handle):
+            broadcastToAuthenticatedClients(
+                ESPHomeSessionStateMachine.encodeGATTNotifyResponse(address: address, handle: handle)
+            )
+        case .gattNotifyData(let address, let handle, let data):
+            broadcastToAuthenticatedClients(
+                ESPHomeSessionStateMachine.encodeGATTNotifyDataResponse(address: address, handle: handle, data: data)
+            )
+        case .gattError(let address, let handle, let error):
+            broadcastToAuthenticatedClients(
+                ESPHomeSessionStateMachine.encodeGATTErrorResponse(address: address, handle: handle, error: error)
+            )
         case .warning(let message):
             onWarning?(message)
+        }
+    }
+
+    private func broadcastToAdSubscribers(_ frame: ESPHomeFrame) {
+        let subscribers = state.withLock { locked in
+            locked.clients.values
+                .filter { $0.session.isSubscribedToAdvertisements }
+                .map(\.channel)
+        }
+        for channel in subscribers {
+            write(frame: frame, to: channel)
+        }
+    }
+
+    private func broadcastToAuthenticatedClients(_ frame: ESPHomeFrame) {
+        let channels = state.withLock { locked in
+            locked.clients.values
+                .filter { $0.session.hasSaidHello }
+                .map(\.channel)
+        }
+        for channel in channels {
+            write(frame: frame, to: channel)
         }
     }
 

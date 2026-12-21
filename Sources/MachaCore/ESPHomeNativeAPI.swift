@@ -55,6 +55,12 @@ struct ProtoWriter: Sendable {
         writeVarint(UInt64(zigzag))
     }
 
+    mutating func writeInt32(field: UInt32, value: Int32, force: Bool = false) {
+        guard force || value != 0 else { return }
+        writeTag(field: field, wireType: 0)
+        writeVarint(UInt64(bitPattern: Int64(value)))
+    }
+
     mutating func writeBool(field: UInt32, value: Bool, force: Bool = false) {
         guard force || value else { return }
         writeTag(field: field, wireType: 0)
@@ -176,9 +182,97 @@ enum ESPHomeMessageType: UInt32, Sendable {
     case listEntitiesDoneResponse = 19
     case subscribeStatesRequest = 20
     case subscribeBluetoothLEAdvertisementsRequest = 66
+    case bluetoothDeviceRequest = 68
+    case bluetoothDeviceConnectionResponse = 69
+    case bluetoothGATTGetServicesRequest = 70
+    case bluetoothGATTGetServicesResponse = 71
+    case bluetoothGATTGetServicesDoneResponse = 72
+    case bluetoothGATTReadRequest = 73
+    case bluetoothGATTReadResponse = 74
+    case bluetoothGATTWriteRequest = 75
+    case bluetoothGATTReadDescriptorRequest = 76
+    case bluetoothGATTWriteDescriptorRequest = 77
+    case bluetoothGATTNotifyRequest = 78
+    case bluetoothGATTNotifyDataResponse = 79
+    case subscribeBluetoothConnectionsFreeRequest = 80
+    case bluetoothConnectionsFreeResponse = 81
+    case bluetoothGATTErrorResponse = 82
+    case bluetoothGATTWriteResponse = 83
+    case bluetoothGATTNotifyResponse = 84
     case unsubscribeBluetoothLEAdvertisementsRequest = 87
     case bluetoothLERawAdvertisementsResponse = 93
     case bluetoothScannerStateResponse = 126
+    case bluetoothScannerSetModeRequest = 127
+}
+
+enum ESPHomeBluetoothDeviceRequestType: UInt32, Sendable, Equatable {
+    case connect = 0
+    case disconnect = 1
+    case pair = 2
+    case unpair = 3
+    case connectV3WithCache = 4
+    case connectV3WithoutCache = 5
+    case clearCache = 6
+}
+
+struct ESPHomeBluetoothGATTDescriptor: Sendable, Equatable {
+    let uuid: (UInt64, UInt64)
+    let handle: UInt32
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.uuid.0 == rhs.uuid.0 && lhs.uuid.1 == rhs.uuid.1 && lhs.handle == rhs.handle
+    }
+}
+
+struct ESPHomeBluetoothGATTCharacteristic: Sendable, Equatable {
+    let uuid: (UInt64, UInt64)
+    let handle: UInt32
+    let properties: UInt32
+    let descriptors: [ESPHomeBluetoothGATTDescriptor]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.uuid.0 == rhs.uuid.0 && lhs.uuid.1 == rhs.uuid.1 &&
+            lhs.handle == rhs.handle && lhs.properties == rhs.properties &&
+            lhs.descriptors == rhs.descriptors
+    }
+}
+
+struct ESPHomeBluetoothGATTService: Sendable, Equatable {
+    let uuid: (UInt64, UInt64)
+    let handle: UInt32
+    let characteristics: [ESPHomeBluetoothGATTCharacteristic]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.uuid.0 == rhs.uuid.0 && lhs.uuid.1 == rhs.uuid.1 &&
+            lhs.handle == rhs.handle && lhs.characteristics == rhs.characteristics
+    }
+}
+
+enum ESPHomeBluetoothUUID {
+    static let bluetoothBaseMSB: UInt64 = 0x0000_0000_0000_1000
+    static let bluetoothBaseLSB: UInt64 = 0x8000_0080_5F9B_34FB
+
+    static func encode128Bit(_ data: Data) -> (UInt64, UInt64) {
+        let bytes = Array(data)
+        switch bytes.count {
+        case 2:
+            let short = (UInt64(bytes[0]) << 8) | UInt64(bytes[1])
+            return ((short << 32) | bluetoothBaseMSB, bluetoothBaseLSB)
+        case 4:
+            let short = (UInt64(bytes[0]) << 24) | (UInt64(bytes[1]) << 16) | (UInt64(bytes[2]) << 8) | UInt64(bytes[3])
+            return ((short << 32) | bluetoothBaseMSB, bluetoothBaseLSB)
+        case 16:
+            var msb: UInt64 = 0
+            var lsb: UInt64 = 0
+            for index in 0..<8 {
+                msb = (msb << 8) | UInt64(bytes[index])
+                lsb = (lsb << 8) | UInt64(bytes[index + 8])
+            }
+            return (msb, lsb)
+        default:
+            return (0, 0)
+        }
+    }
 }
 
 struct ESPHomeBluetoothProxyFeatureFlags: OptionSet, Sendable, Equatable {
@@ -300,7 +394,9 @@ struct ESPHomeProxyIdentity: Sendable, Equatable {
         macAddress: String,
         model: String = "Mac",
         manufacturer: String = "Apple",
-        featureFlags: ESPHomeBluetoothProxyFeatureFlags = [.passiveScan, .rawAdvertisements, .stateAndMode]
+        featureFlags: ESPHomeBluetoothProxyFeatureFlags = [
+            .passiveScan, .activeConnections, .rawAdvertisements, .stateAndMode
+        ]
     ) {
         self.name = name
         self.friendlyName = friendlyName
@@ -319,6 +415,15 @@ enum ESPHomeSessionAction: Sendable, Equatable {
     case send(ESPHomeFrame)
     case subscribed(raw: Bool)
     case unsubscribed
+    case subscribeConnectionsFree
+    case deviceRequest(address: UInt64, type: ESPHomeBluetoothDeviceRequestType)
+    case gattGetServices(address: UInt64)
+    case gattRead(address: UInt64, handle: UInt32)
+    case gattWrite(address: UInt64, handle: UInt32, response: Bool, data: Data)
+    case gattReadDescriptor(address: UInt64, handle: UInt32)
+    case gattWriteDescriptor(address: UInt64, handle: UInt32, data: Data)
+    case gattNotify(address: UInt64, handle: UInt32, enable: Bool)
+    case scannerSetMode(ESPHomeBluetoothScannerMode)
     case close
 }
 
@@ -326,6 +431,7 @@ struct ESPHomeSessionStateMachine: Sendable {
     let identity: ESPHomeProxyIdentity
     private(set) var hasSaidHello = false
     private(set) var isSubscribedToAdvertisements = false
+    private(set) var isSubscribedToConnectionsFree = false
     private(set) var wantsRawAdvertisements = true
     private(set) var clientInfo = ""
 
@@ -406,9 +512,133 @@ struct ESPHomeSessionStateMachine: Sendable {
             isSubscribedToAdvertisements = false
             return [.unsubscribed]
 
+        case .subscribeBluetoothConnectionsFreeRequest:
+            isSubscribedToConnectionsFree = true
+            return [.subscribeConnectionsFree]
+
+        case .bluetoothDeviceRequest:
+            var address: UInt64 = 0
+            var requestTypeRaw: UInt32 = 0
+            var reader = ProtoReader(frame.payload)
+            while let (field, wireType) = try reader.readTag() {
+                switch (field, wireType) {
+                case (1, 0): address = try reader.readVarint()
+                case (2, 0): requestTypeRaw = UInt32(truncatingIfNeeded: try reader.readVarint())
+                default: try reader.skipField(wireType: wireType)
+                }
+            }
+            guard let requestType = ESPHomeBluetoothDeviceRequestType(rawValue: requestTypeRaw) else {
+                return []
+            }
+            return [.deviceRequest(address: address, type: requestType)]
+
+        case .bluetoothGATTGetServicesRequest:
+            var address: UInt64 = 0
+            var reader = ProtoReader(frame.payload)
+            while let (field, wireType) = try reader.readTag() {
+                if field == 1 && wireType == 0 {
+                    address = try reader.readVarint()
+                } else {
+                    try reader.skipField(wireType: wireType)
+                }
+            }
+            return [.gattGetServices(address: address)]
+
+        case .bluetoothGATTReadRequest:
+            var address: UInt64 = 0
+            var handle: UInt32 = 0
+            var reader = ProtoReader(frame.payload)
+            while let (field, wireType) = try reader.readTag() {
+                switch (field, wireType) {
+                case (1, 0): address = try reader.readVarint()
+                case (2, 0): handle = UInt32(truncatingIfNeeded: try reader.readVarint())
+                default: try reader.skipField(wireType: wireType)
+                }
+            }
+            return [.gattRead(address: address, handle: handle)]
+
+        case .bluetoothGATTWriteRequest:
+            var address: UInt64 = 0
+            var handle: UInt32 = 0
+            var response = false
+            var data = Data()
+            var reader = ProtoReader(frame.payload)
+            while let (field, wireType) = try reader.readTag() {
+                switch (field, wireType) {
+                case (1, 0): address = try reader.readVarint()
+                case (2, 0): handle = UInt32(truncatingIfNeeded: try reader.readVarint())
+                case (3, 0): response = try reader.readVarint() != 0
+                case (4, 2): data = try reader.readBytes()
+                default: try reader.skipField(wireType: wireType)
+                }
+            }
+            return [.gattWrite(address: address, handle: handle, response: response, data: data)]
+
+        case .bluetoothGATTReadDescriptorRequest:
+            var address: UInt64 = 0
+            var handle: UInt32 = 0
+            var reader = ProtoReader(frame.payload)
+            while let (field, wireType) = try reader.readTag() {
+                switch (field, wireType) {
+                case (1, 0): address = try reader.readVarint()
+                case (2, 0): handle = UInt32(truncatingIfNeeded: try reader.readVarint())
+                default: try reader.skipField(wireType: wireType)
+                }
+            }
+            return [.gattReadDescriptor(address: address, handle: handle)]
+
+        case .bluetoothGATTWriteDescriptorRequest:
+            var address: UInt64 = 0
+            var handle: UInt32 = 0
+            var data = Data()
+            var reader = ProtoReader(frame.payload)
+            while let (field, wireType) = try reader.readTag() {
+                switch (field, wireType) {
+                case (1, 0): address = try reader.readVarint()
+                case (2, 0): handle = UInt32(truncatingIfNeeded: try reader.readVarint())
+                case (3, 2): data = try reader.readBytes()
+                default: try reader.skipField(wireType: wireType)
+                }
+            }
+            return [.gattWriteDescriptor(address: address, handle: handle, data: data)]
+
+        case .bluetoothGATTNotifyRequest:
+            var address: UInt64 = 0
+            var handle: UInt32 = 0
+            var enable = false
+            var reader = ProtoReader(frame.payload)
+            while let (field, wireType) = try reader.readTag() {
+                switch (field, wireType) {
+                case (1, 0): address = try reader.readVarint()
+                case (2, 0): handle = UInt32(truncatingIfNeeded: try reader.readVarint())
+                case (3, 0): enable = try reader.readVarint() != 0
+                default: try reader.skipField(wireType: wireType)
+                }
+            }
+            return [.gattNotify(address: address, handle: handle, enable: enable)]
+
+        case .bluetoothScannerSetModeRequest:
+            var modeRaw: UInt32 = 0
+            var reader = ProtoReader(frame.payload)
+            while let (field, wireType) = try reader.readTag() {
+                if field == 1 && wireType == 0 {
+                    modeRaw = UInt32(truncatingIfNeeded: try reader.readVarint())
+                } else {
+                    try reader.skipField(wireType: wireType)
+                }
+            }
+            if let mode = ESPHomeBluetoothScannerMode(rawValue: modeRaw) {
+                return [.scannerSetMode(mode)]
+            }
+            return []
+
         case .helloResponse, .authenticationResponse, .deviceInfoResponse,
              .listEntitiesDoneResponse, .bluetoothLERawAdvertisementsResponse,
-             .bluetoothScannerStateResponse:
+             .bluetoothScannerStateResponse, .bluetoothDeviceConnectionResponse,
+             .bluetoothGATTGetServicesResponse, .bluetoothGATTGetServicesDoneResponse,
+             .bluetoothGATTReadResponse, .bluetoothGATTNotifyDataResponse,
+             .bluetoothConnectionsFreeResponse, .bluetoothGATTErrorResponse,
+             .bluetoothGATTWriteResponse, .bluetoothGATTNotifyResponse:
             return []
         }
     }
@@ -467,5 +697,135 @@ struct ESPHomeSessionStateMachine: Sendable {
 
     static func encodePingRequest() -> ESPHomeFrame {
         ESPHomeFrame(messageType: ESPHomeMessageType.pingRequest.rawValue, payload: Data())
+    }
+
+    static func encodeConnectionsFreeResponse(
+        free: UInt32,
+        limit: UInt32,
+        allocated: [UInt64]
+    ) -> ESPHomeFrame {
+        var writer = ProtoWriter()
+        writer.writeUInt32(field: 1, value: free)
+        writer.writeUInt32(field: 2, value: limit)
+        for address in allocated {
+            writer.writeUInt64(field: 3, value: address, force: true)
+        }
+        return ESPHomeFrame(
+            messageType: ESPHomeMessageType.bluetoothConnectionsFreeResponse.rawValue,
+            payload: writer.data
+        )
+    }
+
+    static func encodeDeviceConnectionResponse(
+        address: UInt64,
+        connected: Bool,
+        mtu: UInt32,
+        error: Int32
+    ) -> ESPHomeFrame {
+        var writer = ProtoWriter()
+        writer.writeUInt64(field: 1, value: address)
+        writer.writeBool(field: 2, value: connected)
+        writer.writeUInt32(field: 3, value: mtu)
+        writer.writeInt32(field: 4, value: error)
+        return ESPHomeFrame(
+            messageType: ESPHomeMessageType.bluetoothDeviceConnectionResponse.rawValue,
+            payload: writer.data
+        )
+    }
+
+    static func encodeGATTGetServicesResponse(
+        address: UInt64,
+        services: [ESPHomeBluetoothGATTService]
+    ) -> ESPHomeFrame {
+        var writer = ProtoWriter()
+        writer.writeUInt64(field: 1, value: address)
+        for service in services {
+            writer.writeMessage(field: 2) { svc in
+                svc.writeUInt64(field: 1, value: service.uuid.0, force: true)
+                svc.writeUInt64(field: 1, value: service.uuid.1, force: true)
+                svc.writeUInt32(field: 2, value: service.handle)
+                for characteristic in service.characteristics {
+                    svc.writeMessage(field: 3) { chr in
+                        chr.writeUInt64(field: 1, value: characteristic.uuid.0, force: true)
+                        chr.writeUInt64(field: 1, value: characteristic.uuid.1, force: true)
+                        chr.writeUInt32(field: 2, value: characteristic.handle)
+                        chr.writeUInt32(field: 3, value: characteristic.properties)
+                        for descriptor in characteristic.descriptors {
+                            chr.writeMessage(field: 4) { desc in
+                                desc.writeUInt64(field: 1, value: descriptor.uuid.0, force: true)
+                                desc.writeUInt64(field: 1, value: descriptor.uuid.1, force: true)
+                                desc.writeUInt32(field: 2, value: descriptor.handle)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return ESPHomeFrame(
+            messageType: ESPHomeMessageType.bluetoothGATTGetServicesResponse.rawValue,
+            payload: writer.data
+        )
+    }
+
+    static func encodeGATTGetServicesDoneResponse(address: UInt64) -> ESPHomeFrame {
+        var writer = ProtoWriter()
+        writer.writeUInt64(field: 1, value: address)
+        return ESPHomeFrame(
+            messageType: ESPHomeMessageType.bluetoothGATTGetServicesDoneResponse.rawValue,
+            payload: writer.data
+        )
+    }
+
+    static func encodeGATTReadResponse(address: UInt64, handle: UInt32, data: Data) -> ESPHomeFrame {
+        var writer = ProtoWriter()
+        writer.writeUInt64(field: 1, value: address)
+        writer.writeUInt32(field: 2, value: handle)
+        writer.writeBytes(field: 3, value: data)
+        return ESPHomeFrame(
+            messageType: ESPHomeMessageType.bluetoothGATTReadResponse.rawValue,
+            payload: writer.data
+        )
+    }
+
+    static func encodeGATTWriteResponse(address: UInt64, handle: UInt32) -> ESPHomeFrame {
+        var writer = ProtoWriter()
+        writer.writeUInt64(field: 1, value: address)
+        writer.writeUInt32(field: 2, value: handle)
+        return ESPHomeFrame(
+            messageType: ESPHomeMessageType.bluetoothGATTWriteResponse.rawValue,
+            payload: writer.data
+        )
+    }
+
+    static func encodeGATTNotifyResponse(address: UInt64, handle: UInt32) -> ESPHomeFrame {
+        var writer = ProtoWriter()
+        writer.writeUInt64(field: 1, value: address)
+        writer.writeUInt32(field: 2, value: handle)
+        return ESPHomeFrame(
+            messageType: ESPHomeMessageType.bluetoothGATTNotifyResponse.rawValue,
+            payload: writer.data
+        )
+    }
+
+    static func encodeGATTNotifyDataResponse(address: UInt64, handle: UInt32, data: Data) -> ESPHomeFrame {
+        var writer = ProtoWriter()
+        writer.writeUInt64(field: 1, value: address)
+        writer.writeUInt32(field: 2, value: handle)
+        writer.writeBytes(field: 3, value: data)
+        return ESPHomeFrame(
+            messageType: ESPHomeMessageType.bluetoothGATTNotifyDataResponse.rawValue,
+            payload: writer.data
+        )
+    }
+
+    static func encodeGATTErrorResponse(address: UInt64, handle: UInt32, error: Int32) -> ESPHomeFrame {
+        var writer = ProtoWriter()
+        writer.writeUInt64(field: 1, value: address)
+        writer.writeUInt32(field: 2, value: handle)
+        writer.writeInt32(field: 3, value: error)
+        return ESPHomeFrame(
+            messageType: ESPHomeMessageType.bluetoothGATTErrorResponse.rawValue,
+            payload: writer.data
+        )
     }
 }

@@ -238,16 +238,15 @@ Home Assistant Core startup and runtime stability must **never** depend on Bluet
 | `Tests/MachaCoreTests/BluetoothProxyServiceTests.swift` | End-to-end TCP proxy tests with a mock scanner backend, peer IP filtering, and Bluetooth state transition tests. |
 
 ### Phased Delivery
-1. **Phase 1 — BLE Advertisement Scanning (MVP)**
+1. **Phase 1 — BLE Advertisement Scanning (Implemented)**
    - `Info.plist` key, `MachaPreferences` toggle, Preferences UI + permission banner.
    - `ESPHomeNativeAPI`, `CoreBluetoothBridge` (scanning + MAC resolution + AD TLV encoding), `BluetoothProxyService`, guest-only `MDNSRelay` discovery, and `MachaRuntime` wiring.
    - *Enables*: BTHome, Xiaomi, Govee, Ruuvi, Inkbird, SwitchBot sensors, BLE presence tracking.
-2. **Phase 2 — Active GATT Connections**
-   - Connection slot management, full GATT table discovery with deterministic synthetic ATT handles, read/write/notify RPCs, and CCCD-to-`setNotifyValue` translation.
+2. **Phase 2 — Active GATT Connections & Scanner Mode Switching (Implemented)**
+   - Connection slot management (`defaultMaxConnections = 3`, `BluetoothConnectionsFreeResponse`), full GATT table discovery with deterministic synthetic 16-bit ATT handles (`1...N`), characteristic & descriptor read/write/notify RPCs over `CBPeripheralDelegate`, dynamic passive/active scanner mode switching (`BluetoothScannerSetModeRequest`), and automatic peripheral disconnect on client disconnect or proxy stop.
    - *Enables*: SwitchBot actuators, BLE locks, scales, and active-control BLE devices.
-3. **Phase 3 — Hardening & Polish**
-   - Dynamic passive/active scan mode switching (`BluetoothScannerSetModeRequest`).
-   - Optional Noise PSK support and live status reporting (connected clients, devices in range, active GATT connections) in Preferences or menu bar.
+3. **Phase 3 — Hardening & Polish (Future)**
+   - Optional BLE pairing/bonding, Noise PSK support, and live status reporting (connected clients, devices in range, active GATT connections) in Preferences or menu bar.
 
 ---
 

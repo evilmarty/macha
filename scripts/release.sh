@@ -50,7 +50,7 @@ esac
 archive_path="dist/macHA-${version}.zip"
 rm -rf dist/macHA.app "$archive_path"
 
-sh scripts/build-app.sh
+CODE_SIGN_IDENTITY="${CODE_SIGN_IDENTITY:--}" sh scripts/build-app.sh
 
 ditto -c -k --sequesterRsrc --keepParent dist/macHA.app "$archive_path"
 

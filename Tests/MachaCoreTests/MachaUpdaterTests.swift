@@ -37,18 +37,29 @@ final class MachaUpdaterTests: XCTestCase {
     }
 
     func testSigningIdentityMatching() {
-        let teamA = MachaSigningIdentity(teamIdentifier: "TEAM123", leafCertificateSHA256: "aaa")
-        let teamASame = MachaSigningIdentity(teamIdentifier: "TEAM123", leafCertificateSHA256: "bbb")
-        let teamB = MachaSigningIdentity(teamIdentifier: "TEAM999", leafCertificateSHA256: "aaa")
-        let certOnly1 = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: "ccc")
-        let certOnly2 = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: "ccc")
+        let teamA = MachaSigningIdentity(teamIdentifier: "TEAM123", leafCertificateSHA256: "aaa", signingIdentifier: "app.macha.supervisor")
+        let teamASame = MachaSigningIdentity(teamIdentifier: "TEAM123", leafCertificateSHA256: "bbb", signingIdentifier: "app.macha.supervisor")
+        let teamB = MachaSigningIdentity(teamIdentifier: "TEAM999", leafCertificateSHA256: "aaa", signingIdentifier: "app.macha.supervisor")
+        let certOnly1 = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: "ccc", signingIdentifier: "app.macha.supervisor")
+        let certOnly2 = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: "ccc", signingIdentifier: "app.macha.supervisor")
         let unsigned = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: nil)
+        let adHoc = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: nil, isAdHoc: true, signingIdentifier: "app.macha.supervisor")
+        let adHocOtherID = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: nil, isAdHoc: true, signingIdentifier: "com.other.app")
 
         XCTAssertTrue(teamA.matches(teamASame))
         XCTAssertFalse(teamA.matches(teamB))
         XCTAssertTrue(certOnly1.matches(certOnly2))
         XCTAssertFalse(unsigned.matches(unsigned))
         XCTAssertFalse(teamA.matches(unsigned))
+
+        // Ad-hoc -> ad-hoc with matching signing identifier is allowed
+        XCTAssertTrue(adHoc.matches(adHoc))
+        XCTAssertFalse(adHocOtherID.matches(adHoc))
+        // One-way ad-hoc -> certificate-signed upgrade is allowed
+        XCTAssertTrue(teamA.matches(adHoc))
+        // Certificate-signed -> ad-hoc downgrade is rejected
+        XCTAssertFalse(adHoc.matches(teamA))
+        XCTAssertFalse(unsigned.matches(adHoc))
     }
 
     func testValidateInstallLocationRejectsNonAppAndTranslocatedPaths() async throws {

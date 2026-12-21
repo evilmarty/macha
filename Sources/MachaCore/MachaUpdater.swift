@@ -56,20 +56,53 @@ public enum MachaUpdateError: LocalizedError, Equatable, Sendable {
 public struct MachaSigningIdentity: Equatable, Sendable {
     public let teamIdentifier: String?
     public let leafCertificateSHA256: String?
+    public let isAdHoc: Bool
+    public let signingIdentifier: String?
 
-    public init(teamIdentifier: String?, leafCertificateSHA256: String?) {
+    public init(
+        teamIdentifier: String?,
+        leafCertificateSHA256: String?,
+        isAdHoc: Bool = false,
+        signingIdentifier: String? = nil
+    ) {
         self.teamIdentifier = teamIdentifier
         self.leafCertificateSHA256 = leafCertificateSHA256
+        self.isAdHoc = isAdHoc
+        self.signingIdentifier = signingIdentifier
     }
 
-    public func matches(_ other: MachaSigningIdentity) -> Bool {
+    public var hasCertificateIdentity: Bool {
+        if let team = teamIdentifier, !team.isEmpty { return true }
+        if let cert = leafCertificateSHA256, !cert.isEmpty { return true }
+        return false
+    }
+
+    var displayDescription: String {
+        if let team = teamIdentifier, !team.isEmpty { return team }
+        if let cert = leafCertificateSHA256, !cert.isEmpty { return cert }
+        if isAdHoc { return "ad-hoc(\(signingIdentifier ?? "unknown"))" }
+        return "unsigned"
+    }
+
+    /// Returns whether a staged update with `self` may replace an installed app with `current`.
+    public func matches(_ current: MachaSigningIdentity) -> Bool {
         if let leftTeam = teamIdentifier, !leftTeam.isEmpty,
-           let rightTeam = other.teamIdentifier, !rightTeam.isEmpty {
+           let rightTeam = current.teamIdentifier, !rightTeam.isEmpty {
             return leftTeam == rightTeam
         }
         if let leftCert = leafCertificateSHA256, !leftCert.isEmpty,
-           let rightCert = other.leafCertificateSHA256, !rightCert.isEmpty {
+           let rightCert = current.leafCertificateSHA256, !rightCert.isEmpty {
             return leftCert == rightCert
+        }
+        // Allow ad-hoc -> ad-hoc (matching signing identifier) and one-way ad-hoc -> signed upgrades,
+        // while blocking signed -> ad-hoc downgrades.
+        if current.isAdHoc && !current.hasCertificateIdentity {
+            guard let stagedID = signingIdentifier, !stagedID.isEmpty,
+                  let currentID = current.signingIdentifier, !currentID.isEmpty,
+                  stagedID == currentID else {
+                return false
+            }
+            return isAdHoc || hasCertificateIdentity
         }
         return false
     }
@@ -82,9 +115,9 @@ public enum MachaCodeSignatureVerifier {
         let stagedIdentity = try signingIdentity(at: stagedApp)
         let currentIdentity = try signingIdentity(at: currentApp)
         guard stagedIdentity.matches(currentIdentity) else {
-            let expected = currentIdentity.teamIdentifier ?? currentIdentity.leafCertificateSHA256 ?? "unknown"
-            let actual = stagedIdentity.teamIdentifier ?? stagedIdentity.leafCertificateSHA256 ?? "unknown"
-            throw MachaUpdateError.signingIdentityMismatch("expected \(expected), got \(actual)")
+            throw MachaUpdateError.signingIdentityMismatch(
+                "expected \(currentIdentity.displayDescription), got \(stagedIdentity.displayDescription)"
+            )
         }
     }
 
@@ -116,12 +149,20 @@ public enum MachaCodeSignatureVerifier {
             throw MachaUpdateError.codeSignatureInvalid("unable to copy signing information (OSStatus \(infoStatus))")
         }
         let teamIdentifier = info[kSecCodeInfoTeamIdentifier as String] as? String
+        let signingIdentifier = info[kSecCodeInfoIdentifier as String] as? String
+        let codeFlags = (info[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
+        let isAdHoc = (codeFlags & SecCodeSignatureFlags.adhoc.rawValue) != 0
         var leafSHA256: String?
         if let certs = info[kSecCodeInfoCertificates as String] as? [SecCertificate], let leaf = certs.first {
             let data = SecCertificateCopyData(leaf) as Data
             leafSHA256 = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         }
-        return MachaSigningIdentity(teamIdentifier: teamIdentifier, leafCertificateSHA256: leafSHA256)
+        return MachaSigningIdentity(
+            teamIdentifier: teamIdentifier,
+            leafCertificateSHA256: leafSHA256,
+            isAdHoc: isAdHoc,
+            signingIdentifier: signingIdentifier
+        )
     }
 }
 

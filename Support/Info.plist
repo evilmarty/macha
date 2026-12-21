@@ -28,6 +28,8 @@
     <true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>macHA sends system events to reboot or shut down your Mac when requested by Home Assistant.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>macHA scans for nearby Bluetooth devices to expose them to Home Assistant.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>macHA makes Home Assistant accessible on your local network.</string>
     <key>NSLocationUsageDescription</key>

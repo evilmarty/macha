@@ -129,11 +129,13 @@ public struct MachaPreferences: Sendable {
     public let logGenerations: Int
     public let sharedFolderOrigins: SharedFolderOrigins
     public let allowHostPowerControl: Bool
+    public let bluetoothProxyEnabled: Bool
     public let serialPortConfigurations: [SerialPortConfiguration]
 
     public static let domain = "app.macha.supervisor"
     public static let sharedFolderOriginsKey = "SharedFolderOrigins"
     public static let allowHostPowerControlKey = "AllowHostPowerControl"
+    public static let bluetoothProxyEnabledKey = "BluetoothProxyEnabled"
     public static let serialPortConfigurationsKey = "SerialPortConfigurations"
 
     public init(defaults: UserDefaults = .standard) throws {
@@ -158,6 +160,7 @@ public struct MachaPreferences: Sendable {
         }
         startCoreAutomatically = try boolean("StartCoreAutomatically", default: true)
         allowHostPowerControl = try boolean(Self.allowHostPowerControlKey, default: false)
+        bluetoothProxyEnabled = try boolean(Self.bluetoothProxyEnabledKey, default: false)
         logMaxBytes = UInt64(try integer("LogMaxBytes", default: 1_048_576, range: 1...67_108_864))
         logGenerations = try integer("LogGenerations", default: 3, range: 1...100)
         guard logMaxBytes * UInt64(logGenerations) <= 67_108_864 else {
@@ -215,6 +218,7 @@ public struct MachaPreferences: Sendable {
         let initialValues: [String: Any] = [
             "StartCoreAutomatically": startCoreAutomatically,
             Self.allowHostPowerControlKey: allowHostPowerControl,
+            Self.bluetoothProxyEnabledKey: bluetoothProxyEnabled,
             "LogMaxBytes": logMaxBytes,
             "LogGenerations": logGenerations
         ]
@@ -227,6 +231,12 @@ public struct MachaPreferences: Sendable {
         _ allow: Bool, to defaults: UserDefaults = .standard
     ) {
         defaults.set(allow, forKey: allowHostPowerControlKey)
+    }
+
+    public static func saveBluetoothProxyEnabled(
+        _ enabled: Bool, to defaults: UserDefaults = .standard
+    ) {
+        defaults.set(enabled, forKey: bluetoothProxyEnabledKey)
     }
 
     public static func saveSharedFolderOrigins(

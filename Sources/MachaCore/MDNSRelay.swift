@@ -103,6 +103,181 @@ func multicastMDNSQuestions(_ packet: Data) -> Data? {
     return Data(bytes)
 }
 
+struct MDNSLocalService: Sendable, Equatable {
+    let instanceName: String
+    let serviceType: String
+    let hostName: String
+    let ipv4: String
+    let port: UInt16
+    let txtRecords: [String: String]
+
+    var fullInstanceName: String {
+        "\(instanceName).\(serviceType)"
+    }
+}
+
+func mdnsEncodeDNSName(_ name: String) -> Data {
+    var out = Data()
+    for label in name.split(separator: ".", omittingEmptySubsequences: true) {
+        let bytes = Array(label.utf8)
+        guard !bytes.isEmpty, bytes.count <= 63 else { continue }
+        out.append(UInt8(bytes.count))
+        out.append(contentsOf: bytes)
+    }
+    out.append(0)
+    return out
+}
+
+func mdnsEncodeLocalServiceAnnouncement(_ service: MDNSLocalService, ttl: UInt32 = 120) -> Data {
+    var ip = in_addr()
+    let hasIPv4 = inet_pton(AF_INET, service.ipv4, &ip) == 1
+    let answerCount: UInt16 = hasIPv4 ? 4 : 3
+
+    var packet = Data()
+    func appendUInt16(_ value: UInt16) {
+        var big = value.bigEndian
+        withUnsafeBytes(of: &big) { packet.append(contentsOf: $0) }
+    }
+    func appendUInt32(_ value: UInt32) {
+        var big = value.bigEndian
+        withUnsafeBytes(of: &big) { packet.append(contentsOf: $0) }
+    }
+    func appendRecord(name: String, type: UInt16, recordClass: UInt16, ttl: UInt32, rdata: Data) {
+        packet.append(mdnsEncodeDNSName(name))
+        appendUInt16(type)
+        appendUInt16(recordClass)
+        appendUInt32(ttl)
+        appendUInt16(UInt16(rdata.count))
+        packet.append(rdata)
+    }
+
+    // DNS header: ID=0, QR=1|AA=1 (0x8400), QDCOUNT=0, ANCOUNT=answerCount, NSCOUNT=0, ARCOUNT=0
+    appendUInt16(0)
+    appendUInt16(0x8400)
+    appendUInt16(0)
+    appendUInt16(answerCount)
+    appendUInt16(0)
+    appendUInt16(0)
+
+    // PTR: _esphomelib._tcp.local -> <instance>._esphomelib._tcp.local
+    appendRecord(
+        name: service.serviceType,
+        type: 12,
+        recordClass: 0x0001,
+        ttl: ttl,
+        rdata: mdnsEncodeDNSName(service.fullInstanceName)
+    )
+
+    // SRV: <instance>._esphomelib._tcp.local -> priority=0, weight=0, port, target=<hostName>
+    var srvData = Data()
+    var zero: UInt16 = 0
+    var portBE = service.port.bigEndian
+    withUnsafeBytes(of: &zero) { srvData.append(contentsOf: $0) }
+    withUnsafeBytes(of: &zero) { srvData.append(contentsOf: $0) }
+    withUnsafeBytes(of: &portBE) { srvData.append(contentsOf: $0) }
+    srvData.append(mdnsEncodeDNSName(service.hostName))
+    appendRecord(
+        name: service.fullInstanceName,
+        type: 33,
+        recordClass: 0x8001,
+        ttl: ttl,
+        rdata: srvData
+    )
+
+    // TXT: <instance>._esphomelib._tcp.local
+    var txtData = Data()
+    for (key, value) in service.txtRecords.sorted(by: { $0.key < $1.key }) {
+        let entry = Array("\(key)=\(value)".utf8)
+        guard entry.count <= 255 else { continue }
+        txtData.append(UInt8(entry.count))
+        txtData.append(contentsOf: entry)
+    }
+    if txtData.isEmpty {
+        txtData.append(0)
+    }
+    appendRecord(
+        name: service.fullInstanceName,
+        type: 16,
+        recordClass: 0x8001,
+        ttl: ttl,
+        rdata: txtData
+    )
+
+    // A: <hostName> -> ipv4
+    if hasIPv4 {
+        let ipData = withUnsafeBytes(of: &ip) { Data($0) }
+        appendRecord(
+            name: service.hostName,
+            type: 1,
+            recordClass: 0x8001,
+            ttl: ttl,
+            rdata: ipData
+        )
+    }
+
+    return packet
+}
+
+func mdnsQueryMatchesLocalService(_ packet: Data, service: MDNSLocalService) -> Bool {
+    guard packet.count >= 12, packet[2] & 0x80 == 0 else { return false }
+    let questionCount = Int(packet[4]) << 8 | Int(packet[5])
+    guard questionCount > 0 else { return false }
+
+    let targets: Set<String> = [
+        "_services._dns-sd._udp.local",
+        service.serviceType.lowercased(),
+        service.fullInstanceName.lowercased(),
+        service.hostName.lowercased()
+    ]
+
+    var offset = 12
+    for _ in 0..<questionCount {
+        guard let (name, nextOffset) = mdnsReadDNSName(in: packet, from: offset),
+              nextOffset + 4 <= packet.count else {
+            return false
+        }
+        if targets.contains(name.lowercased()) {
+            return true
+        }
+        offset = nextOffset + 4
+    }
+    return false
+}
+
+private func mdnsReadDNSName(in packet: Data, from start: Int) -> (String, Int)? {
+    var labels: [String] = []
+    var cursor = start
+    var jumped = false
+    var nextOffset = start
+    var steps = 0
+
+    while cursor < packet.count {
+        steps += 1
+        guard steps <= 128 else { return nil }
+        let length = Int(packet[cursor])
+        if length == 0 {
+            if !jumped { nextOffset = cursor + 1 }
+            return (labels.joined(separator: "."), nextOffset)
+        }
+        if length & 0xC0 == 0xC0 {
+            guard cursor + 1 < packet.count else { return nil }
+            let pointer = ((length & 0x3F) << 8) | Int(packet[cursor + 1])
+            guard pointer < packet.count else { return nil }
+            if !jumped {
+                nextOffset = cursor + 2
+                jumped = true
+            }
+            cursor = pointer
+            continue
+        }
+        guard length & 0xC0 == 0, cursor + 1 + length <= packet.count else { return nil }
+        let slice = packet[(cursor + 1)..<(cursor + 1 + length)]
+        labels.append(String(decoding: slice, as: UTF8.self))
+        cursor += 1 + length
+    }
+    return nil
+}
+
 final class MDNSRelay: @unchecked Sendable {
     private static let port: UInt16 = 5353
     private let queue = DispatchQueue(label: "app.macha.mdns-relay")
@@ -124,6 +299,7 @@ final class MDNSRelay: @unchecked Sendable {
     private var closed = false
     private var stopWaiters: [CheckedContinuation<Void, Never>] = []
     private var loopGuard = MDNSLoopGuard()
+    private var localService: MDNSLocalService?
 
     init(gateway: String, guest: String, onFailure: @escaping @Sendable (String) -> Void) throws {
         var guestAddress = in_addr()
@@ -189,6 +365,27 @@ final class MDNSRelay: @unchecked Sendable {
         }
         if let ipv6Error {
             onFailure("IPv6 mDNS is unavailable: \(ipv6Error.localizedDescription)")
+        }
+    }
+
+    func publishLocalService(_ service: MDNSLocalService) {
+        queue.async { [self] in
+            guard !stopping else { return }
+            localService = service
+            let packet = mdnsEncodeLocalServiceAnnouncement(service, ttl: 120)
+            let now = ProcessInfo.processInfo.systemUptime
+            try? send(packet, via: gateway, now: now)
+        }
+    }
+
+    func unpublishLocalService() {
+        queue.async { [self] in
+            guard let service = localService else { return }
+            localService = nil
+            guard !stopping else { return }
+            let packet = mdnsEncodeLocalServiceAnnouncement(service, ttl: 0)
+            let now = ProcessInfo.processInfo.systemUptime
+            try? send(packet, via: gateway, now: now)
         }
     }
 
@@ -489,6 +686,10 @@ final class MDNSRelay: @unchecked Sendable {
                              multicastDestination: packet.destination.s_addr == group.s_addr,
                              response: packet.data[2] & 0x80 != 0) {
         case .guestQuery:
+            if let service = localService, mdnsQueryMatchesLocalService(packet.data, service: service) {
+                let response = mdnsEncodeLocalServiceAnnouncement(service, ttl: 120)
+                try send(response, via: gateway, now: now)
+            }
             guard let query = multicastMDNSQuestions(packet.data) else { return }
             for interface in lan { try send(query, via: interface, now: now) }
             if let fdIPv6 {

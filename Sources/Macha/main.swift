@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let defaults: UserDefaults
     private(set) var preferencesWindowController: PreferencesWindowController?
     private var wifiLocationPermission: WiFiLocationPermissionController?
+    private let bluetoothPermission = BluetoothPermissionController()
     private var logs: LogStore?
     private var launchError: String?
     private var displayedError: String?
@@ -781,14 +782,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let loadedPreferences = try? MachaPreferences(defaults: defaults)
             let initialOrigins = loadedPreferences?.sharedFolderOrigins ?? .default
             let initialAllowHostPowerControl = loadedPreferences?.allowHostPowerControl ?? false
+            let initialBluetoothProxyEnabled = loadedPreferences?.bluetoothProxyEnabled ?? false
             let initialSerialPorts = loadedPreferences?.serialPortConfigurations ?? []
             controller = PreferencesWindowController(
                 dataDirectory: directory,
                 defaults: defaults,
                 initialOrigins: initialOrigins,
                 initialAllowHostPowerControl: initialAllowHostPowerControl,
+                initialBluetoothProxyEnabled: initialBluetoothProxyEnabled,
                 initialSerialPortConfigurations: initialSerialPorts,
                 initialWiFiLocationStatus: locationPermission.status,
+                initialBluetoothPermissionStatus: bluetoothPermission.status,
                 coreState: supervisor?.state,
                 installedApps: supervisor?.installedApps ?? [],
                 onOriginsChange: { [weak self] origins in
@@ -799,6 +803,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     guard let runtime = self?.runtime else { return }
                     Task { await runtime.updateAllowHostPowerControl(allow) }
                 },
+                onBluetoothProxyEnabledChange: { [weak self] enabled in
+                    guard let runtime = self?.runtime else { return }
+                    Task { await runtime.updateBluetoothProxyEnabled(enabled) }
+                },
                 onSerialPortConfigurationsChange: { [weak self] configurations in
                     guard let runtime = self?.runtime else { return }
                     Task { await runtime.updateSerialPortConfigurations(configurations) }
@@ -808,6 +816,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 },
                 openWiFiLocationSettings: { [weak locationPermission] in
                     locationPermission?.openSystemSettings()
+                },
+                openBluetoothSettings: { [weak self] in
+                    self?.bluetoothPermission.openSystemSettings()
                 },
                 onRestart: { [weak self] restartCore, appSlugs in
                     guard let supervisor = self?.supervisor else { return }
@@ -823,6 +834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             preferencesWindowController = controller
         }
         controller.updateWiFiLocationStatus(locationPermission.status)
+        controller.updateBluetoothPermissionStatus(bluetoothPermission.status)
         controller.updateRuntimeState(coreState: supervisor?.state, installedApps: supervisor?.installedApps ?? [])
         NSApplication.shared.activate(ignoringOtherApps: true)
         controller.showWindow(nil)

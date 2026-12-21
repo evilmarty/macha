@@ -121,6 +121,7 @@ private struct ActiveInstance {
     let guest: (any GuestRuntimeGuest)?
     var forwarder: PortForwarder?
     var discoveryRelay: MDNSRelay?
+    var bluetoothProxy: BluetoothProxyService?
     var created = false
     var started = false
 }
@@ -140,6 +141,7 @@ public actor MachaRuntime: SupervisorRuntime {
     private var installedCoreVersion: String = CoreVersion.minimumSupportedString
     private var sharedFolderOrigins: SharedFolderOrigins
     private var allowHostPowerControl: Bool
+    private var bluetoothProxyEnabled: Bool
     private var serialPortConfigurations: [SerialPortConfiguration]
     public nonisolated let logs: LogStore
     private nonisolated let coreLog: SupervisorLog
@@ -180,6 +182,7 @@ public actor MachaRuntime: SupervisorRuntime {
         self.preferences = preferences
         self.sharedFolderOrigins = preferences?.sharedFolderOrigins ?? .default
         self.allowHostPowerControl = preferences?.allowHostPowerControl ?? false
+        self.bluetoothProxyEnabled = preferences?.bluetoothProxyEnabled ?? false
         self.serialPortConfigurations = preferences?.serialPortConfigurations ?? []
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -232,6 +235,57 @@ public actor MachaRuntime: SupervisorRuntime {
 
     public func updateAllowHostPowerControl(_ allow: Bool) {
         allowHostPowerControl = allow
+    }
+
+    public func updateBluetoothProxyEnabled(_ enabled: Bool) async {
+        bluetoothProxyEnabled = enabled
+        guard active != nil, hostPortOverride == nil else { return }
+        if enabled {
+            await startBluetoothProxyIfEnabled()
+        } else {
+            await stopBluetoothProxy()
+        }
+    }
+
+    private func startBluetoothProxyIfEnabled() async {
+        guard bluetoothProxyEnabled,
+              active?.bluetoothProxy == nil,
+              let network = supervisorNetwork else {
+            return
+        }
+        let identity = BluetoothProxyService.defaultIdentity(directory: directory)
+        let proxy = BluetoothProxyService(
+            bindHost: network.gateway,
+            preferredPort: BluetoothProxyService.defaultPort,
+            allowedPeerIP: network.guest,
+            identity: identity,
+            onWarning: { [supervisorLog] message in
+                do { try supervisorLog.record("Bluetooth proxy: \(message)") }
+                catch { NSLog("macha: Bluetooth proxy: %@", message) }
+            }
+        )
+        do {
+            let port = try await proxy.start()
+            guard active != nil, bluetoothProxyEnabled else {
+                await proxy.stop()
+                return
+            }
+            active?.bluetoothProxy = proxy
+            active?.discoveryRelay?.publishLocalService(proxy.localServiceAnnouncement(port: port))
+            try? supervisorLog.record("Bluetooth proxy listening on \(network.gateway):\(port) for \(network.guest).")
+        } catch {
+            let message = "Bluetooth proxy could not start: \(error.localizedDescription)"
+            try? supervisorLog.record(message)
+            reportEvent?(.discoveryWarning(message))
+        }
+    }
+
+    private func stopBluetoothProxy() async {
+        active?.discoveryRelay?.unpublishLocalService()
+        guard let proxy = active?.bluetoothProxy else { return }
+        active?.bluetoothProxy = nil
+        await proxy.stop()
+        try? supervisorLog.record("Bluetooth proxy stopped.")
     }
 
     public func updateSerialPortConfigurations(_ configurations: [SerialPortConfiguration]) {
@@ -720,6 +774,7 @@ public actor MachaRuntime: SupervisorRuntime {
                 } catch {
                     reportEvent?(.discoveryWarning("Network discovery is unavailable: \(error.localizedDescription)"))
                 }
+                await startBluetoothProxyIfEnabled()
             }
             try checkStartup(generation)
             return (guest, gateway, addresses)
@@ -1633,6 +1688,8 @@ public actor MachaRuntime: SupervisorRuntime {
         var failures: [String] = []
         do { try await instance.forwarder?.stop() }
         catch { failures.append("Forwarder cleanup failed: \(error.localizedDescription)") }
+        instance.discoveryRelay?.unpublishLocalService()
+        await instance.bluetoothProxy?.stop()
         await instance.discoveryRelay?.stop()
         if instance.created {
             if instance.started && graceful {

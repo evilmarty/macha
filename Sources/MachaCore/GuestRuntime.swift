@@ -113,6 +113,7 @@ struct GuestSerialPortSpecification: Sendable {
     let guestAliases: [String]
     let optional: Bool
     let onDisconnect: (@Sendable (String, String) -> Void)?
+    let onReconnect: (@Sendable (String) -> Void)?
     let onError: (@Sendable (String, String) -> Void)?
 
     init(
@@ -121,6 +122,7 @@ struct GuestSerialPortSpecification: Sendable {
         guestAliases: [String] = [],
         optional: Bool = false,
         onDisconnect: (@Sendable (String, String) -> Void)? = nil,
+        onReconnect: (@Sendable (String) -> Void)? = nil,
         onError: (@Sendable (String, String) -> Void)? = nil
     ) {
         self.devicePath = devicePath
@@ -128,6 +130,7 @@ struct GuestSerialPortSpecification: Sendable {
         self.guestAliases = guestAliases
         self.optional = optional
         self.onDisconnect = onDisconnect
+        self.onReconnect = onReconnect
         self.onError = onError
     }
 }

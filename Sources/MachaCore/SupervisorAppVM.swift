@@ -699,6 +699,9 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                     baudRate: item.baudRate,
                     onDisconnect: { path, reason in
                         factory.report("App \(record.slug) serial device \(path) disconnected: \(reason)")
+                    },
+                    onReconnect: { path in
+                        factory.report("App \(record.slug) serial device \(path) reconnected.")
                     }
                 )
                 serialBridges.append(bridge)

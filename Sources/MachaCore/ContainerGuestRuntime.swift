@@ -223,7 +223,8 @@ struct ContainerGuestRuntime: GuestRuntimeModule {
                     let bridge = try SerialPortBridge(
                         devicePath: port.devicePath,
                         baudRate: port.baudRate,
-                        onDisconnect: port.onDisconnect
+                        onDisconnect: port.onDisconnect,
+                        onReconnect: port.onReconnect
                     )
                     serialBridges.append(bridge)
                     let guestDevice = "/dev/hvc\(serialBridges.count)"

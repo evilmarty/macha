@@ -3,6 +3,7 @@ import Foundation
 import IOKit
 import IOKit.serial
 import IOKit.usb
+import os
 
 public struct HostSerialDeviceInfo: Equatable, Hashable, Sendable {
     public let devicePath: String
@@ -316,5 +317,127 @@ enum HostUSBSerialDevices {
             return number.int64Value
         }
         return nil
+    }
+}
+
+public final class HostUSBSerialMonitor: @unchecked Sendable {
+    private let queue: DispatchQueue
+    private let onChange: @Sendable () -> Void
+    private let debounceInterval: TimeInterval
+    private let lock = OSAllocatedUnfairLock(initialState: false)
+    private var notificationPort: IONotificationPortRef?
+    private var addedIterator: io_iterator_t = 0
+    private var removedIterator: io_iterator_t = 0
+    private var pendingWorkItem: DispatchWorkItem?
+
+    public init?(
+        debounceInterval: TimeInterval = 0.25,
+        onChange: @escaping @Sendable () -> Void
+    ) {
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else {
+            return nil
+        }
+        let queue = DispatchQueue(label: "app.macha.usb-serial-monitor")
+        self.queue = queue
+        self.onChange = onChange
+        self.debounceInterval = debounceInterval
+        self.notificationPort = port
+
+        IONotificationPortSetDispatchQueue(port, queue)
+
+        let refCon = Unmanaged.passUnretained(self).toOpaque()
+        let callback: IOServiceMatchingCallback = { refCon, iterator in
+            guard let refCon else { return }
+            let monitor = Unmanaged<HostUSBSerialMonitor>.fromOpaque(refCon).takeUnretainedValue()
+            monitor.handleNotification(iterator)
+        }
+
+        guard let addedMatching = IOServiceMatching(kIOSerialBSDServiceValue),
+              IOServiceAddMatchingNotification(
+                  port,
+                  kIOFirstMatchNotification,
+                  addedMatching,
+                  callback,
+                  refCon,
+                  &addedIterator
+              ) == KERN_SUCCESS else {
+            IONotificationPortDestroy(port)
+            self.notificationPort = nil
+            return nil
+        }
+
+        guard let removedMatching = IOServiceMatching(kIOSerialBSDServiceValue),
+              IOServiceAddMatchingNotification(
+                  port,
+                  kIOTerminatedNotification,
+                  removedMatching,
+                  callback,
+                  refCon,
+                  &removedIterator
+              ) == KERN_SUCCESS else {
+            IOObjectRelease(addedIterator)
+            addedIterator = 0
+            IONotificationPortDestroy(port)
+            self.notificationPort = nil
+            return nil
+        }
+
+        Self.drain(addedIterator)
+        Self.drain(removedIterator)
+    }
+
+    deinit {
+        stop()
+    }
+
+    public func stop() {
+        let shouldStop = lock.withLock { stopped -> Bool in
+            guard !stopped else { return false }
+            stopped = true
+            return true
+        }
+        guard shouldStop else { return }
+        queue.sync {
+            pendingWorkItem?.cancel()
+            pendingWorkItem = nil
+            if addedIterator != 0 {
+                IOObjectRelease(addedIterator)
+                addedIterator = 0
+            }
+            if removedIterator != 0 {
+                IOObjectRelease(removedIterator)
+                removedIterator = 0
+            }
+            if let port = notificationPort {
+                IONotificationPortDestroy(port)
+                notificationPort = nil
+            }
+        }
+    }
+
+    private func handleNotification(_ iterator: io_iterator_t) {
+        let count = Self.drain(iterator)
+        guard count > 0 else { return }
+        guard !lock.withLock({ $0 }) else { return }
+
+        pendingWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, !self.lock.withLock({ $0 }) else { return }
+            self.onChange()
+        }
+        pendingWorkItem = workItem
+        queue.asyncAfter(deadline: .now() + debounceInterval, execute: workItem)
+    }
+
+    @discardableResult
+    private static func drain(_ iterator: io_iterator_t) -> Int {
+        var count = 0
+        while true {
+            let service = IOIteratorNext(iterator)
+            if service == 0 { break }
+            IOObjectRelease(service)
+            count += 1
+        }
+        return count
     }
 }

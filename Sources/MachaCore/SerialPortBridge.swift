@@ -202,16 +202,37 @@ final class SerialPortBridge: @unchecked Sendable {
     private static let iossIOSpeed: UInt = 0x8008_5402
     private static let maxPendingBytes = 64 * 1024
 
+    private final class DeviceFDTracker {
+        private let fd: Int32
+        private var remaining = 2
+        private var closed = false
+
+        init(fd: Int32) {
+            self.fd = fd
+        }
+
+        func release() {
+            remaining -= 1
+            if remaining == 0, !closed {
+                closed = true
+                Darwin.close(fd)
+            }
+        }
+    }
+
     let devicePath: String
     let baudRate: UInt32
     let guestReadHandle: FileHandle
     let guestWriteHandle: FileHandle
 
     private let queue: DispatchQueue
-    private let deviceFD: Int32
+    private let validateDevicePath: Bool
+    private let exclusive: Bool
+    private var deviceFD: Int32
     private let hostToGuestWriteFD: Int32
     private let guestToHostReadFD: Int32
     private let onDisconnect: (@Sendable (String, String) -> Void)?
+    private let onReconnect: (@Sendable (String) -> Void)?
 
     private let lock = OSAllocatedUnfairLock(initialState: State())
     private struct State {
@@ -223,20 +244,20 @@ final class SerialPortBridge: @unchecked Sendable {
     private var deviceWriteSource: DispatchSourceWrite?
     private var guestReadSource: DispatchSourceRead?
     private var hostToGuestWriteSource: DispatchSourceWrite?
+    private var reconnectMonitor: HostUSBSerialMonitor?
 
     private var deviceWriteSuspended = true
     private var hostToGuestWriteSuspended = true
     private var pendingToDevice = Data()
     private var pendingToGuest = Data()
-    private var deviceFDClosed = false
-    private var deviceFDSourcesRemaining = 0
 
     init(
         devicePath: String,
         baudRate: UInt32 = SerialPortConfiguration.defaultBaudRate,
         validateDevicePath: Bool = true,
         exclusive: Bool = true,
-        onDisconnect: (@Sendable (String, String) -> Void)? = nil
+        onDisconnect: (@Sendable (String, String) -> Void)? = nil,
+        onReconnect: (@Sendable (String) -> Void)? = nil
     ) throws {
         if validateDevicePath {
             guard SerialPortConfiguration.isValidDevicePath(devicePath) else {
@@ -247,38 +268,14 @@ final class SerialPortBridge: @unchecked Sendable {
             throw SerialPortError.unsupportedBaudRate(baudRate)
         }
 
-        let fd = open(devicePath, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else {
-            let code = errno
-            if code == ENOENT { throw SerialPortError.deviceNotFound(devicePath) }
-            if code == EBUSY { throw SerialPortError.busy(devicePath, owner: nil) }
-            throw SerialPortError.openFailed(devicePath, code)
-        }
+        let fd = try Self.openDevice(
+            path: devicePath,
+            baudRate: baudRate,
+            validateDevicePath: validateDevicePath,
+            exclusive: exclusive
+        )
 
         do {
-            var info = stat()
-            guard fstat(fd, &info) == 0 else {
-                throw SerialPortError.openFailed(devicePath, errno)
-            }
-            guard (info.st_mode & S_IFMT) == S_IFCHR else {
-                throw SerialPortError.notCharacterDevice(devicePath)
-            }
-
-            if exclusive {
-                if ioctl(fd, Self.tiocExcl) != 0 {
-                    let code = errno
-                    if code == EBUSY {
-                        throw SerialPortError.busy(devicePath, owner: nil)
-                    }
-                    // Some pseudo-terminals do not support TIOCEXCL; ignore ENOTTY/EINVAL only for non-exclusive callers.
-                    if validateDevicePath || (code != ENOTTY && code != EINVAL) {
-                        throw SerialPortError.configurationFailed(devicePath, code)
-                    }
-                }
-            }
-
-            try Self.configureTermios(fd: fd, devicePath: devicePath, baudRate: baudRate)
-
             var hostToGuest: [Int32] = [-1, -1]
             guard pipe(&hostToGuest) == 0 else {
                 throw SerialPortError.pipeFailed(errno)
@@ -306,14 +303,60 @@ final class SerialPortBridge: @unchecked Sendable {
 
             self.devicePath = devicePath
             self.baudRate = baudRate
+            self.validateDevicePath = validateDevicePath
+            self.exclusive = exclusive
             self.deviceFD = fd
             self.hostToGuestWriteFD = hostToGuest[1]
             self.guestToHostReadFD = guestToHost[0]
             self.guestReadHandle = FileHandle(fileDescriptor: hostToGuest[0], closeOnDealloc: true)
             self.guestWriteHandle = FileHandle(fileDescriptor: guestToHost[1], closeOnDealloc: true)
             self.onDisconnect = onDisconnect
+            self.onReconnect = onReconnect
             self.queue = DispatchQueue(label: "app.macha.serial-bridge.\(URL(fileURLWithPath: devicePath).lastPathComponent)")
             self.startPumping()
+        } catch {
+            Darwin.close(fd)
+            throw error
+        }
+    }
+
+    private static func openDevice(
+        path: String,
+        baudRate: UInt32,
+        validateDevicePath: Bool,
+        exclusive: Bool
+    ) throws -> Int32 {
+        let fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            let code = errno
+            if code == ENOENT { throw SerialPortError.deviceNotFound(path) }
+            if code == EBUSY { throw SerialPortError.busy(path, owner: nil) }
+            throw SerialPortError.openFailed(path, code)
+        }
+
+        do {
+            var info = stat()
+            guard fstat(fd, &info) == 0 else {
+                throw SerialPortError.openFailed(path, errno)
+            }
+            guard (info.st_mode & S_IFMT) == S_IFCHR else {
+                throw SerialPortError.notCharacterDevice(path)
+            }
+
+            if exclusive {
+                if ioctl(fd, Self.tiocExcl) != 0 {
+                    let code = errno
+                    if code == EBUSY {
+                        throw SerialPortError.busy(path, owner: nil)
+                    }
+                    if validateDevicePath || (code != ENOTTY && code != EINVAL) {
+                        throw SerialPortError.configurationFailed(path, code)
+                    }
+                }
+            }
+
+            try Self.configureTermios(fd: fd, devicePath: path, baudRate: baudRate)
+            return fd
         } catch {
             Darwin.close(fd)
             throw error
@@ -332,23 +375,20 @@ final class SerialPortBridge: @unchecked Sendable {
         }
         guard shouldClose else { return }
         queue.async { [self] in
-            self.teardownOnQueue()
+            self.teardownAllOnQueue()
+        }
+    }
+
+    @discardableResult
+    func attemptReconnect(to overridePath: String? = nil) -> Bool {
+        queue.sync {
+            attemptReconnectOnQueue(to: overridePath ?? devicePath)
         }
     }
 
     private func startPumping() {
-        let devRead = DispatchSource.makeReadSource(fileDescriptor: deviceFD, queue: queue)
-        let devWrite = DispatchSource.makeWriteSource(fileDescriptor: deviceFD, queue: queue)
         let guestRead = DispatchSource.makeReadSource(fileDescriptor: guestToHostReadFD, queue: queue)
         let toGuestWrite = DispatchSource.makeWriteSource(fileDescriptor: hostToGuestWriteFD, queue: queue)
-
-        deviceFDSourcesRemaining = 2
-
-        devRead.setEventHandler { [weak self] in self?.handleDeviceReadable() }
-        devRead.setCancelHandler { [weak self] in self?.releaseDeviceFDSource() }
-
-        devWrite.setEventHandler { [weak self] in self?.flushPendingToDevice() }
-        devWrite.setCancelHandler { [weak self] in self?.releaseDeviceFDSource() }
 
         guestRead.setEventHandler { [weak self] in self?.handleGuestReadable() }
         let g2hFD = guestToHostReadFD
@@ -358,24 +398,32 @@ final class SerialPortBridge: @unchecked Sendable {
         let h2gFD = hostToGuestWriteFD
         toGuestWrite.setCancelHandler { Darwin.close(h2gFD) }
 
-        deviceReadSource = devRead
-        deviceWriteSource = devWrite
         guestReadSource = guestRead
         hostToGuestWriteSource = toGuestWrite
 
-        devRead.resume()
+        attachDeviceSourcesOnQueue(fd: deviceFD)
         guestRead.resume()
     }
 
-    private func releaseDeviceFDSource() {
-        deviceFDSourcesRemaining -= 1
-        if deviceFDSourcesRemaining == 0, !deviceFDClosed {
-            deviceFDClosed = true
-            Darwin.close(deviceFD)
-        }
+    private func attachDeviceSourcesOnQueue(fd: Int32) {
+        let tracker = DeviceFDTracker(fd: fd)
+        let devRead = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        let devWrite = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: queue)
+
+        devRead.setEventHandler { [weak self] in self?.handleDeviceReadable() }
+        devRead.setCancelHandler { tracker.release() }
+
+        devWrite.setEventHandler { [weak self] in self?.flushPendingToDevice() }
+        devWrite.setCancelHandler { tracker.release() }
+
+        deviceReadSource = devRead
+        deviceWriteSource = devWrite
+        deviceWriteSuspended = true
+        devRead.resume()
     }
 
     private func handleDeviceReadable() {
+        guard deviceFD >= 0 else { return }
         var buffer = [UInt8](repeating: 0, count: 4096)
         while true {
             let count = Darwin.read(deviceFD, &buffer, buffer.count)
@@ -401,13 +449,13 @@ final class SerialPortBridge: @unchecked Sendable {
             if count > 0 {
                 enqueueToDevice(Data(buffer[0..<count]))
             } else if count == 0 {
-                teardownOnQueue()
+                teardownAllOnQueue()
                 return
             } else {
                 let code = errno
                 if code == EINTR { continue }
                 if code == EAGAIN || code == EWOULDBLOCK { return }
-                teardownOnQueue()
+                teardownAllOnQueue()
                 return
             }
         }
@@ -423,7 +471,7 @@ final class SerialPortBridge: @unchecked Sendable {
     }
 
     private func enqueueToDevice(_ data: Data) {
-        guard !deviceFDClosed else { return }
+        guard deviceFD >= 0 else { return }
         if pendingToDevice.count + data.count > Self.maxPendingBytes {
             let overflow = pendingToDevice.count + data.count - Self.maxPendingBytes
             pendingToDevice.removeFirst(min(overflow, pendingToDevice.count))
@@ -450,7 +498,7 @@ final class SerialPortBridge: @unchecked Sendable {
                     }
                     return
                 }
-                teardownOnQueue()
+                teardownAllOnQueue()
                 return
             }
         }
@@ -461,6 +509,7 @@ final class SerialPortBridge: @unchecked Sendable {
     }
 
     private func flushPendingToDevice() {
+        guard deviceFD >= 0 else { return }
         while !pendingToDevice.isEmpty {
             let written = pendingToDevice.withUnsafeBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return 0 }
@@ -492,18 +541,62 @@ final class SerialPortBridge: @unchecked Sendable {
         let notify = lock.withLock { state -> Bool in
             guard !state.disconnected, !state.closed else { return false }
             state.disconnected = true
-            state.closed = true
             return true
         }
-        teardownOnQueue()
+        teardownDeviceOnQueue()
         if notify {
             onDisconnect?(devicePath, reason)
+            if validateDevicePath, reconnectMonitor == nil {
+                reconnectMonitor = HostUSBSerialMonitor { [weak self] in
+                    guard let self else { return }
+                    self.queue.async {
+                        _ = self.attemptReconnectOnQueue(to: self.devicePath)
+                    }
+                }
+            }
         }
     }
 
-    private func teardownOnQueue() {
+    @discardableResult
+    private func attemptReconnectOnQueue(to targetPath: String) -> Bool {
+        let canReconnect = lock.withLock { state -> Bool in
+            !state.closed && state.disconnected
+        }
+        guard canReconnect else { return false }
+        guard let newFD = try? Self.openDevice(
+            path: targetPath,
+            baudRate: baudRate,
+            validateDevicePath: validateDevicePath,
+            exclusive: exclusive
+        ) else {
+            return false
+        }
+
+        let monitor = reconnectMonitor
+        reconnectMonitor = nil
+        if let monitor {
+            DispatchQueue.global(qos: .utility).async {
+                monitor.stop()
+            }
+        }
+
+        // Discard any guest bytes still queued in the pipe from while disconnected.
+        var discard = [UInt8](repeating: 0, count: 4096)
+        while Darwin.read(guestToHostReadFD, &discard, discard.count) > 0 {}
         pendingToDevice.removeAll(keepingCapacity: false)
-        pendingToGuest.removeAll(keepingCapacity: false)
+
+        deviceFD = newFD
+        attachDeviceSourcesOnQueue(fd: newFD)
+        lock.withLock { state in
+            state.disconnected = false
+        }
+        onReconnect?(devicePath)
+        return true
+    }
+
+    private func teardownDeviceOnQueue() {
+        pendingToDevice.removeAll(keepingCapacity: false)
+        deviceFD = -1
 
         if let source = deviceWriteSource {
             if deviceWriteSuspended {
@@ -517,6 +610,20 @@ final class SerialPortBridge: @unchecked Sendable {
             source.cancel()
             deviceReadSource = nil
         }
+    }
+
+    private func teardownAllOnQueue() {
+        let monitor = reconnectMonitor
+        reconnectMonitor = nil
+        if let monitor {
+            DispatchQueue.global(qos: .utility).async {
+                monitor.stop()
+            }
+        }
+
+        teardownDeviceOnQueue()
+        pendingToGuest.removeAll(keepingCapacity: false)
+
         if let source = hostToGuestWriteSource {
             if hostToGuestWriteSuspended {
                 hostToGuestWriteSuspended = false

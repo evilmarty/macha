@@ -792,6 +792,9 @@ public actor MachaRuntime: SupervisorRuntime {
                 onDisconnect: { devicePath, reason in
                     report("Home Assistant Core serial device \(devicePath) disconnected: \(reason)")
                 },
+                onReconnect: { devicePath in
+                    report("Home Assistant Core serial device \(devicePath) reconnected.")
+                },
                 onError: { devicePath, reason in
                     Task { await registry.release([devicePath], for: Self.coreSerialPortOwner) }
                     report("Home Assistant Core could not open serial device \(devicePath): \(reason)")

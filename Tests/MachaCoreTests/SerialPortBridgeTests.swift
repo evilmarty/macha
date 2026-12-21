@@ -165,6 +165,78 @@ final class SerialPortBridgeTests: XCTestCase {
         bridge.close()
     }
 
+    func testSerialPortBridgeReconnectsAfterDisconnect() throws {
+        // Create first PTY pair
+        var master1: Int32 = -1
+        var slave1: Int32 = -1
+        var nameBuf1 = [CChar](repeating: 0, count: 1024)
+        guard openpty(&master1, &slave1, &nameBuf1, nil, nil) == 0 else {
+            throw XCTSkip("openpty unavailable")
+        }
+        var master1Closed = false
+        defer {
+            if !master1Closed { Darwin.close(master1) }
+            Darwin.close(slave1)
+        }
+        let slavePath1 = String(cString: nameBuf1)
+
+        // Create second PTY pair to simulate re-plugged dongle
+        var master2: Int32 = -1
+        var slave2: Int32 = -1
+        var nameBuf2 = [CChar](repeating: 0, count: 1024)
+        guard openpty(&master2, &slave2, &nameBuf2, nil, nil) == 0 else {
+            throw XCTSkip("openpty unavailable")
+        }
+        defer {
+            Darwin.close(master2)
+            Darwin.close(slave2)
+        }
+        let slavePath2 = String(cString: nameBuf2)
+
+        let disconnectExp = expectation(description: "disconnect callback")
+        let reconnectExp = expectation(description: "reconnect callback")
+        let bridge = try SerialPortBridge(
+            devicePath: slavePath1,
+            baudRate: 115_200,
+            validateDevicePath: false,
+            exclusive: false,
+            onDisconnect: { _, _ in disconnectExp.fulfill() },
+            onReconnect: { _ in reconnectExp.fulfill() }
+        )
+        defer { bridge.close() }
+
+        // Simulate unplug by closing first master PTY
+        Darwin.close(master1)
+        master1Closed = true
+        wait(for: [disconnectExp], timeout: 3.0)
+
+        // Guest writes while disconnected are drained safely without blocking
+        let droppedPayload = Data("while-disconnected\n".utf8)
+        let droppedWritten = droppedPayload.withUnsafeBytes { ptr in
+            Darwin.write(bridge.guestWriteHandle.fileDescriptor, ptr.baseAddress, droppedPayload.count)
+        }
+        XCTAssertEqual(droppedWritten, droppedPayload.count)
+
+        // Reconnect to second PTY
+        XCTAssertTrue(bridge.attemptReconnect(to: slavePath2))
+        wait(for: [reconnectExp], timeout: 3.0)
+
+        // Bidirectional I/O works again on the same guest pipes
+        let hostPayload = Data("reconnected-host\n".utf8)
+        XCTAssertEqual(
+            hostPayload.withUnsafeBytes { Darwin.write(master2, $0.baseAddress, hostPayload.count) },
+            hostPayload.count
+        )
+        XCTAssertEqual(try readExact(from: bridge.guestReadHandle.fileDescriptor, count: hostPayload.count), hostPayload)
+
+        let guestPayload = Data("reconnected-guest\n".utf8)
+        XCTAssertEqual(
+            guestPayload.withUnsafeBytes { Darwin.write(bridge.guestWriteHandle.fileDescriptor, $0.baseAddress, guestPayload.count) },
+            guestPayload.count
+        )
+        XCTAssertEqual(try readExact(from: master2, count: guestPayload.count), guestPayload)
+    }
+
     func testSerialPortBridgeRejectsNonCharacterDevice() throws {
         let tempFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("not-a-serial-\(UUID().uuidString)")

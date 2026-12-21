@@ -3,7 +3,7 @@ import MachaCore
 import UniformTypeIdentifiers
 
 @MainActor
-final class PreferencesWindowController: NSWindowController {
+final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     static let displayedFolders: [SharedFolder] = [.media, .share, .backup]
 
     private enum MenuItemTag: Int {
@@ -53,6 +53,7 @@ final class PreferencesWindowController: NSWindowController {
     private let serialRefreshButton = NSButton(frame: .zero)
     private let serialRefreshImageView = NSImageView()
     private var serialDeviceOrder: [String] = []
+    private var serialDeviceMonitor: HostUSBSerialMonitor?
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
     private let restartSeparator = NSBox()
     private let noticeStack = NSStackView()
@@ -194,9 +195,44 @@ final class PreferencesWindowController: NSWindowController {
         window.title = "Preferences"
         window.isReleasedWhenClosed = false
         super.init(window: window)
+        window.delegate = self
         buildUI()
         refreshUI()
         window.center()
+    }
+
+    override func showWindow(_ sender: Any?) {
+        super.showWindow(sender)
+        reloadSerialDevices()
+        startMonitoringSerialDevices()
+    }
+
+    override func close() {
+        stopMonitoringSerialDevices()
+        super.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        stopMonitoringSerialDevices()
+    }
+
+    private func startMonitoringSerialDevices() {
+        guard serialDeviceMonitor == nil else { return }
+        serialDeviceMonitor = HostUSBSerialMonitor { [weak self] in
+            DispatchQueue.main.async {
+                self?.reloadSerialDevices()
+            }
+        }
+    }
+
+    private func stopMonitoringSerialDevices() {
+        serialDeviceMonitor?.stop()
+        serialDeviceMonitor = nil
+    }
+
+    private func reloadSerialDevices() {
+        detectedSerialDeviceInfos = availableSerialDeviceInfos()
+        refreshUI()
     }
 
     @available(*, unavailable)

@@ -111,6 +111,49 @@ final class MenuTests: XCTestCase {
         XCTAssertFalse(logs.isEnabled)
     }
 
+    func testSupervisorLogsActionOpensSupervisorFileAndTracksAvailability() throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let logsDir = directory.appendingPathComponent("logs")
+        let file = logsDir.appendingPathComponent("supervisor.log")
+        let store = try LogStore(directory: logsDir)
+        var opened: [(URL, String)] = []
+        var openingError: Error?
+        var errors = 0
+        let delegate = AppDelegate(logs: store, openLog: { url, identifier, completion in
+            opened.append((url, identifier))
+            completion(openingError)
+        }, reportConsoleError: { _ in errors += 1 })
+        defer { NSStatusBar.system.removeStatusItem(delegate.item) }
+        delegate.updateMenu(state: .stopped, launchError: nil, logsAvailable: false)
+        let menu = try XCTUnwrap(delegate.item.menu)
+        let logs = menu.items[4]
+        XCTAssertEqual(logs.title, "Logs")
+        delegate.menuWillOpen(menu)
+        XCTAssertFalse(logs.isEnabled)
+
+        try Data("Supervisor log entry\n".utf8).write(to: file)
+        delegate.menuWillOpen(menu)
+        XCTAssertTrue(logs.isEnabled)
+        let action = try XCTUnwrap(logs.action)
+        XCTAssertTrue(NSApplication.shared.sendAction(action, to: logs.target, from: logs))
+        XCTAssertEqual(opened.map(\.0), [file])
+        XCTAssertEqual(opened.map(\.1), ["com.apple.Console"])
+        XCTAssertEqual(errors, 0)
+
+        openingError = CocoaError(.fileReadNoPermission)
+        XCTAssertTrue(NSApplication.shared.sendAction(action, to: logs.target, from: logs))
+        XCTAssertEqual(errors, 1)
+
+        try FileManager.default.removeItem(at: file)
+        XCTAssertTrue(NSApplication.shared.sendAction(action, to: logs.target, from: logs))
+        XCTAssertEqual(opened.count, 2)
+        XCTAssertEqual(errors, 2)
+        delegate.menuWillOpen(menu)
+        XCTAssertFalse(logs.isEnabled)
+    }
+
     func testStatusUpdatesWhileMenuIsTracking() throws {
         _ = NSApplication.shared
         let delegate = AppDelegate()
@@ -217,13 +260,15 @@ final class MenuTests: XCTestCase {
             launchError: nil, logsAvailable: true
         )
 
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Preferences…", "", "Quit"])
+        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "", "Quit"])
         XCTAssertTrue(menu.items[1].isSeparatorItem)
         XCTAssertTrue(menu.items[3].isSeparatorItem)
         XCTAssertEqual(menu.items[4].keyEquivalent, "")
-        XCTAssertEqual(menu.items[4].action.map(NSStringFromSelector), "openPreferences")
-        XCTAssertTrue(menu.items[5].isSeparatorItem)
-        XCTAssertEqual(menu.items[6].keyEquivalent, "")
+        XCTAssertEqual(menu.items[4].action.map(NSStringFromSelector), "showSupervisorLogs")
+        XCTAssertEqual(menu.items[5].keyEquivalent, "")
+        XCTAssertEqual(menu.items[5].action.map(NSStringFromSelector), "openPreferences")
+        XCTAssertTrue(menu.items[6].isSeparatorItem)
+        XCTAssertEqual(menu.items[7].keyEquivalent, "")
         XCTAssertTrue(menu.items[0].isEnabled)
         XCTAssertEqual(menu.items[0].representedObject as? String, "http://starscream.local:8123")
         XCTAssertNil(menu.items[2].badge)
@@ -515,7 +560,7 @@ final class MenuTests: XCTestCase {
         delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
                             launchError: nil, logsAvailable: true, installedApps: [])
         let menu = try XCTUnwrap(delegate.item.menu)
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Preferences…", "", "Quit"])
+        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "", "Quit"])
 
         let apps: [InstalledApp] = [
             InstalledApp(slug: "core_mariadb", name: "MariaDB", state: .running),
@@ -530,7 +575,7 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(menu.items.map(\.title), [
             "Open in browser", "", "Core",
             "Duck DNS", "MariaDB", "Studio Code Server", "Zigbee2MQTT",
-            "", "Preferences…", "", "Quit"
+            "", "Logs", "Preferences…", "", "Quit"
         ])
         let appItems = Array(menu.items[3..<7])
         XCTAssertTrue(appItems.allSatisfy(\.isEnabled))
@@ -607,7 +652,7 @@ final class MenuTests: XCTestCase {
         delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
                             launchError: nil, logsAvailable: true, installedApps: [])
         XCTAssertTrue(delegate.item.menu === menu)
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Preferences…", "", "Quit"])
+        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "", "Quit"])
     }
 
     func testAppStatusIndicatorsCoverAllStates() {
@@ -835,7 +880,7 @@ final class MenuTests: XCTestCase {
         }
 
         let menu = delegate.makeMenu(state: .stopped, launchError: nil, logsAvailable: false)
-        let preferencesItem = menu.items[4]
+        let preferencesItem = menu.items[5]
         XCTAssertEqual(preferencesItem.title, "Preferences…")
         XCTAssertEqual(preferencesItem.keyEquivalent, "")
         let action = try XCTUnwrap(preferencesItem.action)

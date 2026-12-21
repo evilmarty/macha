@@ -12,6 +12,7 @@ public final class LogStore: Writer, @unchecked Sendable {
     private let kind: Kind
     private let coreLogProvider: (@Sendable () -> URL)?
     public var coreLogURL: URL? { coreLogProvider?() }
+    public var supervisorLogURL: URL { directory.appendingPathComponent("supervisor.log") }
 
     public func appLogURL(for slug: String) -> URL? {
         guard SupervisorAppRecord.validSlug(slug) else { return nil }

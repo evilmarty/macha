@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }, reportConsoleError: { error in
             let alert = NSAlert()
-            alert.messageText = "Could not open Core logs"
+            alert.messageText = "Could not open logs"
             alert.informativeText = error.localizedDescription
             alert.alertStyle = .warning
             alert.runModal()
@@ -175,6 +175,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         logFileAvailable(at: logs?.coreLogURL)
     }
 
+    private var supervisorLogAvailable: Bool {
+        logFileAvailable(at: logs?.supervisorLogURL)
+    }
+
     private func appLogAvailable(for slug: String) -> Bool {
         logFileAvailable(at: logs?.appLogURL(for: slug))
     }
@@ -190,6 +194,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         if menu === item.menu {
             supervisor?.refreshInstalledApps()
+            if let logsItem = menu.items.first(where: { $0.action == #selector(showSupervisorLogs) }) {
+                logsItem.isEnabled = supervisorLogAvailable
+            }
         } else if let logsItem = menu.items.first(where: { $0.action == #selector(showLogs) }) {
             logsItem.isEnabled = coreLogAvailable
         } else if let appItem = item.menu?.items.first(where: { $0.submenu === menu }),
@@ -396,6 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(core)
 
         menu.addItem(.separator())
+        menu.addItem(command("Logs", #selector(showSupervisorLogs)))
         menu.addItem(command("Preferences…", #selector(openPreferences)))
         menu.addItem(.separator())
         menu.addItem(command("Quit", #selector(quit)))
@@ -514,6 +522,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         updateAppItems(in: menu, installedApps: installedApps,
                        coreAddress: coreAddress, coreRunning: coreRunning)
+        menu.items.first(where: { $0.action == #selector(showSupervisorLogs) })?.isEnabled = supervisorLogAvailable
     }
 
     private func updateAppItems(in menu: NSMenu, installedApps: [InstalledApp],
@@ -523,7 +532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return order == .orderedSame ? lhs.slug < rhs.slug : order == .orderedAscending
         }
         let appStart = 3
-        let trailingCount = 4
+        let trailingCount = 5
         let appCount = max(0, menu.items.count - appStart - trailingCount)
         let existingItems = Array(menu.items[appStart..<(appStart + appCount)])
         let existingSlugs = existingItems.compactMap { $0.representedObject as? String }
@@ -903,6 +912,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showLogs() {
         guard coreLogAvailable, let url = logs?.coreLogURL else {
             reportConsoleError(ConsoleLogError(errorDescription: "The Core log file is no longer available."))
+            return
+        }
+        openLog(url, "com.apple.Console") { [weak self] error in
+            if let error { self?.reportConsoleError(error) }
+        }
+    }
+
+    @objc private func showSupervisorLogs() {
+        guard supervisorLogAvailable, let url = logs?.supervisorLogURL else {
+            reportConsoleError(ConsoleLogError(errorDescription: "The Supervisor log file is no longer available."))
             return
         }
         openLog(url, "com.apple.Console") { [weak self] error in

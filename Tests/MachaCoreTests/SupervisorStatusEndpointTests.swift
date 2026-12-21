@@ -466,6 +466,55 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         XCTAssertEqual(list[0]["panel_path"] as? String, "/update-available/supervisor")
     }
 
+    func testSupervisorUpdateEndpointValidatesMethodBodyAndErrors() async throws {
+        actor Capture {
+            var requestedVersions: [String?] = []
+            var nextError: Error?
+            func setError(_ error: Error?) { nextError = error }
+            func record(_ version: String?) throws {
+                requestedVersions.append(version)
+                if let nextError { throw nextError }
+            }
+            func versions() -> [String?] { requestedVersions }
+        }
+        let capture = Capture()
+        let endpoint = SupervisorStatusEndpoint(
+            timezone: "UTC",
+            updateSupervisor: { version in try await capture.record(version) }
+        ) { Self.facts }
+
+        // Non-POST rejected
+        let getRes = await endpoint.response(to: request("/supervisor/update", method: "GET"))
+        XCTAssertEqual(getRes.status, 405)
+
+        // Unknown key rejected
+        let badBody = await endpoint.response(to: request("/supervisor/update", method: "POST", body: #"{"foo":"bar"}"#))
+        XCTAssertEqual(badBody.status, 400)
+
+        // Empty body succeeds
+        let okEmpty = await endpoint.response(to: request("/supervisor/update", method: "POST"))
+        XCTAssertEqual(okEmpty.status, 200)
+
+        // Explicit version succeeds
+        let okVersion = await endpoint.response(to: request("/supervisor/update", method: "POST", body: #"{"version":"0.2.0"}"#))
+        XCTAssertEqual(okVersion.status, 200)
+
+        // Pre-flight update error maps to 400
+        await capture.setError(MachaUpdateError.noUpdateAvailable("0.1.0"))
+        let noUpdate = await endpoint.response(to: request("/supervisor/update", method: "POST"))
+        XCTAssertEqual(noUpdate.status, 400)
+
+        // Busy lifecycle error maps to 400
+        await capture.setError(SupervisorLifecycleError.busy)
+        let busy = await endpoint.response(to: request("/supervisor/update", method: "POST"))
+        XCTAssertEqual(busy.status, 400)
+
+        let recorded = await capture.versions()
+        XCTAssertEqual(recorded.count, 4)
+        XCTAssertNil(recorded[0])
+        XCTAssertEqual(recorded[1], "0.2.0")
+    }
+
     private func decodeData(_ response: SupervisorHTTPResponse) throws -> [String: Any] {
         XCTAssertEqual(response.status, 200)
         guard case .data(let body) = response.body,

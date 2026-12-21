@@ -18,6 +18,112 @@ extension MachaRuntime {
     func refreshMachaUpdates() async {
         let channel = await currentSupervisorChannel()
         _ = await machaUpdateChecker.refreshBestEffort(channel: channel)
+        await emitMachaUpdateAvailability()
+    }
+
+    func emitMachaUpdateAvailability() async {
+        let current = MachaVersion.currentAppVersion()
+        if let release = await machaUpdateChecker.currentLatestRelease(),
+           MachaVersion.isNewer(release.version, than: current) {
+            reportEvent?(.machaUpdateAvailable(release))
+        } else {
+            reportEvent?(.machaUpdateAvailable(nil))
+        }
+    }
+
+    public func checkForMachaUpdate() async throws -> MachaUpdateCheckResult {
+        let channel = await currentSupervisorChannel()
+        let latest = try await machaUpdateChecker.refresh(channel: channel)
+        await emitMachaUpdateAvailability()
+        return MachaUpdateCheckResult(currentVersion: MachaVersion.currentAppVersion(), latestRelease: latest)
+    }
+
+    public func updateMacha(version requestedVersion: String? = nil) async throws {
+        let staged = try await stageMachaUpdate(version: requestedVersion)
+        do {
+            try await applyStagedMachaUpdate(staged)
+        } catch {
+            staged.cleanup()
+            throw error
+        }
+    }
+
+    func performSupervisorUpdateFromAPI(version requestedVersion: String?) async throws {
+        let staged = try await stageMachaUpdate(version: requestedVersion)
+        Task { [weak self] in
+            // Allow the HTTP 200 response to flush before stopping Core and exiting.
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self else {
+                staged.cleanup()
+                return
+            }
+            do {
+                try await self.applyStagedMachaUpdate(staged)
+            } catch {
+                staged.cleanup()
+                await self.recordSupervisorUpdateFailure(error)
+            }
+        }
+    }
+
+    private func stageMachaUpdate(version requestedVersion: String?) async throws -> StagedMachaUpdate {
+        if let session = supervisorSession {
+            let permit: UUID
+            do {
+                permit = try await session.jobs.beginLifecycleChange()
+            } catch SupervisorJobError.busy {
+                throw SupervisorLifecycleError.busy
+            } catch SupervisorJobError.recoveryRequired {
+                throw SupervisorLifecycleError.recoveryRequired
+            }
+            try? await session.jobs.endLifecycleChange(permit)
+        }
+
+        _ = try await machaUpdater.validateInstallLocation()
+
+        let channel = await currentSupervisorChannel()
+        let release: MachaReleaseInfo
+        if let cached = await machaUpdateChecker.currentLatestRelease() {
+            release = cached
+        } else {
+            release = try await machaUpdateChecker.refresh(channel: channel)
+        }
+
+        let current = MachaVersion.currentAppVersion()
+        if let requestedVersion {
+            guard let reqParsed = MachaVersion(requestedVersion),
+                  let latestParsed = MachaVersion(release.version),
+                  reqParsed == latestParsed else {
+                throw MachaUpdateError.versionMismatch(requested: requestedVersion, latest: release.version)
+            }
+        }
+        guard MachaVersion.isNewer(release.version, than: current) else {
+            throw MachaUpdateError.noUpdateAvailable(current)
+        }
+
+        do { try supervisorLog.record("Downloading macHA \(release.version) update") }
+        catch { UnifiedLogging.supervisor.error("unable to write macHA update log") }
+
+        let report = reportEvent
+        defer { report?(.operationProgress([])) }
+        let staged = try await machaUpdater.stageUpdate(for: release) { fraction in
+            report?(.operationProgress([fraction]))
+        }
+        return staged
+    }
+
+    private func applyStagedMachaUpdate(_ staged: StagedMachaUpdate) async throws {
+        do { try supervisorLog.record("Installing macHA \(staged.release.version) update and relaunching") }
+        catch { UnifiedLogging.supervisor.error("unable to write macHA update install log") }
+        try await stop()
+        try MachaUpdater.scheduleInstallAndRelaunch(staged)
+        Darwin.exit(0)
+    }
+
+    private func recordSupervisorUpdateFailure(_ error: Error) {
+        do { try supervisorLog.record("macHA update failed: \(error.localizedDescription)") }
+        catch { UnifiedLogging.supervisor.error("unable to write macHA update failure log") }
+        reportEvent?(.failed(error.localizedDescription))
     }
 
     private func currentSupervisorChannel() async -> String {

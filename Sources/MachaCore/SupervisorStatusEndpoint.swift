@@ -88,6 +88,7 @@ actor SupervisorStatusEndpoint {
     private let reconcileRepositories: (@Sendable ([String]) async throws -> Void)?
     private let refreshUpdates: (@Sendable () async throws -> Void)?
     private let repairSupervisor: (@Sendable () async throws -> Void)?
+    private let updateSupervisor: (@Sendable (String?) async throws -> Void)?
     private let now: @Sendable () -> Date
     private let usesNTP: @Sendable () -> Bool
     private let isTimeSynchronized: @Sendable () -> Bool
@@ -121,6 +122,7 @@ actor SupervisorStatusEndpoint {
          reconcileRepositories: (@Sendable ([String]) async throws -> Void)? = nil,
          refreshUpdates: (@Sendable () async throws -> Void)? = nil,
          repairSupervisor: (@Sendable () async throws -> Void)? = nil,
+         updateSupervisor: (@Sendable (String?) async throws -> Void)? = nil,
          readFacts: @escaping ReadFacts) {
         self.timezone = timezone
         self.directory = nil
@@ -131,6 +133,7 @@ actor SupervisorStatusEndpoint {
         self.reconcileRepositories = reconcileRepositories
         self.refreshUpdates = refreshUpdates
         self.repairSupervisor = repairSupervisor
+        self.updateSupervisor = updateSupervisor
         self.readFacts = readFacts
     }
 
@@ -142,6 +145,7 @@ actor SupervisorStatusEndpoint {
          reconcileRepositories: (@Sendable ([String]) async throws -> Void)? = nil,
          refreshUpdates: (@Sendable () async throws -> Void)? = nil,
          repairSupervisor: (@Sendable () async throws -> Void)? = nil,
+         updateSupervisor: (@Sendable (String?) async throws -> Void)? = nil,
          readFacts: @escaping ReadFacts) throws {
         let saved = try SupervisorSetup.readOptions(directory: directory)
         self.timezone = saved.timezone ?? timezone
@@ -184,6 +188,7 @@ actor SupervisorStatusEndpoint {
         self.reconcileRepositories = reconcileRepositories
         self.refreshUpdates = refreshUpdates
         self.repairSupervisor = repairSupervisor
+        self.updateSupervisor = updateSupervisor
         self.readFacts = readFacts
     }
 
@@ -254,8 +259,7 @@ actor SupervisorStatusEndpoint {
             return .error(400, "Invalid request target")
         }
         if target.path == "/supervisor/update" {
-            guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            return .error(400, "Supervisor updates are not available in macHA")
+            return await handleSupervisorUpdate(request)
         }
         if target.path == "/supervisor/restart" {
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
@@ -412,6 +416,46 @@ actor SupervisorStatusEndpoint {
         } catch {
             UnifiedLogging.supervisor.error("unable to read Supervisor status")
             return .error(500, "Unable to read Supervisor status")
+        }
+    }
+
+    private func handleSupervisorUpdate(_ request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+        guard request.method == "POST" else { return .error(405, "Method not allowed") }
+        guard request.range == nil, request.upload == nil else {
+            return .error(400, "Invalid Supervisor update request")
+        }
+        var requestedVersion: String?
+        if !request.body.isEmpty {
+            guard let object = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+                  object.keys.allSatisfy({ $0 == "version" }) else {
+                return .error(400, "Invalid Supervisor update request")
+            }
+            if let rawVersion = object["version"], !(rawVersion is NSNull) {
+                guard let versionString = rawVersion as? String, !versionString.isEmpty else {
+                    return .error(400, "Invalid Supervisor version")
+                }
+                requestedVersion = versionString
+            }
+        }
+        guard let updateSupervisor else {
+            return .error(400, "Supervisor updates are not available in macHA")
+        }
+        do {
+            try await updateSupervisor(requestedVersion)
+            return try Self.success([:])
+        } catch let error as MachaUpdateError {
+            switch error {
+            case .notAppBundle, .appTranslocated, .destinationNotWritable,
+                 .noUpdateAvailable, .versionMismatch, .updateInProgress:
+                return .error(400, error.localizedDescription)
+            default:
+                return .error(500, error.localizedDescription)
+            }
+        } catch let error as SupervisorLifecycleError {
+            return .error(400, error.localizedDescription)
+        } catch {
+            UnifiedLogging.supervisor.error("unable to update Supervisor: \(error.localizedDescription, privacy: .public)")
+            return .error(500, error.localizedDescription)
         }
     }
 

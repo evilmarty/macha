@@ -96,6 +96,13 @@ public final class Supervisor {
             }
         }
     }
+    public private(set) var machaUpdateRelease: MachaReleaseInfo? {
+        didSet {
+            if oldValue != machaUpdateRelease {
+                onMachaUpdateChange?(machaUpdateRelease)
+            }
+        }
+    }
     public private(set) var coreRestartRequired = false {
         didSet {
             if oldValue != coreRestartRequired {
@@ -127,6 +134,7 @@ public final class Supervisor {
     public var onChange: (@MainActor (CoreState) -> Void)?
     public var onAppsChange: (@MainActor ([InstalledApp]) -> Void)?
     public var onCoreUpdateChange: (@MainActor (String?) -> Void)?
+    public var onMachaUpdateChange: (@MainActor (MachaReleaseInfo?) -> Void)?
     public var onCoreRestartRequiredChange: (@MainActor (Bool) -> Void)?
     public var onCoreBackupActivityChange: (@MainActor (CoreBackupActivity?) -> Void)?
     public var onProgressChange: (@MainActor ([Double]) -> Void)?
@@ -226,6 +234,17 @@ public final class Supervisor {
                 onActionError?(error.localizedDescription)
             }
         }
+    }
+
+    public func checkForMachaUpdate() async throws -> MachaUpdateCheckResult {
+        let result = try await runtime.checkForMachaUpdate()
+        machaUpdateRelease = result.updateAvailable ? result.latestRelease : nil
+        return result
+    }
+
+    public func updateMacha() async throws {
+        guard !quitting else { return }
+        try await runtime.updateMacha(version: nil)
     }
 
     public func stopApp(_ slug: String) {
@@ -374,6 +393,8 @@ public final class Supervisor {
                         self.installedApps = apps
                     case .coreUpdateAvailable(let version):
                         self.coreUpdateVersion = version
+                    case .machaUpdateAvailable(let release):
+                        self.machaUpdateRelease = release
                     case .coreRestartRequired(let required):
                         self.coreRestartRequired = required
                     case .coreBackupActivity(let activity):

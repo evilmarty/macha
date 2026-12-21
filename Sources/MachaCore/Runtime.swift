@@ -4,6 +4,18 @@ import Darwin
 import Foundation
 import Network
 
+public struct MachaUpdateCheckResult: Equatable, Sendable {
+    public let currentVersion: String
+    public let latestRelease: MachaReleaseInfo?
+    public let updateAvailable: Bool
+
+    public init(currentVersion: String, latestRelease: MachaReleaseInfo?) {
+        self.currentVersion = currentVersion
+        self.latestRelease = latestRelease
+        self.updateAvailable = latestRelease.map { MachaVersion.isNewer($0.version, than: currentVersion) } ?? false
+    }
+}
+
 public enum RuntimeEvent: Sendable {
     case progress(String)
     case downloadProgress(String, Double)
@@ -11,6 +23,7 @@ public enum RuntimeEvent: Sendable {
     case endpoints([String])
     case installedApps([InstalledApp])
     case coreUpdateAvailable(String?)
+    case machaUpdateAvailable(MachaReleaseInfo?)
     case coreRestartRequired(Bool)
     case coreBackupActivity(CoreBackupActivity?)
     case failed(String)
@@ -27,6 +40,8 @@ public protocol SupervisorRuntime: Sendable {
     func restartApp(_ slug: String) async throws
     func updateApp(_ slug: String) async throws
     func updateCore() async throws
+    func checkForMachaUpdate() async throws -> MachaUpdateCheckResult
+    func updateMacha(version: String?) async throws
 }
 
 public extension SupervisorRuntime {
@@ -36,6 +51,10 @@ public extension SupervisorRuntime {
     func restartApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
     func updateApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
     func updateCore() async throws { throw SupervisorAppRuntimeError.unavailable }
+    func checkForMachaUpdate() async throws -> MachaUpdateCheckResult {
+        MachaUpdateCheckResult(currentVersion: MachaVersion.currentAppVersion(), latestRelease: nil)
+    }
+    func updateMacha(version: String? = nil) async throws { throw MachaUpdateError.notAppBundle }
 }
 
 public enum SupervisorLifecycleError: LocalizedError {
@@ -141,6 +160,7 @@ public actor MachaRuntime: SupervisorRuntime {
     let coreUpdateChecker: CoreUpdateChecker
     let macOSUpdateChecker: MacOSUpdateChecker
     let machaUpdateChecker: MachaUpdateChecker
+    let machaUpdater: MachaUpdater
     var installedCoreVersion: String = CoreVersion.minimumSupportedString
     var sharedFolderOrigins: SharedFolderOrigins
     var allowHostPowerControl: Bool
@@ -218,6 +238,7 @@ public actor MachaRuntime: SupervisorRuntime {
                 do { try supervisorLog.record(message) }
                 catch { UnifiedLogging.supervisor.error("unable to write macHA update warning") }
             })
+            machaUpdater = MachaUpdater()
             lockFD = fd
             let settings = URLSessionConfiguration.ephemeral
             settings.timeoutIntervalForRequest = 2
@@ -384,6 +405,10 @@ public actor MachaRuntime: SupervisorRuntime {
                             _ = await self.macOSUpdateChecker.refreshBestEffort(scan: true)
                         }
                         try await apps.refreshUpdates()
+                    },
+                    updateSupervisor: { [weak self] requestedVersion in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        try await self.performSupervisorUpdateFromAPI(version: requestedVersion)
                     }
                 ) { [weak self] in
                     guard let self else { throw RuntimeError.exitedDuringStartup }

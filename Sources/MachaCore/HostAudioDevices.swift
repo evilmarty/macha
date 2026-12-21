@@ -69,7 +69,14 @@ public struct HostAudioDeviceInfo: Equatable, Hashable, Sendable {
 }
 
 public struct HostAudioDeviceSnapshot: Equatable, Sendable {
+    public struct Endpoint: Equatable, Sendable {
+        public let profileName: String
+        public let device: HostAudioDeviceInfo
+    }
+
     public let devices: [HostAudioDeviceInfo]
+    public let inputEndpoints: [Endpoint]
+    public let outputEndpoints: [Endpoint]
     public let inputs: [String: String]
     public let outputs: [String: String]
 
@@ -86,16 +93,22 @@ public struct HostAudioDeviceSnapshot: Equatable, Sendable {
 
         var inputs: [String: String] = [:]
         var outputs: [String: String] = [:]
+        var inputEndpoints: [Endpoint] = []
+        var outputEndpoints: [Endpoint] = []
         for device in sorted {
             if let base = device.inputProfileName {
                 let key = Self.uniqueKey(base, deviceID: device.deviceID, existing: inputs)
                 inputs[key] = device.name
+                inputEndpoints.append(Endpoint(profileName: key, device: device))
             }
             if let base = device.outputProfileName {
                 let key = Self.uniqueKey(base, deviceID: device.deviceID, existing: outputs)
                 outputs[key] = device.name
+                outputEndpoints.append(Endpoint(profileName: key, device: device))
             }
         }
+        self.inputEndpoints = inputEndpoints
+        self.outputEndpoints = outputEndpoints
         self.inputs = inputs
         self.outputs = outputs
     }

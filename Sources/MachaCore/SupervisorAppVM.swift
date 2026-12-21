@@ -141,6 +141,7 @@ private actor SupervisorAppVM: SupervisorAppGuest {
     private var guestAddress: String?
     private var forwarders: [PortForwarder] = []
     private var serialBridges: [SerialPortBridge] = []
+    private var audioBridge: PulseAudioBridge?
     private var claimedSerialRegistry: SerialPortRegistry?
     private var claimedSerialSlug: String?
     private var forwardingFailure: String?
@@ -215,6 +216,7 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         reservation = reserved
         guard let port = await reserved.port else { throw SupervisorHTTPTransportError.invalidAddress }
         let keys = ["SUPERVISOR", "SUPERVISOR_API", "SUPERVISOR_SOCKET", "SUPERVISOR_TOKEN", "HASSIO_TOKEN"]
+            + (record.usesAudio ? ["PULSE_SERVER"] : [])
         let isFileEditor = record.slug == "core_configurator" &&
             record.image.hasPrefix("ghcr.io/home-assistant/app-configurator:")
         let timezone = await factory.timezone?()
@@ -238,6 +240,9 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             "SUPERVISOR_SOCKET=\(Self.guestSupervisorSocket)",
             "SUPERVISOR_TOKEN=\(token)", "HASSIO_TOKEN=\(token)"
         ]
+        if record.usesAudio {
+            process.environmentVariables.append("PULSE_SERVER=unix:\(PulseAudioConfigFiles.guestSocketPath)")
+        }
         if isFileEditor {
             process.environmentVariables.append("HC_ALLOWED_NETWORKS=127.0.0.1,\(host)")
         }
@@ -272,6 +277,39 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 direction: .into
             )
         )
+        if record.usesAudio {
+            let audioConfigDir = sockDir.appendingPathComponent("audio", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: audioConfigDir,
+                withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o755]
+            )
+            let pulseClientURL = audioConfigDir.appendingPathComponent("pulse-client.conf")
+            let asoundURL = audioConfigDir.appendingPathComponent("asound.conf")
+            try PulseAudioConfigFiles.pulseClientConf(
+                defaultSink: record.audioOutput,
+                defaultSource: record.audioInput
+            ).write(to: pulseClientURL, atomically: true, encoding: .utf8)
+            try PulseAudioConfigFiles.asoundConf().write(to: asoundURL, atomically: true, encoding: .utf8)
+            config.mounts.append(.share(
+                source: pulseClientURL.path,
+                destination: PulseAudioConfigFiles.guestPulseClientConfPath,
+                options: ["ro"]
+            ))
+            config.mounts.append(.share(
+                source: asoundURL.path,
+                destination: PulseAudioConfigFiles.guestAsoundConfPath,
+                options: ["ro"]
+            ))
+            config.sockets.append(
+                UnixSocketConfiguration(
+                    source: sockDir.appendingPathComponent("pulse.sock"),
+                    destination: URL(fileURLWithPath: PulseAudioConfigFiles.guestSocketPath),
+                    permissions: .init(rawValue: 0o666),
+                    direction: .into
+                )
+            )
+        }
         let volume = try SupervisorAppData.volume(in: data)
         let mappings = record.mappings ?? []
         let dataDestination = mappings.first(where: { $0.folder == .data })?.destination ?? "/data"
@@ -470,6 +508,15 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 try await reservation.stop()
                 self.reservation = nil
             }
+            if record.usesAudio, let socketDirectory {
+                let bridge = PulseAudioBridge(
+                    socketURL: socketDirectory.appendingPathComponent("pulse.sock"),
+                    defaultSinkProfile: record.audioOutput,
+                    defaultSourceProfile: record.audioInput
+                )
+                try bridge.start()
+                self.audioBridge = bridge
+            }
             try await container.start()
             started = true
             let addresses = record.ports.isEmpty ? [] : try localAddresses()
@@ -565,6 +612,8 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         defer { stopping = false }
         stdinStream?.finish()
         stdinStream = nil
+        audioBridge?.stop()
+        audioBridge = nil
         for bridge in serialBridges {
             bridge.close()
         }

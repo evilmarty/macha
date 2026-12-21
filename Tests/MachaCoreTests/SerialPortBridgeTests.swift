@@ -183,6 +183,68 @@ final class SerialPortBridgeTests: XCTestCase {
         }
     }
 
+    func testPrepareCoreSerialPortsSkipsAppReservedAndBusyDevicesAndAddsByIDAliases() async throws {
+        let registry = SerialPortRegistry()
+        try await registry.claim(["/dev/cu.usbserial-busy"], for: "zwave_js")
+
+        let configured = [
+            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-core", baudRate: 115_200),
+            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-busy", baudRate: 115_200),
+            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-app", baudRate: 57_600)
+        ]
+        let hostDevices = [
+            HostSerialDeviceInfo(
+                devicePath: "/dev/cu.usbserial-core",
+                vendorID: 0x10C4,
+                productID: 0xEA60,
+                vendorName: "Nabu Casa",
+                productName: "SkyConnect v1.0",
+                serialNumber: "48a1b2c3",
+                interfaceNumber: 0
+            )
+        ]
+
+        final class MessageCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private(set) var messages: [String] = []
+            func append(_ message: String) {
+                lock.lock()
+                messages.append(message)
+                lock.unlock()
+            }
+        }
+        let collector = MessageCollector()
+
+        let specs = await MachaRuntime.prepareCoreSerialPorts(
+            configured: configured,
+            hostDevices: hostDevices,
+            reservedAppDevices: ["/dev/cu.usbserial-app": "zigbee2mqtt"],
+            registry: registry,
+            report: { collector.append($0) }
+        )
+
+        XCTAssertEqual(specs.count, 1)
+        XCTAssertEqual(specs[0].devicePath, "/dev/cu.usbserial-core")
+        XCTAssertEqual(specs[0].baudRate, 115_200)
+        XCTAssertEqual(specs[0].guestAliases, [
+            "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect_v1.0_48a1b2c3-if00"
+        ])
+        XCTAssertTrue(specs[0].optional)
+
+        let coreOwner = await registry.owner(of: "/dev/cu.usbserial-core")
+        let appOwner = await registry.owner(of: "/dev/cu.usbserial-app")
+        XCTAssertEqual(coreOwner, MachaRuntime.coreSerialPortOwner)
+        XCTAssertNil(appOwner)
+        XCTAssertTrue(collector.messages.contains { $0.contains("/dev/cu.usbserial-app") && $0.contains("zigbee2mqtt") })
+        XCTAssertTrue(collector.messages.contains { $0.contains("/dev/cu.usbserial-busy") && $0.contains("zwave_js") })
+
+        // Verify onError releases the registry claim
+        specs[0].onError?("/dev/cu.usbserial-core", "Device disconnected")
+        try await Task.sleep(for: .milliseconds(50))
+        let releasedOwner = await registry.owner(of: "/dev/cu.usbserial-core")
+        XCTAssertNil(releasedOwner)
+    }
+
     private func readExact(from fd: Int32, count: Int, timeoutSeconds: TimeInterval = 3.0) throws -> Data {
         var result = Data()
         let deadline = Date().addingTimeInterval(timeoutSeconds)

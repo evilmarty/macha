@@ -17,6 +17,7 @@ actor SupervisorRuntimeSession {
     let appRuntime: SupervisorAppRuntime
     let mounts: SupervisorMountsEndpoint
     let resolution: SupervisorResolutionEndpoint
+    let serialPortRegistry: SerialPortRegistry
     let store: ImageStore
     let socket: URL
     let coreSocket: URL
@@ -34,6 +35,7 @@ actor SupervisorRuntimeSession {
     private init(jobs: SupervisorJobs, storage: SupervisorBackupStorage, status: SupervisorStatusEndpoint,
                  service: SupervisorBackupService, apps: SupervisorAppsEndpoint, appRuntime: SupervisorAppRuntime,
                  mounts: SupervisorMountsEndpoint, resolution: SupervisorResolutionEndpoint,
+                 serialPortRegistry: SerialPortRegistry,
                  store: ImageStore, image: Image, snapshots: SnapshotManager,
                  kernel: Kernel, initfs: Mount, socketDirectory: URL,
                  transport: SupervisorHTTPTransport, coreProxy: SupervisorCoreAPIProxy,
@@ -46,6 +48,7 @@ actor SupervisorRuntimeSession {
         self.appRuntime = appRuntime
         self.mounts = mounts
         self.resolution = resolution
+        self.serialPortRegistry = serialPortRegistry
         self.store = store
         self.image = image
         self.snapshots = snapshots
@@ -328,6 +331,7 @@ actor SupervisorRuntimeSession {
             return SupervisorRuntimeSession(jobs: jobs, storage: storage, status: status, service: service,
                                             apps: apps, appRuntime: appRuntime,
                                             mounts: mounts, resolution: resolution,
+                                            serialPortRegistry: serialPortRegistry,
                                             store: store,
                                             image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
                                             socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy,

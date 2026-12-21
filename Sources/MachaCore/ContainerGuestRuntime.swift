@@ -149,6 +149,7 @@ struct ContainerGuestRuntime: GuestRuntimeModule {
 
         var guestNetwork: VmnetNetwork?
         var networkID: String?
+        var serialBridges: [SerialPortBridge] = []
         do {
             try Task.checkCancellation()
             var network = try VmnetNetwork()
@@ -217,7 +218,42 @@ struct ContainerGuestRuntime: GuestRuntimeModule {
                 )
             }
 
-            let vmm = VZVirtualMachineManager(kernel: kernel, initialFilesystem: initfs)
+            for port in specification.serialPorts {
+                do {
+                    let bridge = try SerialPortBridge(
+                        devicePath: port.devicePath,
+                        baudRate: port.baudRate,
+                        onDisconnect: port.onDisconnect
+                    )
+                    serialBridges.append(bridge)
+                    let guestDevice = "/dev/hvc\(serialBridges.count)"
+                    configuration.mounts.append(.any(
+                        type: "none",
+                        source: guestDevice,
+                        destination: port.devicePath,
+                        options: ["bind"]
+                    ))
+                    for alias in port.guestAliases {
+                        configuration.mounts.append(.any(
+                            type: "none",
+                            source: guestDevice,
+                            destination: alias,
+                            options: ["bind"]
+                        ))
+                    }
+                } catch {
+                    if port.optional {
+                        port.onError?(port.devicePath, error.localizedDescription)
+                        continue
+                    }
+                    throw error
+                }
+            }
+
+            let baseVMM = VZVirtualMachineManager(kernel: kernel, initialFilesystem: initfs)
+            let vmm: any VirtualMachineManager = serialBridges.isEmpty
+                ? baseVMM
+                : SerialPortVirtualMachineManager(base: baseVMM, bridges: serialBridges)
             let container = try LinuxContainer(
                 networkIDValue,
                 rootfs: rootfs,
@@ -233,9 +269,13 @@ struct ContainerGuestRuntime: GuestRuntimeModule {
                 network: networkValue,
                 networkID: networkIDValue,
                 root: rootPath,
-                address: address
+                address: address,
+                serialBridges: serialBridges
             )
         } catch {
+            for bridge in serialBridges {
+                bridge.close()
+            }
             var failures: [String] = []
             if var network = guestNetwork, let id = networkID {
                 do { try network.releaseInterface(id) }
@@ -275,13 +315,14 @@ actor ContainerGuest: ContainerGuestReference {
     private let addressValue: String
     private let gatewayValue: String
     private let subnetValue: String
+    private var serialBridges: [SerialPortBridge]
     private var created = false
     private var started = false
     private var stopping = false
     private var stopped = false
 
     init(container: LinuxContainer, network: VmnetNetwork, networkID: String,
-         root: URL, address: String) {
+         root: URL, address: String, serialBridges: [SerialPortBridge] = []) {
         self.container = container
         self.network = network
         self.networkID = networkID
@@ -289,6 +330,7 @@ actor ContainerGuest: ContainerGuestReference {
         addressValue = address
         gatewayValue = network.ipv4Gateway.description
         subnetValue = String(describing: network.subnet)
+        self.serialBridges = serialBridges
     }
 
     func linuxContainer() async -> LinuxContainer? {
@@ -345,6 +387,11 @@ actor ContainerGuest: ContainerGuestReference {
         defer { stopping = false }
         guard !stopped else { return }
 
+        for bridge in serialBridges {
+            bridge.close()
+        }
+        serialBridges.removeAll()
+
         var failures: [String] = []
         if created, started, graceful {
             do {
@@ -383,6 +430,10 @@ actor ContainerGuest: ContainerGuestReference {
     }
 
     private func cleanupAfterFailure(_ original: Error) async throws {
+        for bridge in serialBridges {
+            bridge.close()
+        }
+        serialBridges.removeAll()
         var failures: [String] = []
         do { try await container.stop() }
         catch {

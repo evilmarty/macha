@@ -961,7 +961,7 @@ final class MenuTests: XCTestCase {
             SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200)
         ])
         XCTAssertTrue(controller.isRestartButtonVisible)
-        XCTAssertEqual(controller.restartButtonTitle, "Restart App")
+        XCTAssertEqual(controller.restartButtonTitle, "Restart Core & Apps")
 
         controller.setSerialPortBaudRate(57_600, for: "/dev/cu.usbserial-1410")
         XCTAssertEqual(controller.serialPortConfigurations, [
@@ -973,7 +973,7 @@ final class MenuTests: XCTestCase {
 
         controller.restartAffected()
         XCTAssertEqual(restartCalls.count, 1)
-        XCTAssertFalse(restartCalls[0].0)
+        XCTAssertTrue(restartCalls[0].0)
         XCTAssertEqual(restartCalls[0].1, ["zigbee2mqtt"])
 
         controller.setSerialPortBaudRate(nil, for: "/dev/cu.usbserial-1410")

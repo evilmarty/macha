@@ -53,7 +53,8 @@ final class GuestRuntimeTests: XCTestCase {
         identifier: String = "macha-test",
         imageReference: String = "example.invalid/test:aarch64",
         imageDigest: String? = nil,
-        mounts: [GuestMountSpecification] = []
+        mounts: [GuestMountSpecification] = [],
+        serialPorts: [GuestSerialPortSpecification] = []
     ) -> GuestSpecification {
         GuestSpecification(
             identifier: identifier,
@@ -63,6 +64,7 @@ final class GuestRuntimeTests: XCTestCase {
             process: GuestProcessSpecification(arguments: ["/init"], hostname: "macha-test"),
             resources: GuestResources(cpus: 2, memoryBytes: 512 * 1024 * 1024),
             mounts: mounts,
+            serialPorts: serialPorts,
             network: GuestNetworkSpecification(identifierPrefix: "macha-test")
         )
     }
@@ -91,6 +93,55 @@ final class GuestRuntimeTests: XCTestCase {
             mounts: [.share(source: "/tmp/share", destination: "/share/../config")]
         ).validate()) { error in
             XCTAssertEqual(error as? GuestSpecificationError, .invalidMount("/share/../config"))
+        }
+    }
+
+    func testValidatesSerialPortSpecifications() {
+        XCTAssertNoThrow(try specification(
+            serialPorts: [
+                GuestSerialPortSpecification(
+                    devicePath: "/dev/cu.usbserial-1410",
+                    baudRate: 115_200,
+                    guestAliases: ["/dev/serial/by-id/usb-Nabu_Casa_SkyConnect-if00"]
+                )
+            ]
+        ).validate())
+
+        XCTAssertThrowsError(try specification(
+            serialPorts: [
+                GuestSerialPortSpecification(devicePath: "/dev/ttyS0", baudRate: 115_200)
+            ]
+        ).validate()) { error in
+            XCTAssertEqual(error as? GuestSpecificationError, .invalidSerialPort("/dev/ttyS0"))
+        }
+
+        XCTAssertThrowsError(try specification(
+            serialPorts: [
+                GuestSerialPortSpecification(devicePath: "/dev/cu.usbserial-1410", baudRate: 100)
+            ]
+        ).validate()) { error in
+            XCTAssertEqual(error as? GuestSpecificationError, .invalidSerialPort("/dev/cu.usbserial-1410"))
+        }
+
+        XCTAssertThrowsError(try specification(
+            serialPorts: [
+                GuestSerialPortSpecification(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200),
+                GuestSerialPortSpecification(devicePath: "/dev/cu.usbserial-1410", baudRate: 57_600)
+            ]
+        ).validate()) { error in
+            XCTAssertEqual(error as? GuestSpecificationError, .invalidSerialPort("/dev/cu.usbserial-1410"))
+        }
+
+        XCTAssertThrowsError(try specification(
+            serialPorts: [
+                GuestSerialPortSpecification(
+                    devicePath: "/dev/cu.usbserial-1410",
+                    baudRate: 115_200,
+                    guestAliases: ["/dev/cu.usbserial-1410"]
+                )
+            ]
+        ).validate()) { error in
+            XCTAssertEqual(error as? GuestSpecificationError, .invalidSerialPort("/dev/cu.usbserial-1410"))
         }
     }
 

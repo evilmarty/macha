@@ -38,6 +38,7 @@ final class PreferencesWindowController: NSWindowController {
     private var coreState: CoreState?
     private var installedApps: [InstalledApp] = []
     private var coreRunningOrigins: SharedFolderOrigins?
+    private var coreRunningSerialPorts: [SerialPortConfiguration]?
     private var appRunningOrigins: [String: SharedFolderOrigins] = [:]
     private var appRunningSerialPorts: [String: [SerialPortConfiguration]] = [:]
     private var restartingCore = false
@@ -91,9 +92,15 @@ final class PreferencesWindowController: NSWindowController {
         guard !restartingCore, case .running = coreState, let baseline = coreRunningOrigins else {
             return false
         }
-        return SharedFolder.allCases.contains {
+        let folderChanged = SharedFolder.allCases.contains {
             $0.mountedInCore && origins.customURL(for: $0) != baseline.customURL(for: $0)
         }
+        let serialChanged: Bool = if let serialBaseline = coreRunningSerialPorts {
+            serialPortConfigurations != serialBaseline
+        } else {
+            false
+        }
+        return folderChanged || serialChanged
     }
 
     private var pendingAppRestarts: [String] {
@@ -162,6 +169,7 @@ final class PreferencesWindowController: NSWindowController {
         self.installedApps = installedApps
         if case .running = coreState {
             self.coreRunningOrigins = initialOrigins
+            self.coreRunningSerialPorts = self.serialPortConfigurations
         }
         for app in installedApps where app.state == .running {
             self.appRunningOrigins[app.slug] = initialOrigins
@@ -207,6 +215,7 @@ final class PreferencesWindowController: NSWindowController {
             if coreIsTransitional {
                 coreRestartObservedTransition = true
                 coreRunningOrigins = nil
+                coreRunningSerialPorts = nil
             } else if coreRestartObservedTransition || !coreIsRunning {
                 restartingCore = false
                 coreRestartObservedTransition = false
@@ -215,11 +224,15 @@ final class PreferencesWindowController: NSWindowController {
                 appRunningOrigins.removeAll()
                 appRunningSerialPorts.removeAll()
                 coreRunningOrigins = coreIsRunning ? origins : nil
+                coreRunningSerialPorts = coreIsRunning ? serialPortConfigurations : nil
             }
         } else {
             if coreIsRunning {
                 if coreRunningOrigins == nil {
                     coreRunningOrigins = origins
+                }
+                if coreRunningSerialPorts == nil {
+                    coreRunningSerialPorts = serialPortConfigurations
                 }
             } else {
                 if coreIsTransitional && pendingCoreRestart {
@@ -227,6 +240,7 @@ final class PreferencesWindowController: NSWindowController {
                     coreRestartObservedTransition = true
                 }
                 coreRunningOrigins = nil
+                coreRunningSerialPorts = nil
             }
         }
 
@@ -594,7 +608,7 @@ final class PreferencesWindowController: NSWindowController {
         serialHeaderRow.spacing = 8
 
         let serialSubtitleLabel = NSTextField(
-            wrappingLabelWithString: "Choose a baud rate to share a serial device with apps that support it. Changes take effect after restarting affected apps."
+            wrappingLabelWithString: "Choose a baud rate to share a serial device with Home Assistant and apps. Changes take effect after restarting."
         )
         serialSubtitleLabel.font = .systemFont(ofSize: 11)
         serialSubtitleLabel.textColor = .secondaryLabelColor

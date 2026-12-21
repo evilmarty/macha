@@ -654,6 +654,9 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         config: inout LinuxContainer.Configuration
     ) async throws {
         guard !configured.isEmpty else { return }
+        let hostDeviceInfoByPath = Dictionary(
+            uniqueKeysWithValues: HostUSBSerialDevices.discover().map { ($0.devicePath, $0) }
+        )
         let byPath = Dictionary(uniqueKeysWithValues: configured.map { ($0.devicePath, $0) })
         let requested = SerialPortDeviceSelection.extractRequestedDevicePaths(from: record.options)
         let requestedConfigured = requested.compactMap { byPath[$0] }
@@ -702,6 +705,14 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                     destination: item.devicePath,
                     options: ["bind"]
                 ))
+                if let byID = hostDeviceInfoByPath[item.devicePath]?.byID {
+                    config.mounts.append(.any(
+                        type: "none",
+                        source: guestDevice,
+                        destination: byID,
+                        options: ["bind"]
+                    ))
+                }
             } catch {
                 if let registry = factory.serialPortRegistry {
                     await registry.release([item.devicePath], for: record.slug)

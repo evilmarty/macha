@@ -7,6 +7,7 @@ enum GuestSpecificationError: LocalizedError, Equatable {
     case invalidProcess
     case invalidResources
     case invalidMount(String)
+    case invalidSerialPort(String)
     case invalidNetwork
 
     var errorDescription: String? {
@@ -21,6 +22,8 @@ enum GuestSpecificationError: LocalizedError, Equatable {
             "The guest resource configuration is invalid."
         case .invalidMount(let destination):
             "The guest mount destination \(destination) is invalid."
+        case .invalidSerialPort(let path):
+            "The guest serial port \(path) is invalid."
         case .invalidNetwork:
             "The guest network configuration is invalid."
         }
@@ -104,6 +107,31 @@ struct GuestNetworkSpecification: Sendable, Equatable {
     }
 }
 
+struct GuestSerialPortSpecification: Sendable {
+    let devicePath: String
+    let baudRate: UInt32
+    let guestAliases: [String]
+    let optional: Bool
+    let onDisconnect: (@Sendable (String, String) -> Void)?
+    let onError: (@Sendable (String, String) -> Void)?
+
+    init(
+        devicePath: String,
+        baudRate: UInt32 = SerialPortConfiguration.defaultBaudRate,
+        guestAliases: [String] = [],
+        optional: Bool = false,
+        onDisconnect: (@Sendable (String, String) -> Void)? = nil,
+        onError: (@Sendable (String, String) -> Void)? = nil
+    ) {
+        self.devicePath = devicePath
+        self.baudRate = baudRate
+        self.guestAliases = guestAliases
+        self.optional = optional
+        self.onDisconnect = onDisconnect
+        self.onError = onError
+    }
+}
+
 struct GuestSpecification: Sendable {
     let identifier: String
     let imageReference: String
@@ -113,12 +141,14 @@ struct GuestSpecification: Sendable {
     let resources: GuestResources
     let mounts: [GuestMountSpecification]
     let sockets: [GuestSocketSpecification]
+    let serialPorts: [GuestSerialPortSpecification]
     let network: GuestNetworkSpecification
 
     init(identifier: String, imageReference: String, imageDigest: String? = nil,
          runsDirectory: URL, process: GuestProcessSpecification,
          resources: GuestResources, mounts: [GuestMountSpecification] = [],
          sockets: [GuestSocketSpecification] = [],
+         serialPorts: [GuestSerialPortSpecification] = [],
          network: GuestNetworkSpecification) {
         self.identifier = identifier
         self.imageReference = imageReference
@@ -128,6 +158,7 @@ struct GuestSpecification: Sendable {
         self.resources = resources
         self.mounts = mounts
         self.sockets = sockets
+        self.serialPorts = serialPorts
         self.network = network
     }
 
@@ -207,6 +238,19 @@ struct GuestSpecification: Sendable {
                     }
                 } else if entry.destination.hasPrefix(later.destination + "/") {
                     throw GuestSpecificationError.invalidMount(entry.destination)
+                }
+            }
+        }
+        var seenSerialPaths: Set<String> = []
+        for port in serialPorts {
+            guard SerialPortConfiguration.isValidDevicePath(port.devicePath),
+                  SerialPortConfiguration.isValidBaudRate(port.baudRate),
+                  seenSerialPaths.insert(port.devicePath).inserted else {
+                throw GuestSpecificationError.invalidSerialPort(port.devicePath)
+            }
+            for alias in port.guestAliases {
+                guard Self.validDestination(alias), alias != port.devicePath else {
+                    throw GuestSpecificationError.invalidSerialPort(alias)
                 }
             }
         }

@@ -631,6 +631,28 @@ public actor MachaRuntime: SupervisorRuntime {
                 kernel: session.kernel,
                 initfs: session.initfs
             )
+            let coreSerialPorts: [GuestSerialPortSpecification]
+            if initializing {
+                coreSerialPorts = []
+            } else {
+                let configured = self.serialPortConfigurations
+                let hostDevices = HostUSBSerialDevices.discover()
+                let installedRecords = (try? await session.appRuntime.registry.all()) ?? []
+                let reservedAppDevices = Self.reservedAppSerialDevices(
+                    records: installedRecords,
+                    hostDevices: hostDevices
+                )
+                coreSerialPorts = await Self.prepareCoreSerialPorts(
+                    configured: configured,
+                    hostDevices: hostDevices,
+                    reservedAppDevices: reservedAppDevices,
+                    registry: session.serialPortRegistry,
+                    report: { [supervisorLog] message in
+                        do { try supervisorLog.record(message) }
+                        catch { NSLog("macha: unable to write Core serial port warning") }
+                    }
+                )
+            }
             let spec = GuestSpecification(
                 identifier: "macha-\(UUID().uuidString.lowercased())",
                 imageReference: sessionImage.reference,
@@ -662,6 +684,7 @@ public actor MachaRuntime: SupervisorRuntime {
                         direction: .outOf
                     )
                 ],
+                serialPorts: coreSerialPorts,
                 network: GuestNetworkSpecification(
                     identifierPrefix: "macha",
                     gatewayEnvironmentKey: "SUPERVISOR",
@@ -701,12 +724,85 @@ public actor MachaRuntime: SupervisorRuntime {
             try checkStartup(generation)
             return (guest, gateway, addresses)
         } catch {
+            await session.serialPortRegistry.releaseAll(for: Self.coreSerialPortOwner)
             let original = error
             do { try await stopActive(graceful: false) }
             catch {
                 throw RuntimeError.cleanup("\(original.localizedDescription) Cleanup also failed: \(error.localizedDescription)")
             }
             throw original
+        }
+    }
+
+    static let coreSerialPortOwner = "core"
+
+    static func reservedAppSerialDevices(
+        records: [SupervisorAppRecord],
+        hostDevices: [HostSerialDeviceInfo]
+    ) -> [String: String] {
+        var byIDToPath: [String: String] = [:]
+        for info in hostDevices {
+            if let byID = info.byID {
+                byIDToPath[byID] = info.devicePath
+            }
+        }
+        var reserved: [String: String] = [:]
+        for record in records where record.usesUART {
+            let requested = SerialPortDeviceSelection.extractRequestedDevicePaths(from: record.options)
+            for path in requested {
+                let resolved = byIDToPath[path] ?? path
+                if reserved[resolved] == nil {
+                    reserved[resolved] = record.slug
+                }
+            }
+        }
+        return reserved
+    }
+
+    static func prepareCoreSerialPorts(
+        configured: [SerialPortConfiguration],
+        hostDevices: [HostSerialDeviceInfo],
+        reservedAppDevices: [String: String] = [:],
+        registry: SerialPortRegistry,
+        report: @escaping @Sendable (String) -> Void
+    ) async -> [GuestSerialPortSpecification] {
+        guard !configured.isEmpty else { return [] }
+        let byPath = Dictionary(uniqueKeysWithValues: configured.map { ($0.devicePath, $0) })
+        let hostDeviceInfoByPath = Dictionary(uniqueKeysWithValues: hostDevices.map { ($0.devicePath, $0) })
+
+        var candidatePaths: [String] = []
+        for item in configured {
+            if let appSlug = reservedAppDevices[item.devicePath] {
+                report("Home Assistant Core skipping serial device \(item.devicePath): configured for app \(appSlug).")
+                continue
+            }
+            candidatePaths.append(item.devicePath)
+        }
+        guard !candidatePaths.isEmpty else { return [] }
+
+        let (claimed, skipped) = await registry.claimAvailable(
+            candidatePaths,
+            for: coreSerialPortOwner
+        )
+        for item in skipped {
+            report("Home Assistant Core skipping serial device \(item.path): already in use by \(item.owner).")
+        }
+        return claimed.compactMap { path in
+            guard let config = byPath[path] else { return nil }
+            let aliases = hostDeviceInfoByPath[path]?.byID.map { [$0] } ?? []
+            return GuestSerialPortSpecification(
+                devicePath: config.devicePath,
+                baudRate: config.baudRate,
+                guestAliases: aliases,
+                optional: true,
+                onDisconnect: { devicePath, reason in
+                    report("Home Assistant Core serial device \(devicePath) disconnected: \(reason)")
+                },
+                onError: { devicePath, reason in
+                    Task { await registry.release([devicePath], for: Self.coreSerialPortOwner) }
+                    report("Home Assistant Core could not open serial device \(devicePath): \(reason)")
+                }
+            )
         }
     }
 
@@ -1512,7 +1608,10 @@ public actor MachaRuntime: SupervisorRuntime {
         notificationWatcher = nil
         retentionWatcher?.cancel()
         retentionWatcher = nil
-        guard let instance = active else { return }
+        guard let instance = active else {
+            await supervisorSession?.serialPortRegistry.releaseAll(for: Self.coreSerialPortOwner)
+            return
+        }
         active = nil
         let task = Task {
             try await Self.cleanup(instance, graceful: graceful, requireSuccessfulExit: requireSuccessfulExit)
@@ -1521,8 +1620,10 @@ public actor MachaRuntime: SupervisorRuntime {
         do {
             try await task.value
             cleanupTask = nil
+            await supervisorSession?.serialPortRegistry.releaseAll(for: Self.coreSerialPortOwner)
         } catch {
             cleanupTask = nil
+            await supervisorSession?.serialPortRegistry.releaseAll(for: Self.coreSerialPortOwner)
             cleanupFailure = error.localizedDescription
             throw error
         }

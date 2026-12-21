@@ -139,6 +139,14 @@ actor SerialPortRegistry {
 }
 
 enum SerialPortDeviceSelection {
+    static func isValidByIDPath(_ path: String) -> Bool {
+        let prefix = "/dev/serial/by-id/"
+        guard path.hasPrefix(prefix), path.utf8.count <= 255 else { return false }
+        let name = String(path.dropFirst(prefix.count))
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { return false }
+        return !name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+    }
+
     static func extractRequestedDevicePaths(from optionsData: Data) -> [String] {
         guard let root = try? JSONSerialization.jsonObject(with: optionsData) else {
             return []
@@ -148,10 +156,33 @@ enum SerialPortDeviceSelection {
         return found.sorted()
     }
 
+    static func resolveRequestedDevicePaths(
+        from optionsData: Data,
+        hostDevices: [HostSerialDeviceInfo]
+    ) -> [String] {
+        let requested = extractRequestedDevicePaths(from: optionsData)
+        guard !requested.isEmpty else { return [] }
+        var byIDToPath: [String: String] = [:]
+        for info in hostDevices {
+            if let byID = info.byID {
+                byIDToPath[byID] = info.devicePath
+            }
+        }
+        var resolved: Set<String> = []
+        for path in requested {
+            if let mapped = byIDToPath[path] {
+                resolved.insert(mapped)
+            } else if SerialPortConfiguration.isValidDevicePath(path) {
+                resolved.insert(path)
+            }
+        }
+        return resolved.sorted()
+    }
+
     private static func collectPaths(from value: Any, into found: inout Set<String>) {
         if let string = value as? String {
             let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-            if SerialPortConfiguration.isValidDevicePath(trimmed) {
+            if SerialPortConfiguration.isValidDevicePath(trimmed) || isValidByIDPath(trimmed) {
                 found.insert(trimmed)
             }
         } else if let dictionary = value as? [String: Any] {

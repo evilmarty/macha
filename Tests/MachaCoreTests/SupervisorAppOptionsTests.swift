@@ -65,8 +65,12 @@ final class SupervisorAppOptionsTests: XCTestCase {
         XCTAssertNoThrow(try SupervisorAppOptions.validate(
             ["serial": "/dev/ttyUSB0", "optional_dev": "/dev/hidraw0"], schema: schema
         ))
+        XCTAssertNoThrow(try SupervisorAppOptions.validate(
+            ["serial": "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect-if00"], schema: schema
+        ))
         XCTAssertThrowsError(try SupervisorAppOptions.validate(["serial": "ttyUSB0"], schema: schema))
         XCTAssertThrowsError(try SupervisorAppOptions.validate(["serial": "/"], schema: schema))
+        XCTAssertThrowsError(try SupervisorAppOptions.validate(["serial": "/dev/serial/../etc/passwd"], schema: schema))
         XCTAssertThrowsError(try SupervisorAppOptions.validate(["serial": "/dev/tty\n0"], schema: schema))
         XCTAssertNil(SupervisorAppOptions.uiSchema(["bad": "device()"]))
     }

@@ -740,20 +740,14 @@ public actor MachaRuntime: SupervisorRuntime {
         records: [SupervisorAppRecord],
         hostDevices: [HostSerialDeviceInfo]
     ) -> [String: String] {
-        var byIDToPath: [String: String] = [:]
-        for info in hostDevices {
-            if let byID = info.byID {
-                byIDToPath[byID] = info.devicePath
-            }
-        }
         var reserved: [String: String] = [:]
         for record in records where record.usesUART {
-            let requested = SerialPortDeviceSelection.extractRequestedDevicePaths(from: record.options)
-            for path in requested {
-                let resolved = byIDToPath[path] ?? path
-                if reserved[resolved] == nil {
-                    reserved[resolved] = record.slug
-                }
+            let requested = SerialPortDeviceSelection.resolveRequestedDevicePaths(
+                from: record.options,
+                hostDevices: hostDevices
+            )
+            for path in requested where reserved[path] == nil {
+                reserved[path] = record.slug
             }
         }
         return reserved

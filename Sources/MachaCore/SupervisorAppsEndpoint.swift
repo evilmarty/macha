@@ -900,7 +900,7 @@ actor SupervisorAppsEndpoint {
                     "kernel_modules", "devicetree", "udev", "video", "audio"] {
             value[key] = app?.config[key] as? Bool ?? false
         }
-        value["uart"] = record.usesUART || (app?.config["uart"] as? Bool ?? false)
+        value["uart"] = (app?.config["uart"] as? Bool) ?? record.usesUART
         value["stdin"] = record.stdin
         value["tmpfs"] = record.tmpfs
         value["journald"] = record.journald

@@ -85,7 +85,7 @@ struct SupervisorAppDefinition: Sendable {
             imageName = "local/\(slug)"
         }
         for field in ["host_network", "host_pid", "host_ipc", "host_uts", "full_access",
-                      "docker_api", "video", "gpio", "usb",
+                      "docker_api", "video", "gpio",
                       "devicetree", "kernel_modules", "realtime", "udev"] {
             if try Self.boolean(field, in: configuration, default: false) {
                 throw SupervisorAppDefinitionError.unsupported(field)
@@ -97,11 +97,33 @@ struct SupervisorAppDefinition: Sendable {
                 degradedCapabilities.append(field)
             }
         }
-        for field in ["devices", "privileged"] {
-            if let value = configuration[field] {
-                guard let list = value as? [Any] else { throw SupervisorAppDefinitionError.invalid(field) }
-                if !list.isEmpty { throw SupervisorAppDefinitionError.unsupported(field) }
+        let usb = try Self.boolean("usb", in: configuration, default: false)
+        if usb {
+            degradedCapabilities.append("usb")
+        }
+        var declaresSerialDevices = false
+        if let value = configuration["devices"] {
+            guard let list = value as? [Any] else { throw SupervisorAppDefinitionError.invalid("devices") }
+            var hasLinuxSerialDevice = false
+            for entry in list {
+                guard let raw = entry as? String else { throw SupervisorAppDefinitionError.invalid("devices") }
+                let path = String(raw.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)[0])
+                if SerialPortConfiguration.isValidDevicePath(path) || SerialPortDeviceSelection.isValidByIDPath(path) {
+                    declaresSerialDevices = true
+                } else if Self.isLinuxSerialDevicePath(path) {
+                    declaresSerialDevices = true
+                    hasLinuxSerialDevice = true
+                } else {
+                    throw SupervisorAppDefinitionError.unsupported("devices")
+                }
             }
+            if hasLinuxSerialDevice {
+                degradedCapabilities.append("devices")
+            }
+        }
+        if let value = configuration["privileged"] {
+            guard let list = value as? [Any] else { throw SupervisorAppDefinitionError.invalid("privileged") }
+            if !list.isEmpty { throw SupervisorAppDefinitionError.unsupported("privileged") }
         }
         let machine = try Self.validateMachine(configuration["machine"])
         guard Self.isMachineCompatible(machine, machine: currentMachine) else {
@@ -343,7 +365,8 @@ struct SupervisorAppDefinition: Sendable {
         stdin = try Self.boolean("stdin", in: configuration, default: false)
         self.ulimits = ulimits
         journald = try Self.boolean("journald", in: configuration, default: false)
-        uart = try Self.boolean("uart", in: configuration, default: false)
+        let manifestUART = try Self.boolean("uart", in: configuration, default: false)
+        uart = manifestUART || usb || declaresSerialDevices
         self.degradedCapabilities = degradedCapabilities
         self.machine = machine
         self.mappings = mappings
@@ -437,6 +460,19 @@ struct SupervisorAppDefinition: Sendable {
     static func isMachineCompatible(in configuration: [String: Any], machine: String? = currentMachine) -> Bool {
         guard let rules = try? validateMachine(configuration["machine"]) else { return false }
         return isMachineCompatible(rules, machine: machine)
+    }
+
+    private static func isLinuxSerialDevicePath(_ path: String) -> Bool {
+        let prefixes = ["/dev/ttyUSB", "/dev/ttyACM", "/dev/ttyAMA", "/dev/ttyS"]
+        guard let prefix = prefixes.first(where: { path.hasPrefix($0) }),
+              path.utf8.count <= 128 else {
+            return false
+        }
+        let suffix = path.dropFirst(prefix.count)
+        guard !suffix.isEmpty, suffix.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+            return false
+        }
+        return true
     }
 
     private static func boolean(_ key: String, in configuration: [String: Any], default fallback: Bool) throws -> Bool {

@@ -301,6 +301,7 @@ enum SupervisorAppOptions {
         if type == "device" || type.hasPrefix("device(") {
             guard validDeviceSpec(type) else { throw SupervisorAppOptionsError.unsupported }
             guard let text = value as? String, text.hasPrefix("/"), text.count > 1,
+                  !text.split(separator: "/").contains(".."),
                   !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
                 throw SupervisorAppOptionsError.invalid
             }

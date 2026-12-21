@@ -230,6 +230,40 @@ final class SupervisorAppDefinitionTests: XCTestCase {
         }
     }
 
+    func testUSBCapabilityAndSerialDevicesCompatibility() throws {
+        let base: [String: Any] = ["version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"]
+
+        var usbConfig = base
+        usbConfig["usb"] = true
+        let usbDef = try SupervisorAppDefinition(slug: "core_zwave", configuration: usbConfig)
+        XCTAssertTrue(usbDef.uart)
+        XCTAssertEqual(usbDef.degradedCapabilities, ["usb"])
+
+        var linuxSerialConfig = base
+        linuxSerialConfig["devices"] = ["/dev/ttyUSB0:rwm", "/dev/ttyACM0"]
+        let linuxSerialDef = try SupervisorAppDefinition(slug: "core_zigbee", configuration: linuxSerialConfig)
+        XCTAssertTrue(linuxSerialDef.uart)
+        XCTAssertEqual(linuxSerialDef.degradedCapabilities, ["devices"])
+
+        var macSerialConfig = base
+        macSerialConfig["devices"] = [
+            "/dev/cu.usbserial-1410",
+            "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect-if00"
+        ]
+        let macSerialDef = try SupervisorAppDefinition(slug: "core_serial", configuration: macSerialConfig)
+        XCTAssertTrue(macSerialDef.uart)
+        XCTAssertTrue(macSerialDef.degradedCapabilities.isEmpty)
+
+        for unsupportedDevice in ["/dev/video0", "/dev/dri/card0", "/dev/bus/usb"] {
+            var badConfig = base
+            badConfig["devices"] = [unsupportedDevice]
+            XCTAssertThrowsError(
+                try SupervisorAppDefinition(slug: "core_bad", configuration: badConfig),
+                unsupportedDevice
+            )
+        }
+    }
+
     func testRejectsUnsupportedImageAndArchitecture() {
         XCTAssertThrowsError(try SupervisorAppDefinition(slug: "core_test", configuration: [
             "version": "1", "arch": ["amd64"], "image": "ghcr.io/example/app"

@@ -183,6 +183,37 @@ final class SerialPortBridgeTests: XCTestCase {
         }
     }
 
+    func testExtractAndResolveByIDDevicePathsFromOptions() throws {
+        let hostDevices = [
+            HostSerialDeviceInfo(
+                devicePath: "/dev/cu.usbserial-1410",
+                vendorID: 0x10C4,
+                productID: 0xEA60,
+                vendorName: "Nabu Casa",
+                productName: "SkyConnect v1.0",
+                serialNumber: "48a1b2c3",
+                interfaceNumber: 0
+            )
+        ]
+        let byID = try XCTUnwrap(hostDevices[0].byID)
+        let options: [String: Any] = [
+            "serial": ["port": byID],
+            "backup_port": "/dev/cu.usbmodem201",
+            "bad_traversal": "/dev/serial/by-id/../tty0",
+            "bad_nested": "/dev/serial/by-id/sub/dev"
+        ]
+        let data = try JSONSerialization.data(withJSONObject: options)
+
+        XCTAssertEqual(
+            SerialPortDeviceSelection.extractRequestedDevicePaths(from: data),
+            ["/dev/cu.usbmodem201", byID].sorted()
+        )
+        XCTAssertEqual(
+            SerialPortDeviceSelection.resolveRequestedDevicePaths(from: data, hostDevices: hostDevices),
+            ["/dev/cu.usbmodem201", "/dev/cu.usbserial-1410"]
+        )
+    }
+
     func testPrepareCoreSerialPortsSkipsAppReservedAndBusyDevicesAndAddsByIDAliases() async throws {
         let registry = SerialPortRegistry()
         try await registry.claim(["/dev/cu.usbserial-busy"], for: "zwave_js")

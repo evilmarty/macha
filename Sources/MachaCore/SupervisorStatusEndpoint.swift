@@ -5,6 +5,8 @@ import Foundation
 actor SupervisorStatusEndpoint {
     struct Facts: Sendable {
         let supervisorVersion: String
+        let supervisorVersionLatest: String?
+        let supervisorUpdateAvailable: Bool
         let coreVersion: String
         let coreVersionLatest: String?
         let coreUpdateAvailable: Bool
@@ -28,7 +30,9 @@ actor SupervisorStatusEndpoint {
         let addonsRepositories: [SupervisorAppsEndpoint.Summary.Repository]
         let features: [String]
 
-        init(supervisorVersion: String, coreVersion: String,
+        init(supervisorVersion: String,
+             supervisorVersionLatest: String? = nil, supervisorUpdateAvailable: Bool? = nil,
+             coreVersion: String,
              coreVersionLatest: String? = nil, coreUpdateAvailable: Bool? = nil,
              image: String,
              guestAddress: String, gateway: String, subnet: String,
@@ -41,6 +45,10 @@ actor SupervisorStatusEndpoint {
              addonsRepositories: [SupervisorAppsEndpoint.Summary.Repository] = [],
              features: [String] = []) {
             self.supervisorVersion = supervisorVersion
+            self.supervisorVersionLatest = supervisorVersionLatest
+            self.supervisorUpdateAvailable = supervisorUpdateAvailable ?? (supervisorVersionLatest.map {
+                MachaVersion.isNewer($0, than: supervisorVersion)
+            } ?? false)
             self.coreVersion = coreVersion
             self.coreVersionLatest = coreVersionLatest
             self.coreUpdateAvailable = coreUpdateAvailable ?? (coreVersionLatest.map {
@@ -305,7 +313,9 @@ actor SupervisorStatusEndpoint {
                 ]
             case "/supervisor/info":
                 var info: [String: Any] = [
-                    "version": facts.supervisorVersion, "version_latest": null, "update_available": false,
+                    "version": facts.supervisorVersion,
+                    "version_latest": facts.supervisorVersionLatest as Any? ?? null,
+                    "update_available": facts.supervisorUpdateAvailable,
                     "channel": channel, "version_url": null, "os_update_repo": null,
                     "arch": facts.architecture, "supported": true,
                     "healthy": facts.healthy, "ip_address": facts.gateway, "timezone": timezone,
@@ -321,6 +331,15 @@ actor SupervisorStatusEndpoint {
                 data = info
             case "/available_updates":
                 var updates: [[String: Any]] = []
+                if facts.supervisorUpdateAvailable {
+                    updates.append([
+                        "update_type": "supervisor",
+                        "name": "macHA",
+                        "icon": null,
+                        "panel_path": "/update-available/supervisor",
+                        "version_latest": facts.supervisorVersionLatest as Any? ?? null
+                    ])
+                }
                 if facts.coreUpdateAvailable {
                     updates.append([
                         "update_type": "core",

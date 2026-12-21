@@ -140,6 +140,7 @@ public actor MachaRuntime: SupervisorRuntime {
     let preferences: MachaPreferences?
     let coreUpdateChecker: CoreUpdateChecker
     let macOSUpdateChecker: MacOSUpdateChecker
+    let machaUpdateChecker: MachaUpdateChecker
     var installedCoreVersion: String = CoreVersion.minimumSupportedString
     var sharedFolderOrigins: SharedFolderOrigins
     var allowHostPowerControl: Bool
@@ -212,6 +213,10 @@ public actor MachaRuntime: SupervisorRuntime {
             macOSUpdateChecker = MacOSUpdateChecker(report: { message in
                 do { try supervisorLog.record(message) }
                 catch { UnifiedLogging.supervisor.error("unable to write macOS update warning") }
+            })
+            machaUpdateChecker = MachaUpdateChecker(report: { message in
+                do { try supervisorLog.record(message) }
+                catch { UnifiedLogging.supervisor.error("unable to write macHA update warning") }
             })
             lockFD = fd
             let settings = URLSessionConfiguration.ephemeral
@@ -375,6 +380,7 @@ public actor MachaRuntime: SupervisorRuntime {
                     refreshUpdates: { [weak self] in
                         if let self {
                             await self.refreshCoreUpdates()
+                            await self.refreshMachaUpdates()
                             _ = await self.macOSUpdateChecker.refreshBestEffort(scan: true)
                         }
                         try await apps.refreshUpdates()
@@ -461,8 +467,9 @@ public actor MachaRuntime: SupervisorRuntime {
                 )
                 supervisorSession = session
                 createdSession = true
-                Task { [macOSUpdateChecker] in
+                Task { [weak self, macOSUpdateChecker] in
                     _ = await macOSUpdateChecker.refreshBestEffort(scan: false)
+                    await self?.refreshMachaUpdates()
                 }
                 let outcome = try await session.service.reconcileAfterGuestsStopped(directory: directory)
                 try await session.appRuntime.registry.recoverAfterGuestsStopped()

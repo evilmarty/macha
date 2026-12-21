@@ -10,14 +10,21 @@ extension MachaRuntime {
     }
 
     func refreshCoreUpdates() async {
-        let channel: String
-        if let session = supervisorSession {
-            channel = await session.status.currentChannel
-        } else {
-            channel = (try? SupervisorSetup.readOptions(directory: directory).channel) ?? "stable"
-        }
+        let channel = await currentSupervisorChannel()
         _ = await coreUpdateChecker.refreshBestEffort(channel: channel)
         await emitCoreUpdateAvailability()
+    }
+
+    func refreshMachaUpdates() async {
+        let channel = await currentSupervisorChannel()
+        _ = await machaUpdateChecker.refreshBestEffort(channel: channel)
+    }
+
+    private func currentSupervisorChannel() async -> String {
+        if let session = supervisorSession {
+            return await session.status.currentChannel
+        }
+        return (try? SupervisorSetup.readOptions(directory: directory).channel) ?? "stable"
     }
 
     func emitCoreUpdateAvailability() async {

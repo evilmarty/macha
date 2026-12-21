@@ -12,9 +12,12 @@ extension MachaRuntime {
         let summary = try await apps.supervisorSummary()
         let latestCoreVersion = await coreUpdateChecker.currentLatestVersion()
         let latestOSVersion = await macOSUpdateChecker.currentLatestVersion()
+        let latestMachaVersion = await machaUpdateChecker.currentLatestVersion()
         let internet = await coreUpdateChecker.internetAvailable()
         let gib = Double(1024 * 1024 * 1024)
-        return .init(supervisorVersion: "0.1.0", coreVersion: installedCoreVersion,
+        return .init(supervisorVersion: MachaVersion.currentAppVersion(),
+                     supervisorVersionLatest: latestMachaVersion,
+                     coreVersion: installedCoreVersion,
                      coreVersionLatest: latestCoreVersion, image: image.digest,
                      guestAddress: network.guest, gateway: network.gateway, subnet: network.subnet,
                      hostname: Host.current().localizedName ?? "macha",

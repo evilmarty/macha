@@ -321,16 +321,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func indicator(for state: CoreState?, updateAvailable: Bool = false, restartRequired: Bool = false) -> CoreStatusIndicator {
+    func indicator(for state: CoreState?, launchError: String? = nil,
+                   updateAvailable: Bool = false, restartRequired: Bool = false) -> CoreStatusIndicator {
+        if launchError != nil {
+            return .failed
+        }
         switch state {
         case .running: return (updateAvailable || restartRequired) ? .attention : .running
-        case .stopped, .failed: return .stopped
+        case .stopped, nil: return .stopped
+        case .failed: return .failed
         case .starting(let detail):
             let phase = detail.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
             if phase == "Preparing" { return .preparing }
             return .starting
         case .downloading(_, let progress): return .downloading(progress)
-        case .stopping, nil: return .starting
+        case .stopping: return .starting
         }
     }
 
@@ -338,7 +343,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch state {
         case .running: return .running
         case .starting, .stopping: return .starting
-        case .stopped, .interrupted: return .stopped
+        case .stopped: return .stopped
+        case .interrupted: return .failed
         }
     }
 
@@ -350,7 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             switch app.state {
             case .running, .stopped: return .attention
             case .starting, .stopping: return .starting
-            case .interrupted: return .stopped
+            case .interrupted: return .failed
             }
         }
         if app.restartRequired, app.state == .running {
@@ -418,7 +424,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let coreRunning: Bool = if case .running = state { true } else { false }
         let core = menu.items[2]
         core.badge = nil
-        core.image = indicator(for: state, updateAvailable: coreUpdateAvailable,
+        core.image = indicator(for: state, launchError: launchError,
+                               updateAvailable: coreUpdateAvailable,
                                restartRequired: coreRestartRequired).image
         let submenu = core.submenu!
         let showCoreRestartNotice = coreRestartRequired && coreRunning
@@ -673,6 +680,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case running
         case attention
         case stopped
+        case failed
         case starting
         case preparing
         case downloading(Double)
@@ -687,14 +695,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 case .attention:
                     NSColor.systemYellow.setFill()
                     NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
-                case .stopped:
+                case .stopped, .preparing:
+                    NSColor.systemGray.setFill()
+                    NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
+                case .failed:
                     NSColor.systemRed.setFill()
                     NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
                 case .starting:
                     NSColor.systemBlue.setFill()
-                    NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
-                case .preparing:
-                    NSColor.systemGray.setFill()
                     NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
                 case .downloading(let progress):
                     let outline = NSBezierPath(ovalIn: bounds.insetBy(dx: 2.5, dy: 2.5))

@@ -205,7 +205,7 @@ final class MenuTests: XCTestCase {
 
         delegate.updateMenu(state: .failed("Another failure"), launchError: nil, logsAvailable: true)
         XCTAssertNil(menu.items[2].badge)
-        XCTAssertEqual(delegate.indicator(for: .failed("Another failure")), .stopped)
+        XCTAssertEqual(delegate.indicator(for: .failed("Another failure")), .failed)
         XCTAssertNotNil(menu.items[2].image)
         XCTAssertEqual(submenu.items.map(\.title), ["Start", "Restart", "", "Logs", "", "Show Error…"])
     }
@@ -279,12 +279,38 @@ final class MenuTests: XCTestCase {
             (.starting("Initializing Supervisor backup settings"), .starting),
             (.running([]), .running),
             (.stopping, .starting),
-            (.failed("Core failed"), .stopped),
-            (nil, .starting)
+            (.failed("Core failed"), .failed),
+            (nil, .stopped)
         ]
         for (state, expected) in cases {
             XCTAssertEqual(delegate.indicator(for: state), expected)
         }
+        XCTAssertEqual(delegate.indicator(for: nil, launchError: "Launch failed"), .failed)
+    }
+
+    func testStatusIndicatorColorsUseGrayForStoppedOrPreparingAndRedForFailed() throws {
+        _ = NSApplication.shared
+        func centerColor(of indicator: AppDelegate.CoreStatusIndicator) throws -> NSColor {
+            let data = try XCTUnwrap(indicator.image.tiffRepresentation)
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: data))
+            let color = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2))
+            return try XCTUnwrap(color.usingColorSpace(.sRGB))
+        }
+
+        let stoppedColor = try centerColor(of: .stopped)
+        let preparingColor = try centerColor(of: .preparing)
+        let failedColor = try centerColor(of: .failed)
+
+        // Stopped and preparing render as neutral grey (R ≈ G ≈ B)
+        XCTAssertEqual(stoppedColor.redComponent, stoppedColor.greenComponent, accuracy: 0.05)
+        XCTAssertEqual(stoppedColor.redComponent, stoppedColor.blueComponent, accuracy: 0.05)
+        XCTAssertEqual(preparingColor.redComponent, stoppedColor.redComponent, accuracy: 0.01)
+        XCTAssertEqual(preparingColor.greenComponent, stoppedColor.greenComponent, accuracy: 0.01)
+        XCTAssertEqual(preparingColor.blueComponent, stoppedColor.blueComponent, accuracy: 0.01)
+
+        // Failed renders as red (R significantly greater than G and B)
+        XCTAssertGreaterThan(failedColor.redComponent, failedColor.greenComponent + 0.3)
+        XCTAssertGreaterThan(failedColor.redComponent, failedColor.blueComponent + 0.3)
     }
 
     func testDownloadIndicatorFillsInsideOutlineInBothAppearances() throws {
@@ -342,14 +368,15 @@ final class MenuTests: XCTestCase {
         let delegate = AppDelegate()
         let failed = delegate.makeMenu(state: .failed("Core failed"), launchError: nil, logsAvailable: true)
         XCTAssertFalse(failed.items[0].isEnabled)
-        XCTAssertEqual(delegate.indicator(for: .failed("Core failed")), .stopped)
+        XCTAssertEqual(delegate.indicator(for: .failed("Core failed")), .failed)
         let submenu = try XCTUnwrap(failed.items[2].submenu)
         XCTAssertEqual(submenu.items.map(\.title), ["Start", "Restart", "", "Logs", "", "Show Error…"])
         XCTAssertTrue(submenu.items[0].isEnabled)
         XCTAssertEqual(submenu.items[5].action.map(NSStringFromSelector), "showError")
 
         let unavailable = delegate.makeMenu(state: nil, launchError: "Unavailable", logsAvailable: false)
-        XCTAssertEqual(delegate.indicator(for: nil), .starting)
+        XCTAssertEqual(delegate.indicator(for: nil, launchError: "Unavailable"), .failed)
+        XCTAssertEqual(delegate.indicator(for: nil), .stopped)
         let unavailableSubmenu = try XCTUnwrap(unavailable.items[2].submenu)
         XCTAssertFalse(unavailableSubmenu.items[0].isEnabled)
         XCTAssertFalse(unavailableSubmenu.items[3].isEnabled)
@@ -589,7 +616,11 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(delegate.indicator(for: InstalledApp.State.starting), .starting)
         XCTAssertEqual(delegate.indicator(for: InstalledApp.State.stopping), .starting)
         XCTAssertEqual(delegate.indicator(for: InstalledApp.State.stopped), .stopped)
-        XCTAssertEqual(delegate.indicator(for: InstalledApp.State.interrupted), .stopped)
+        XCTAssertEqual(delegate.indicator(for: InstalledApp.State.interrupted), .failed)
+        let interruptedWithUpdate = InstalledApp(
+            slug: "core_mosquitto", name: "Mosquitto", state: .interrupted, updateAvailable: true
+        )
+        XCTAssertEqual(delegate.indicator(for: interruptedWithUpdate), .failed)
     }
 
     func testPendingUpdatesShowYellowIndicatorAndConditionalUpdateMenuItems() throws {

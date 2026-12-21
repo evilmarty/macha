@@ -40,10 +40,16 @@ public struct SerialPortConfiguration: Codable, Equatable, Hashable, Sendable {
         validBaudRateRange.contains(rate)
     }
 
+    public static func availableHostDeviceInfos(
+        in devDirectory: URL = URL(fileURLWithPath: "/dev", isDirectory: true)
+    ) -> [HostSerialDeviceInfo] {
+        HostUSBSerialDevices.discover(in: devDirectory)
+    }
+
     public static func availableHostDevices(
         in devDirectory: URL = URL(fileURLWithPath: "/dev", isDirectory: true)
     ) -> [String] {
-        SupervisorHardwareEndpoint.systemSerialDevices(in: devDirectory).map(\.devPath)
+        availableHostDeviceInfos(in: devDirectory).map(\.devicePath)
     }
 }
 

@@ -16,7 +16,7 @@ macHA runs Home Assistant Core and each app in lightweight, isolated Linux virtu
 
 ## What's Not Supported
 
-- **Hardware & device passthrough**: Direct USB, GPIO, audio, video, and other raw device passthrough (not exposed to guest VMs by Apple's `containerization` runtime). Serial (`uart`) apps are supported via `virtio-console` byte-stream bridging rather than raw USB passthrough (see caveats below).
+- **Hardware & device passthrough**: Direct USB, GPIO, audio, video, and other raw device passthrough (not exposed to guest VMs by Apple's `containerization` runtime on macOS 26). Serial (`uart`) apps are supported via `virtio-console` byte-stream bridging rather than raw USB passthrough (see caveats below). macOS 27 introduces native USB passthrough in `Virtualization.framework` (`VZUSBPassthroughDevice` and `AccessoryAccess`), which macHA may adopt in the future—supporting it will require macOS 27+, the `com.apple.developer.accessory-access.usb` entitlement, Dock-app presentation for accessory permissions, and a USB-enabled Linux guest kernel.
 - **Host-level & privileged apps**: Apps requiring host networking, Docker API access, privileged/full access, or non-ARM64 (`aarch64`) images.
 - **HAOS, Docker, & host-control APIs**: Home Assistant OS management, Docker engine/registry management, host disk/service control, and modifying macOS network or NTP settings. Host reboot and shutdown are optional and disabled by default in **Preferences…**.
 - **App & shared-folder backups**: Backups currently cover Home Assistant Core and `ssl` only—app data, `share`, and `media` are not yet included.

@@ -996,6 +996,29 @@ final class MenuTests: XCTestCase {
             PreferencesWindowController.friendlySerialDeviceName(for: "/dev/cu.usbmodem1234", connected: false),
             "USB Modem (1234) (Disconnected)"
         )
+        let skyConnect = HostSerialDeviceInfo(
+            devicePath: "/dev/cu.usbserial-1410",
+            vendorID: 0x10C4,
+            productID: 0xEA60,
+            vendorName: "Nabu Casa",
+            productName: "SkyConnect v1.0",
+            serialNumber: "48a1b2c3"
+        )
+        XCTAssertEqual(
+            PreferencesWindowController.friendlySerialDeviceName(
+                for: "/dev/cu.usbserial-1410",
+                deviceInfo: skyConnect
+            ),
+            "Nabu Casa SkyConnect v1.0"
+        )
+        XCTAssertEqual(
+            PreferencesWindowController.friendlySerialDeviceName(
+                for: "/dev/cu.usbserial-1410",
+                deviceInfo: skyConnect,
+                connected: false
+            ),
+            "Nabu Casa SkyConnect v1.0 (Disconnected)"
+        )
     }
 
     func testStatusBarIconReflectsCoreRunningState() throws {

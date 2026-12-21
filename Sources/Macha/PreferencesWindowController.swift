@@ -20,7 +20,7 @@ final class PreferencesWindowController: NSWindowController {
     private let dataDirectory: URL
     private let defaults: UserDefaults
     private let chooseFolder: (SharedFolder, URL) -> URL?
-    private let availableSerialDevices: () -> [String]
+    private let availableSerialDeviceInfos: () -> [HostSerialDeviceInfo]
     private let onOriginsChange: (SharedFolderOrigins) -> Void
     private let onAllowHostPowerControlChange: (Bool) -> Void
     private let onSerialPortConfigurationsChange: ([SerialPortConfiguration]) -> Void
@@ -31,7 +31,8 @@ final class PreferencesWindowController: NSWindowController {
     private(set) var origins: SharedFolderOrigins
     private(set) var allowHostPowerControl: Bool
     private(set) var serialPortConfigurations: [SerialPortConfiguration]
-    private(set) var detectedSerialDevices: [String] = []
+    private(set) var detectedSerialDeviceInfos: [HostSerialDeviceInfo] = []
+    var detectedSerialDevices: [String] { detectedSerialDeviceInfos.map(\.devicePath) }
     private(set) var wifiLocationStatus: WiFiLocationStatus
     private(set) var validationError: String?
     private var coreState: CoreState?
@@ -133,6 +134,7 @@ final class PreferencesWindowController: NSWindowController {
         installedApps: [InstalledApp] = [],
         chooseFolder: ((SharedFolder, URL) -> URL?)? = nil,
         availableSerialDevices: (() -> [String])? = nil,
+        availableSerialDeviceInfos: (() -> [HostSerialDeviceInfo])? = nil,
         onOriginsChange: @escaping (SharedFolderOrigins) -> Void,
         onAllowHostPowerControlChange: @escaping (Bool) -> Void = { _ in },
         onSerialPortConfigurationsChange: @escaping ([SerialPortConfiguration]) -> Void = { _ in },
@@ -145,8 +147,16 @@ final class PreferencesWindowController: NSWindowController {
         self.origins = initialOrigins
         self.allowHostPowerControl = initialAllowHostPowerControl
         self.serialPortConfigurations = initialSerialPortConfigurations.sorted { $0.devicePath < $1.devicePath }
-        self.availableSerialDevices = availableSerialDevices ?? { SerialPortConfiguration.availableHostDevices() }
-        self.detectedSerialDevices = self.availableSerialDevices()
+        if let availableSerialDeviceInfos {
+            self.availableSerialDeviceInfos = availableSerialDeviceInfos
+        } else if let availableSerialDevices {
+            self.availableSerialDeviceInfos = {
+                availableSerialDevices().map { HostSerialDeviceInfo(devicePath: $0) }
+            }
+        } else {
+            self.availableSerialDeviceInfos = { SerialPortConfiguration.availableHostDeviceInfos() }
+        }
+        self.detectedSerialDeviceInfos = self.availableSerialDeviceInfos()
         self.wifiLocationStatus = initialWiFiLocationStatus
         self.coreState = coreState
         self.installedApps = installedApps
@@ -366,11 +376,19 @@ final class PreferencesWindowController: NSWindowController {
 
     @objc func refreshSerialDevices() {
         serialRefreshImageView.addSymbolEffect(.rotate.clockwise, options: .nonRepeating)
-        detectedSerialDevices = availableSerialDevices()
+        detectedSerialDeviceInfos = availableSerialDeviceInfos()
         refreshUI()
     }
 
-    static func friendlySerialDeviceName(for devicePath: String, connected: Bool = true) -> String {
+    static func friendlySerialDeviceName(
+        for devicePath: String,
+        deviceInfo: HostSerialDeviceInfo? = nil,
+        connected: Bool = true
+    ) -> String {
+        if let usbDisplayName = deviceInfo?.displayName {
+            return connected ? usbDisplayName : "\(usbDisplayName) (Disconnected)"
+        }
+
         let rawName = URL(fileURLWithPath: devicePath).lastPathComponent
         let stripped = rawName.hasPrefix("cu.") ? String(rawName.dropFirst(3)) : rawName
 
@@ -868,11 +886,13 @@ final class PreferencesWindowController: NSWindowController {
             view.removeFromSuperview()
         }
 
-        let detectedSet = Set(detectedSerialDevices)
+        let detectedByPath = Dictionary(
+            uniqueKeysWithValues: detectedSerialDeviceInfos.map { ($0.devicePath, $0) }
+        )
         let configuredByPath = Dictionary(
             uniqueKeysWithValues: serialPortConfigurations.map { ($0.devicePath, $0) }
         )
-        let allPaths = Array(detectedSet.union(configuredByPath.keys)).sorted()
+        let allPaths = Array(Set(detectedByPath.keys).union(configuredByPath.keys)).sorted()
         serialDeviceOrder = allPaths
 
         if allPaths.isEmpty {
@@ -886,19 +906,28 @@ final class PreferencesWindowController: NSWindowController {
         var firstSerialPopUp: NSPopUpButton?
         let grid = NSGridView(views: allPaths.enumerated().map { index, path in
             let configured = configuredByPath[path]
-            let isConnected = detectedSet.contains(path)
-            let friendlyName = Self.friendlySerialDeviceName(for: path, connected: isConnected)
+            let deviceInfo = detectedByPath[path]
+            let isConnected = deviceInfo != nil
+            let friendlyName = Self.friendlySerialDeviceName(
+                for: path, deviceInfo: deviceInfo, connected: isConnected
+            )
+            let toolTip: String
+            if let vid = deviceInfo?.vendorIDHex, let pid = deviceInfo?.productIDHex {
+                toolTip = "\(path) (USB \(vid):\(pid))"
+            } else {
+                toolTip = path
+            }
 
             let nameLabel = NSTextField(labelWithString: "\(friendlyName):")
             nameLabel.font = .systemFont(ofSize: 13)
-            nameLabel.toolTip = path
+            nameLabel.toolTip = toolTip
             nameLabel.setContentHuggingPriority(.required, for: .horizontal)
 
             let baudPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
             baudPopUp.tag = index
             baudPopUp.target = self
             baudPopUp.action = #selector(serialPortBaudRateChanged(_:))
-            baudPopUp.toolTip = path
+            baudPopUp.toolTip = toolTip
             baudPopUp.setContentHuggingPriority(.defaultLow, for: .horizontal)
             baudPopUp.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
             if firstSerialPopUp == nil {

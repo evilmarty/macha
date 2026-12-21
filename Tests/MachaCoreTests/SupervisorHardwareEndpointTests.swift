@@ -87,6 +87,57 @@ final class SupervisorHardwareEndpointTests: XCTestCase {
         XCTAssertNotNil(audio["audio"])
     }
 
+    func testHostSerialDeviceInfoUSBMetadataAndHardwareDeviceMapping() throws {
+        let skyConnect = HostSerialDeviceInfo(
+            devicePath: "/dev/cu.usbserial-1410",
+            vendorID: 0x10C4,
+            productID: 0xEA60,
+            vendorName: "Nabu Casa",
+            productName: "SkyConnect v1.0",
+            serialNumber: "48a1b2c3d4e5",
+            interfaceNumber: 0
+        )
+        XCTAssertTrue(skyConnect.isUSB)
+        XCTAssertEqual(skyConnect.vendorIDHex, "10c4")
+        XCTAssertEqual(skyConnect.productIDHex, "ea60")
+        XCTAssertEqual(skyConnect.byID, "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect_v1.0_48a1b2c3d4e5-if00")
+        XCTAssertEqual(skyConnect.displayName, "Nabu Casa SkyConnect v1.0")
+
+        let device = SupervisorHardwareEndpoint.Device.from(skyConnect)
+        XCTAssertEqual(device.name, "cu.usbserial-1410")
+        XCTAssertEqual(device.devPath, "/dev/cu.usbserial-1410")
+        XCTAssertEqual(device.subsystem, "tty")
+        XCTAssertEqual(device.byID, "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect_v1.0_48a1b2c3d4e5-if00")
+        XCTAssertEqual(device.attributes["DEVNAME"], "/dev/cu.usbserial-1410")
+        XCTAssertEqual(device.attributes["SUBSYSTEM"], "tty")
+        XCTAssertEqual(device.attributes["ID_BUS"], "usb")
+        XCTAssertEqual(device.attributes["ID_VENDOR_ID"], "10c4")
+        XCTAssertEqual(device.attributes["ID_MODEL_ID"], "ea60")
+        XCTAssertEqual(device.attributes["ID_VENDOR"], "Nabu Casa")
+        XCTAssertEqual(device.attributes["ID_MODEL"], "SkyConnect v1.0")
+        XCTAssertEqual(device.attributes["ID_SERIAL_SHORT"], "48a1b2c3d4e5")
+        XCTAssertEqual(device.attributes["ID_USB_INTERFACE_NUM"], "00")
+        XCTAssertEqual(device.attributes["DEVLINKS"], skyConnect.byID)
+
+        let vidPidOnly = HostSerialDeviceInfo(
+            devicePath: "/dev/cu.usbmodem101",
+            vendorID: 0x0658,
+            productID: 0x0200,
+            interfaceNumber: 2
+        )
+        XCTAssertEqual(vidPidOnly.byID, "/dev/serial/by-id/usb-0658_0200-if02")
+        XCTAssertEqual(vidPidOnly.displayName, "USB Serial (0658:0200)")
+
+        let bluetooth = HostSerialDeviceInfo(devicePath: "/dev/cu.Bluetooth-Incoming-Port")
+        XCTAssertFalse(bluetooth.isUSB)
+        XCTAssertNil(bluetooth.byID)
+        XCTAssertNil(bluetooth.displayName)
+        XCTAssertEqual(bluetooth.udevAttributes, [
+            "DEVNAME": "/dev/cu.Bluetooth-Incoming-Port",
+            "SUBSYSTEM": "tty",
+        ])
+    }
+
     private func decodeData(_ response: SupervisorHTTPResponse) throws -> [String: Any] {
         guard case .data(let body) = response.body else {
             throw XCTSkip("Unexpected response body")

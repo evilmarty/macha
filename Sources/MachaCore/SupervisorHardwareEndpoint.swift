@@ -21,6 +21,18 @@ struct SupervisorHardwareEndpoint: Sendable {
                 "children": children
             ]
         }
+
+        static func from(_ info: HostSerialDeviceInfo) -> Device {
+            Device(
+                name: info.name,
+                sysfs: info.devicePath,
+                devPath: info.devicePath,
+                subsystem: "tty",
+                byID: info.byID,
+                attributes: info.udevAttributes,
+                children: []
+            )
+        }
     }
 
     typealias EnumerateDevices = @Sendable () -> [Device]
@@ -69,24 +81,7 @@ struct SupervisorHardwareEndpoint: Sendable {
     }
 
     static func systemSerialDevices(in devDirectory: URL = URL(fileURLWithPath: "/dev", isDirectory: true)) -> [Device] {
-        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: devDirectory.path) else {
-            return []
-        }
-        return entries
-            .filter { $0.hasPrefix("cu.") }
-            .sorted()
-            .map { name in
-                let path = devDirectory.appendingPathComponent(name).path
-                return Device(
-                    name: name,
-                    sysfs: path,
-                    devPath: path,
-                    subsystem: "tty",
-                    byID: nil,
-                    attributes: [:],
-                    children: []
-                )
-            }
+        HostUSBSerialDevices.discover(in: devDirectory).map(Device.from)
     }
 
     private func validEmptyBody(_ body: Data) -> Bool {

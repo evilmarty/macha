@@ -10,7 +10,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/containerization.git", exact: "0.60.1"),
-        .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.1"),
         .package(url: "https://github.com/jedisct1/swift-sodium.git", exact: "0.12.0"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.1.0"),
     ],

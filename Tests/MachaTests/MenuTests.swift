@@ -260,15 +260,17 @@ final class MenuTests: XCTestCase {
             launchError: nil, logsAvailable: true
         )
 
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "", "Quit"])
+        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "Check for Updates…", "", "Quit"])
         XCTAssertTrue(menu.items[1].isSeparatorItem)
         XCTAssertTrue(menu.items[3].isSeparatorItem)
         XCTAssertEqual(menu.items[4].keyEquivalent, "")
         XCTAssertEqual(menu.items[4].action.map(NSStringFromSelector), "showSupervisorLogs")
         XCTAssertEqual(menu.items[5].keyEquivalent, "")
         XCTAssertEqual(menu.items[5].action.map(NSStringFromSelector), "openPreferences")
-        XCTAssertTrue(menu.items[6].isSeparatorItem)
-        XCTAssertEqual(menu.items[7].keyEquivalent, "")
+        XCTAssertEqual(menu.items[6].keyEquivalent, "")
+        XCTAssertEqual(menu.items[6].action.map(NSStringFromSelector), "checkForMachaUpdates")
+        XCTAssertTrue(menu.items[7].isSeparatorItem)
+        XCTAssertEqual(menu.items[8].keyEquivalent, "")
         XCTAssertTrue(menu.items[0].isEnabled)
         XCTAssertEqual(menu.items[0].representedObject as? String, "http://starscream.local:8123")
         XCTAssertNil(menu.items[2].badge)
@@ -559,7 +561,7 @@ final class MenuTests: XCTestCase {
         delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
                             launchError: nil, logsAvailable: true, installedApps: [])
         let menu = try XCTUnwrap(delegate.item.menu)
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "", "Quit"])
+        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "Check for Updates…", "", "Quit"])
 
         let apps: [InstalledApp] = [
             InstalledApp(slug: "core_mariadb", name: "MariaDB", state: .running),
@@ -574,7 +576,7 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(menu.items.map(\.title), [
             "Open in browser", "", "Core",
             "Duck DNS", "MariaDB", "Studio Code Server", "Zigbee2MQTT",
-            "", "Logs", "Preferences…", "", "Quit"
+            "", "Logs", "Preferences…", "Check for Updates…", "", "Quit"
         ])
         let appItems = Array(menu.items[3..<7])
         XCTAssertTrue(appItems.allSatisfy(\.isEnabled))
@@ -651,7 +653,51 @@ final class MenuTests: XCTestCase {
         delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
                             launchError: nil, logsAvailable: true, installedApps: [])
         XCTAssertTrue(delegate.item.menu === menu)
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "", "Quit"])
+        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "Check for Updates…", "", "Quit"])
+    }
+
+    func testMachaUpdateMenuItemReflectsStatesAndProgress() throws {
+        _ = NSApplication.shared
+        let delegate = AppDelegate()
+        defer { NSStatusBar.system.removeStatusItem(delegate.item) }
+
+        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
+                            launchError: nil, logsAvailable: true)
+        let menu = try XCTUnwrap(delegate.item.menu)
+        let updateItem = menu.items[6]
+        XCTAssertEqual(updateItem.title, "Check for Updates…")
+        XCTAssertTrue(updateItem.isEnabled)
+        XCTAssertEqual(updateItem.action.map(NSStringFromSelector), "checkForMachaUpdates")
+
+        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
+                            launchError: nil, logsAvailable: true,
+                            isCheckingForMachaUpdate: true)
+        XCTAssertEqual(updateItem.title, "Checking for Updates…")
+        XCTAssertFalse(updateItem.isEnabled)
+
+        let release = MachaReleaseInfo(
+            version: "0.2.0",
+            tag: "v0.2.0",
+            assetName: "macHA-0.2.0.zip",
+            downloadURL: URL(string: "https://github.com/evilmarty/macha/releases/download/v0.2.0/macHA-0.2.0.zip")!,
+            sha256Digest: String(repeating: "a", count: 64),
+            releaseNotesURL: URL(string: "https://github.com/evilmarty/macha/releases/tag/v0.2.0"),
+            isPrerelease: false
+        )
+        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
+                            launchError: nil, logsAvailable: true,
+                            machaUpdateRelease: release)
+        XCTAssertEqual(updateItem.title, "Update macHA (0.2.0)…")
+        XCTAssertTrue(updateItem.isEnabled)
+
+        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
+                            launchError: nil, logsAvailable: true,
+                            activeProgress: [0.4],
+                            machaUpdateRelease: release,
+                            isUpdatingMacha: true)
+        XCTAssertEqual(updateItem.title, "Updating macHA…")
+        XCTAssertFalse(updateItem.isEnabled)
+        XCTAssertEqual(delegate.displayedStatusBarIcon, .progress(0.4))
     }
 
     func testAppStatusIndicatorsCoverAllStates() {

@@ -23,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var logs: LogStore?
     private var launchError: String?
     private var displayedError: String?
+    private var isCheckingForMachaUpdate = false
+    private var isUpdatingMacha = false
+    private var machaUpdateCheckTask: Task<Void, Never>?
     private(set) var displayedStatusBarIcon: StatusBarIcon?
     private(set) var isStatusBarIconPulsing = false
     static let pulseAnimationKey = "macha.statusBarIcon.pulse"
@@ -89,6 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             supervisor.onCoreUpdateChange = { [weak self] _ in
                 self?.updateMenu()
             }
+            supervisor.onMachaUpdateChange = { [weak self] _ in
+                self?.updateMenu()
+            }
             supervisor.onCoreRestartRequiredChange = { [weak self] _ in
                 self?.updateMenu()
             }
@@ -126,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             updateMenu()
             supervisor.refreshInstalledApps()
+            startPeriodicMachaUpdateChecks()
             if preferences.startCoreAutomatically { supervisor.start() }
         } catch {
             launchError = error.localizedDescription
@@ -144,6 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task {
             do {
                 try await supervisor.shutdown()
+                machaUpdateCheckTask?.cancel()
+                machaUpdateCheckTask = nil
                 sender.reply(toApplicationShouldTerminate: true)
             } catch {
                 let alert = NSAlert()
@@ -160,10 +169,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 alert.alertStyle = .warning
                 alert.addButton(withTitle: "Quit Anyway")
                 alert.addButton(withTitle: "Cancel")
-                sender.reply(toApplicationShouldTerminate: alert.runModal() == .alertFirstButtonReturn)
+                let shouldQuit = alert.runModal() == .alertFirstButtonReturn
+                if shouldQuit {
+                    machaUpdateCheckTask?.cancel()
+                    machaUpdateCheckTask = nil
+                }
+                sender.reply(toApplicationShouldTerminate: shouldQuit)
             }
         }
         return .terminateLater
+    }
+
+    private func startPeriodicMachaUpdateChecks() {
+        machaUpdateCheckTask?.cancel()
+        machaUpdateCheckTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            while !Task.isCancelled {
+                guard let self, let supervisor = self.supervisor else { return }
+                if !self.isCheckingForMachaUpdate && !self.isUpdatingMacha {
+                    _ = try? await supervisor.checkForMachaUpdate()
+                }
+                try? await Task.sleep(for: .seconds(6 * 3600))
+            }
+        }
     }
 
     private func updateMenu() {
@@ -172,7 +200,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                    coreUpdateAvailable: supervisor?.coreUpdateVersion != nil,
                    coreRestartRequired: supervisor?.coreRestartRequired ?? false,
                    coreBackupActivity: supervisor?.coreBackupActivity,
-                   activeProgress: supervisor?.activeProgress ?? [])
+                   activeProgress: supervisor?.activeProgress ?? [],
+                   machaUpdateRelease: supervisor?.machaUpdateRelease,
+                   isCheckingForMachaUpdate: isCheckingForMachaUpdate,
+                   isUpdatingMacha: isUpdatingMacha)
     }
 
     private var coreLogAvailable: Bool {
@@ -214,19 +245,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false,
                     coreRestartRequired: Bool = false,
                     coreBackupActivity: CoreBackupActivity? = nil,
-                    activeProgress: [Double] = []) {
+                    activeProgress: [Double] = [],
+                    machaUpdateRelease: MachaReleaseInfo? = nil,
+                    isCheckingForMachaUpdate: Bool = false,
+                    isUpdatingMacha: Bool = false) {
         if let menu = item.menu {
             updateMenu(menu, state: state, launchError: launchError,
                        logsAvailable: logsAvailable, installedApps: installedApps,
                        coreUpdateAvailable: coreUpdateAvailable,
                        coreRestartRequired: coreRestartRequired,
-                       coreBackupActivity: coreBackupActivity)
+                       coreBackupActivity: coreBackupActivity,
+                       machaUpdateRelease: machaUpdateRelease,
+                       isCheckingForMachaUpdate: isCheckingForMachaUpdate,
+                       isUpdatingMacha: isUpdatingMacha)
         } else {
             item.menu = makeMenu(state: state, launchError: launchError,
                                  logsAvailable: logsAvailable, installedApps: installedApps,
                                  coreUpdateAvailable: coreUpdateAvailable,
                                  coreRestartRequired: coreRestartRequired,
-                                 coreBackupActivity: coreBackupActivity)
+                                 coreBackupActivity: coreBackupActivity,
+                                 machaUpdateRelease: machaUpdateRelease,
+                                 isCheckingForMachaUpdate: isCheckingForMachaUpdate,
+                                 isUpdatingMacha: isUpdatingMacha)
         }
         item.button?.toolTip = tooltip(for: state, backupActivity: coreBackupActivity)
         updateStatusBarIcon(state: state, installedApps: installedApps,
@@ -449,7 +489,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func makeMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
                   installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false,
                   coreRestartRequired: Bool = false,
-                  coreBackupActivity: CoreBackupActivity? = nil) -> NSMenu {
+                  coreBackupActivity: CoreBackupActivity? = nil,
+                  machaUpdateRelease: MachaReleaseInfo? = nil,
+                  isCheckingForMachaUpdate: Bool = false,
+                  isUpdatingMacha: Bool = false) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -470,13 +513,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(command("Logs", #selector(showSupervisorLogs)))
         menu.addItem(command("Preferences…", #selector(openPreferences)))
+        menu.addItem(command("Check for Updates…", #selector(checkForMachaUpdates)))
         menu.addItem(.separator())
         menu.addItem(command("Quit", #selector(quit)))
         updateMenu(menu, state: state, launchError: launchError,
                    logsAvailable: logsAvailable, installedApps: installedApps,
                    coreUpdateAvailable: coreUpdateAvailable,
                    coreRestartRequired: coreRestartRequired,
-                   coreBackupActivity: coreBackupActivity)
+                   coreBackupActivity: coreBackupActivity,
+                   machaUpdateRelease: machaUpdateRelease,
+                   isCheckingForMachaUpdate: isCheckingForMachaUpdate,
+                   isUpdatingMacha: isUpdatingMacha)
         return menu
     }
 
@@ -500,7 +547,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateMenu(_ menu: NSMenu, state: CoreState?, launchError: String?, logsAvailable: Bool,
                             installedApps: [InstalledApp], coreUpdateAvailable: Bool,
                             coreRestartRequired: Bool,
-                            coreBackupActivity: CoreBackupActivity? = nil) {
+                            coreBackupActivity: CoreBackupActivity? = nil,
+                            machaUpdateRelease: MachaReleaseInfo? = nil,
+                            isCheckingForMachaUpdate: Bool = false,
+                            isUpdatingMacha: Bool = false) {
         let open = menu.items[0]
         let coreAddress: String?
         if case .running(let addresses) = state, let address = addresses.first,
@@ -618,6 +668,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateAppItems(in: menu, installedApps: installedApps,
                        coreAddress: coreAddress, coreRunning: coreRunning)
         menu.items.first(where: { $0.action == #selector(showSupervisorLogs) })?.isEnabled = supervisorLogAvailable
+        if let updateItem = menu.items.first(where: { $0.action == #selector(checkForMachaUpdates) }) {
+            if isUpdatingMacha {
+                updateItem.title = "Updating macHA…"
+                updateItem.isEnabled = false
+            } else if isCheckingForMachaUpdate {
+                updateItem.title = "Checking for Updates…"
+                updateItem.isEnabled = false
+            } else if let release = machaUpdateRelease {
+                updateItem.title = "Update macHA (\(release.version))…"
+                updateItem.isEnabled = true
+            } else {
+                updateItem.title = "Check for Updates…"
+                updateItem.isEnabled = true
+            }
+        }
     }
 
     private func updateAppItems(in menu: NSMenu, installedApps: [InstalledApp],
@@ -627,7 +692,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return order == .orderedSame ? lhs.slug < rhs.slug : order == .orderedAscending
         }
         let appStart = 3
-        let trailingCount = 5
+        let trailingCount = 6
         let appCount = max(0, menu.items.count - appStart - trailingCount)
         let existingItems = Array(menu.items[appStart..<(appStart + appCount)])
         let existingSlugs = existingItems.compactMap { $0.representedObject as? String }
@@ -894,6 +959,90 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         supervisor?.updateApp(slug)
     }
     @objc private func quit() { NSApplication.shared.terminate(self) }
+
+    @objc func checkForMachaUpdates() {
+        guard !isCheckingForMachaUpdate, !isUpdatingMacha, let supervisor else { return }
+        if let release = supervisor.machaUpdateRelease {
+            presentMachaUpdateAvailableAlert(currentVersion: MachaVersion.currentAppVersion(), release: release)
+            return
+        }
+        isCheckingForMachaUpdate = true
+        updateMenu()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await supervisor.checkForMachaUpdate()
+                self.isCheckingForMachaUpdate = false
+                self.updateMenu()
+                if result.updateAvailable, let latest = result.latestRelease {
+                    self.presentMachaUpdateAvailableAlert(
+                        currentVersion: result.currentVersion,
+                        release: latest
+                    )
+                } else {
+                    let alert = NSAlert()
+                    alert.messageText = "macHA is up to date"
+                    alert.informativeText = "macHA \(result.currentVersion) is currently the newest version available."
+                    alert.alertStyle = .informational
+                    alert.addButton(withTitle: "OK")
+                    NSApplication.shared.activate(ignoringOtherApps: true)
+                    alert.runModal()
+                }
+            } catch {
+                self.isCheckingForMachaUpdate = false
+                self.updateMenu()
+                let alert = NSAlert()
+                alert.messageText = "Could not check for updates"
+                alert.informativeText = error.localizedDescription
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "OK")
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
+        }
+    }
+
+    private func presentMachaUpdateAvailableAlert(currentVersion: String, release: MachaReleaseInfo) {
+        let alert = NSAlert()
+        alert.messageText = "A new version of macHA is available"
+        alert.informativeText = "macHA \(release.version) is available (you have \(currentVersion)). Core will stop briefly while macHA updates and relaunches."
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "Install & Relaunch")
+        let hasNotes = release.releaseNotesURL != nil
+        if hasNotes {
+            alert.addButton(withTitle: "Release Notes")
+        }
+        alert.addButton(withTitle: "Later")
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            performMachaUpdate()
+        } else if hasNotes, response == .alertSecondButtonReturn, let url = release.releaseNotesURL {
+            _ = openURL(url)
+        }
+    }
+
+    private func performMachaUpdate() {
+        guard !isUpdatingMacha, let supervisor else { return }
+        isUpdatingMacha = true
+        updateMenu()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await supervisor.updateMacha()
+            } catch {
+                self.isUpdatingMacha = false
+                self.updateMenu()
+                let alert = NSAlert()
+                alert.messageText = "Could not update macHA"
+                alert.informativeText = error.localizedDescription
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "OK")
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
+        }
+    }
 
     @objc func openPreferences() {
         let locationPermission: WiFiLocationPermissionController

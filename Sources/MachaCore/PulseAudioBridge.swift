@@ -69,6 +69,7 @@ final class PulseAudioBridge: @unchecked Sendable {
     private let defaultSourceProfile: String?
     private let enumerateAudio: @Sendable () -> HostAudioDeviceSnapshot
     private let outputBackend: any AudioOutputBackend
+    private let inputBackend: any AudioInputBackend
     private let queue = DispatchQueue(label: "macha.pulseaudio.bridge")
 
     private struct ServerState {
@@ -86,13 +87,15 @@ final class PulseAudioBridge: @unchecked Sendable {
         defaultSinkProfile: String? = nil,
         defaultSourceProfile: String? = nil,
         enumerateAudio: @escaping @Sendable () -> HostAudioDeviceSnapshot = { HostAudioDevices.discover() },
-        outputBackend: any AudioOutputBackend = CoreAudioOutputBackend()
+        outputBackend: any AudioOutputBackend = CoreAudioOutputBackend(),
+        inputBackend: any AudioInputBackend = CoreAudioInputBackend()
     ) {
         self.socketURL = socketURL
         self.defaultSinkProfile = defaultSinkProfile
         self.defaultSourceProfile = defaultSourceProfile
         self.enumerateAudio = enumerateAudio
         self.outputBackend = outputBackend
+        self.inputBackend = inputBackend
     }
 
     deinit {
@@ -214,6 +217,7 @@ final class PulseAudioBridge: @unchecked Sendable {
                 defaultSourceProfile: defaultSourceProfile,
                 enumerateAudio: enumerateAudio,
                 outputBackend: outputBackend,
+                inputBackend: inputBackend,
                 onClose: { [weak self] id in
                     self?.state.withLock { _ = $0.clients.removeValue(forKey: id) }
                 }
@@ -288,6 +292,45 @@ private final class ClientSession: @unchecked Sendable {
         }
     }
 
+    private final class RecordStreamState: @unchecked Sendable {
+        let channel: UInt32
+        let sourceOutputIndex: UInt32
+        let sampleSpec: PulseAudioSampleSpec
+        let channelMap: PulseAudioChannelMap
+        let sourceIndex: UInt32
+        let sourceName: String
+        let stream: any AudioInputStream
+        var corked: Bool
+        var writeIndex: Int64 = 0
+        var readIndex: Int64 = 0
+        var maxlength: UInt32
+        var fragsize: UInt32
+
+        init(
+            channel: UInt32,
+            sourceOutputIndex: UInt32,
+            sampleSpec: PulseAudioSampleSpec,
+            channelMap: PulseAudioChannelMap,
+            sourceIndex: UInt32,
+            sourceName: String,
+            stream: any AudioInputStream,
+            corked: Bool,
+            maxlength: UInt32,
+            fragsize: UInt32
+        ) {
+            self.channel = channel
+            self.sourceOutputIndex = sourceOutputIndex
+            self.sampleSpec = sampleSpec
+            self.channelMap = channelMap
+            self.sourceIndex = sourceIndex
+            self.sourceName = sourceName
+            self.stream = stream
+            self.corked = corked
+            self.maxlength = maxlength
+            self.fragsize = fragsize
+        }
+    }
+
     private let id: UInt32
     private let fd: Int32
     private let queue: DispatchQueue
@@ -295,6 +338,7 @@ private final class ClientSession: @unchecked Sendable {
     private let defaultSourceProfile: String?
     private let enumerateAudio: @Sendable () -> HostAudioDeviceSnapshot
     private let outputBackend: any AudioOutputBackend
+    private let inputBackend: any AudioInputBackend
     private let onClose: @Sendable (UInt32) -> Void
 
     private var readSource: DispatchSourceRead?
@@ -303,7 +347,9 @@ private final class ClientSession: @unchecked Sendable {
     private var protocolVersion: UInt32 = 32
     private var nextChannel: UInt32 = 0
     private var nextSinkInputIndex: UInt32 = 1
+    private var nextSourceOutputIndex: UInt32 = 1
     private var playbackStreams: [UInt32: PlaybackStreamState] = [:]
+    private var recordStreams: [UInt32: RecordStreamState] = [:]
     private var closed = false
 
     init(
@@ -314,6 +360,7 @@ private final class ClientSession: @unchecked Sendable {
         defaultSourceProfile: String?,
         enumerateAudio: @escaping @Sendable () -> HostAudioDeviceSnapshot,
         outputBackend: any AudioOutputBackend,
+        inputBackend: any AudioInputBackend,
         onClose: @escaping @Sendable (UInt32) -> Void
     ) {
         self.id = id
@@ -323,6 +370,7 @@ private final class ClientSession: @unchecked Sendable {
         self.defaultSourceProfile = defaultSourceProfile
         self.enumerateAudio = enumerateAudio
         self.outputBackend = outputBackend
+        self.inputBackend = inputBackend
         self.onClose = onClose
     }
 
@@ -352,6 +400,10 @@ private final class ClientSession: @unchecked Sendable {
                 stream.stream.close()
             }
             playbackStreams.removeAll()
+            for stream in recordStreams.values {
+                stream.stream.close()
+            }
+            recordStreams.removeAll()
             readSource?.cancel()
             readSource = nil
             onClose(id)
@@ -470,7 +522,26 @@ private final class ClientSession: @unchecked Sendable {
                 writer.writeU32(0) // scache size
                 sendCommand(writer.data)
             case .createRecordStream:
-                sendError(tag: tag, code: .notSupported)
+                try handleCreateRecordStream(tag: tag, reader: &reader)
+            case .deleteRecordStream:
+                try handleDeleteRecordStream(tag: tag, reader: &reader)
+            case .corkRecordStream:
+                try handleCorkRecordStream(tag: tag, reader: &reader)
+            case .flushRecordStream:
+                try handleFlushRecordStream(tag: tag, reader: &reader)
+            case .getRecordLatency:
+                try handleGetRecordLatency(tag: tag, reader: &reader)
+            case .setRecordStreamName:
+                _ = try reader.readU32()
+                _ = try reader.readString()
+                sendEmptyReply(tag: tag)
+            case .updateRecordStreamProplist:
+                _ = try reader.readU32()
+                _ = try reader.readU32()
+                _ = try reader.readProplist()
+                sendEmptyReply(tag: tag)
+            case .setRecordStreamBufferAttr:
+                try handleSetRecordStreamBufferAttr(tag: tag, reader: &reader)
             case .exit:
                 sendEmptyReply(tag: tag)
                 close()
@@ -880,6 +951,228 @@ private final class ClientSession: @unchecked Sendable {
         streamState.readIndex += Int64(count)
         streamState.playingFor += UInt64(count)
         sendRequest(channel: channel, length: UInt32(clamping: count))
+    }
+
+    // MARK: - Record Stream Lifecycle
+
+    private func handleCreateRecordStream(tag: UInt32, reader: inout PulseAudioTagReader) throws {
+        let sampleSpec = try reader.readSampleSpec()
+        let channelMap = try reader.readChannelMap()
+        let requestedSourceIndex = try reader.readU32()
+        let requestedSourceName = try reader.readString()
+        let requestedMaxLength = try reader.readU32()
+        let corked = try reader.readBool()
+        let requestedFragsize = try reader.readU32()
+
+        if protocolVersion >= 12 {
+            _ = try reader.readBool() // no_remap
+            _ = try reader.readBool() // no_remix
+            _ = try reader.readBool() // fix_format
+            _ = try reader.readBool() // fix_rate
+            _ = try reader.readBool() // fix_channels
+            _ = try reader.readBool() // no_move
+            _ = try reader.readBool() // variable_rate
+        }
+        if protocolVersion >= 13 {
+            _ = try reader.readBool() // peak_detect
+            _ = try reader.readBool() // adjust_latency
+            _ = try reader.readProplist()
+            _ = try reader.readU32() // direct_on_input
+        }
+        if protocolVersion >= 14 {
+            _ = try reader.readBool() // early_requests
+        }
+        if protocolVersion >= 15 {
+            _ = try reader.readBool() // dont_inhibit_auto_suspend
+            _ = try reader.readBool() // fail_on_suspend
+        }
+        if protocolVersion >= 22 && !reader.isAtEnd {
+            let formatCount = Int(try reader.readU8())
+            for _ in 0..<formatCount {
+                _ = try reader.readFormatInfo()
+            }
+            if !reader.isAtEnd {
+                _ = try reader.readCVolume() // volume
+                _ = try reader.readBool() // muted
+                _ = try reader.readBool() // volume_set
+                _ = try reader.readBool() // muted_set
+                _ = try reader.readBool() // relative_volume
+                _ = try reader.readBool() // passthrough
+            }
+        }
+
+        guard sampleSpec.isValid else {
+            sendError(tag: tag, code: .invalid)
+            return
+        }
+
+        let snapshot = enumerateAudio()
+        let resolvedSource = findSource(index: requestedSourceIndex, name: requestedSourceName, in: snapshot)
+        let sourceIndex = resolvedSource?.0 ?? 0
+        let sourceName = resolvedSource?.1.profileName ?? "macha_input.default"
+        let deviceUID = resolvedSource?.1.device.uid
+
+        let channel = nextChannel
+        nextChannel &+= 1
+        let sourceOutputIndex = nextSourceOutputIndex
+        nextSourceOutputIndex &+= 1
+
+        let frameSize = UInt32(max(1, sampleSpec.frameSize))
+        let bytesPerSec = UInt32(max(sampleSpec.frameSize, sampleSpec.bytesPerSecond))
+        let defaultFragsize = alignToFrame(max(frameSize * 128, bytesPerSec / 50), frameSize: frameSize)
+        let fragsize = requestedFragsize == Self.invalidIndex
+            ? defaultFragsize
+            : alignToFrame(max(frameSize * 32, min(requestedFragsize, 1024 * 1024)), frameSize: frameSize)
+        let maxlength = requestedMaxLength == Self.invalidIndex
+            ? max(fragsize * 8, 1024 * 1024)
+            : max(fragsize, min(requestedMaxLength, 4 * 1024 * 1024))
+
+        let inputStream: any AudioInputStream
+        do {
+            inputStream = try inputBackend.openInputStream(
+                deviceUID: deviceUID,
+                sampleSpec: sampleSpec,
+                corked: corked,
+                onData: { [weak self] pcm in
+                    self?.queue.async { [weak self] in
+                        self?.handleCapturedPCM(channel: channel, data: pcm)
+                    }
+                }
+            )
+        } catch HostAudioCaptureError.permissionDenied {
+            sendError(tag: tag, code: .access)
+            return
+        } catch {
+            sendError(tag: tag, code: .internal)
+            return
+        }
+
+        let streamState = RecordStreamState(
+            channel: channel,
+            sourceOutputIndex: sourceOutputIndex,
+            sampleSpec: sampleSpec,
+            channelMap: channelMap,
+            sourceIndex: sourceIndex,
+            sourceName: sourceName,
+            stream: inputStream,
+            corked: corked,
+            maxlength: maxlength,
+            fragsize: fragsize
+        )
+        recordStreams[channel] = streamState
+
+        var writer = replyWriter(tag: tag)
+        writer.writeU32(channel)
+        writer.writeU32(sourceOutputIndex)
+        if protocolVersion >= 9 {
+            writer.writeU32(maxlength)
+            writer.writeU32(fragsize)
+        }
+        if protocolVersion >= 12 {
+            writer.writeSampleSpec(sampleSpec)
+            writer.writeChannelMap(channelMap)
+            writer.writeU32(sourceIndex)
+            writer.writeString(sourceName)
+            writer.writeBool(false) // source_suspended
+        }
+        if protocolVersion >= 13 {
+            writer.writeUsec(20_000) // configured_source_latency
+        }
+        if protocolVersion >= 22 {
+            writer.writeFormatInfo(.pcm)
+        }
+        sendCommand(writer.data)
+
+        if !corked && protocolVersion >= 15 {
+            sendStarted(channel: channel)
+        }
+    }
+
+    private func handleDeleteRecordStream(tag: UInt32, reader: inout PulseAudioTagReader) throws {
+        let channel = try reader.readU32()
+        guard let streamState = recordStreams.removeValue(forKey: channel) else {
+            sendError(tag: tag, code: .noEntity)
+            return
+        }
+        streamState.stream.close()
+        sendEmptyReply(tag: tag)
+    }
+
+    private func handleCorkRecordStream(tag: UInt32, reader: inout PulseAudioTagReader) throws {
+        let channel = try reader.readU32()
+        let corked = try reader.readBool()
+        guard let streamState = recordStreams[channel] else {
+            sendError(tag: tag, code: .noEntity)
+            return
+        }
+        let wasCorked = streamState.corked
+        streamState.corked = corked
+        streamState.stream.setCorked(corked)
+        sendEmptyReply(tag: tag)
+        if wasCorked && !corked && protocolVersion >= 15 {
+            sendStarted(channel: channel)
+        }
+    }
+
+    private func handleFlushRecordStream(tag: UInt32, reader: inout PulseAudioTagReader) throws {
+        let channel = try reader.readU32()
+        guard let streamState = recordStreams[channel] else {
+            sendError(tag: tag, code: .noEntity)
+            return
+        }
+        streamState.stream.flush()
+        streamState.readIndex = streamState.writeIndex
+        sendEmptyReply(tag: tag)
+    }
+
+    private func handleGetRecordLatency(tag: UInt32, reader: inout PulseAudioTagReader) throws {
+        let channel = try reader.readU32()
+        let clientTime = try reader.readTimeval()
+        guard let streamState = recordStreams[channel] else {
+            sendError(tag: tag, code: .noEntity)
+            return
+        }
+        var writer = replyWriter(tag: tag)
+        writer.writeUsec(0) // monitor_usec
+        writer.writeUsec(20_000) // source_usec
+        writer.writeBool(!streamState.corked)
+        writer.writeTimeval(clientTime)
+        writer.writeTimeval(.now())
+        writer.writeS64(streamState.writeIndex)
+        writer.writeS64(streamState.readIndex)
+        sendCommand(writer.data)
+    }
+
+    private func handleSetRecordStreamBufferAttr(tag: UInt32, reader: inout PulseAudioTagReader) throws {
+        let channel = try reader.readU32()
+        let maxlength = try reader.readU32()
+        let fragsize = try reader.readU32()
+        if protocolVersion >= 13 && !reader.isAtEnd {
+            _ = try reader.readBool() // adjust_latency
+        }
+        guard let streamState = recordStreams[channel] else {
+            sendError(tag: tag, code: .noEntity)
+            return
+        }
+        if maxlength != Self.invalidIndex { streamState.maxlength = maxlength }
+        if fragsize != Self.invalidIndex { streamState.fragsize = fragsize }
+        var writer = replyWriter(tag: tag)
+        writer.writeU32(streamState.maxlength)
+        writer.writeU32(streamState.fragsize)
+        if protocolVersion >= 13 {
+            writer.writeUsec(20_000)
+        }
+        sendCommand(writer.data)
+    }
+
+    private func handleCapturedPCM(channel: UInt32, data: Data) {
+        guard !closed, !data.isEmpty, let streamState = recordStreams[channel], !streamState.corked else {
+            return
+        }
+        streamState.writeIndex += Int64(data.count)
+        streamState.readIndex += Int64(data.count)
+        let frame = PulseAudioFrame(channel: channel, payload: data)
+        writeAll(frame.encode())
     }
 
     // MARK: - Device Resolution & Serialization

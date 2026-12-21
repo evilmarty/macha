@@ -25,6 +25,7 @@ enum PulseAudioCommand: UInt32, Sendable {
     case drainPlaybackStream = 12
     case stat = 13
     case getPlaybackLatency = 14
+    case getRecordLatency = 15
     case getServerInfo = 20
     case getSinkInfo = 21
     case getSinkInfoList = 22
@@ -35,6 +36,9 @@ enum PulseAudioCommand: UInt32, Sendable {
     case flushPlaybackStream = 42
     case triggerPlaybackStream = 43
     case setPlaybackStreamName = 44
+    case corkRecordStream = 45
+    case flushRecordStream = 46
+    case setRecordStreamName = 47
     case prebufPlaybackStream = 51
     case request = 61
     case underflow = 64
@@ -43,7 +47,9 @@ enum PulseAudioCommand: UInt32, Sendable {
     case subscribe = 68
     case subscribeEvent = 69
     case setPlaybackStreamBufferAttr = 73
+    case setRecordStreamBufferAttr = 74
     case updatePlaybackStreamProplist = 78
+    case updateRecordStreamProplist = 79
     case started = 86
     case `extension` = 87
     case enableSrbchannel = 90
@@ -700,6 +706,163 @@ enum PulseAudioPCMConverter {
                         let signed = Int32(bitPattern: raw << 8) >> 8
                         let value = Float(signed) * scale
                         dst.storeBytes(of: value.bitPattern.littleEndian, toByteOffset: i * 4, as: UInt32.self)
+                    }
+                }
+            }
+            return out
+
+        case .alaw, .ulaw:
+            return Data()
+        }
+    }
+
+    /// Converts interleaved 32-bit little-endian IEEE Float samples to PulseAudio PCM bytes.
+    static func fromFloat32(_ input: Data, format: PulseAudioSampleFormat) -> Data {
+        let sampleCount = input.count / 4
+        guard sampleCount > 0 else { return Data() }
+        switch format {
+        case .float32le:
+            return Data(input.prefix(sampleCount * 4))
+
+        case .float32be:
+            var out = Data(count: sampleCount * 4)
+            input.withUnsafeBytes { src in
+                out.withUnsafeMutableBytes { dst in
+                    for i in 0..<sampleCount {
+                        let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
+                        dst.storeBytes(of: bits.bigEndian, toByteOffset: i * 4, as: UInt32.self)
+                    }
+                }
+            }
+            return out
+
+        case .s16le:
+            var out = Data(count: sampleCount * 2)
+            input.withUnsafeBytes { src in
+                out.withUnsafeMutableBytes { dst in
+                    for i in 0..<sampleCount {
+                        let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
+                        let clamped = max(-1.0, min(1.0, Float(bitPattern: bits)))
+                        let scaled = clamped >= 1.0 ? Int16.max : Int16(clamped * 32768.0)
+                        dst.storeBytes(of: scaled.littleEndian, toByteOffset: i * 2, as: Int16.self)
+                    }
+                }
+            }
+            return out
+
+        case .s16be:
+            var out = Data(count: sampleCount * 2)
+            input.withUnsafeBytes { src in
+                out.withUnsafeMutableBytes { dst in
+                    for i in 0..<sampleCount {
+                        let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
+                        let clamped = max(-1.0, min(1.0, Float(bitPattern: bits)))
+                        let scaled = clamped >= 1.0 ? Int16.max : Int16(clamped * 32768.0)
+                        dst.storeBytes(of: scaled.bigEndian, toByteOffset: i * 2, as: Int16.self)
+                    }
+                }
+            }
+            return out
+
+        case .s32le:
+            var out = Data(count: sampleCount * 4)
+            input.withUnsafeBytes { src in
+                out.withUnsafeMutableBytes { dst in
+                    for i in 0..<sampleCount {
+                        let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
+                        let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))
+                        let scaled = clamped >= 1.0 ? Int32.max : Int32(clamped * 2147483648.0)
+                        dst.storeBytes(of: scaled.littleEndian, toByteOffset: i * 4, as: Int32.self)
+                    }
+                }
+            }
+            return out
+
+        case .s32be:
+            var out = Data(count: sampleCount * 4)
+            input.withUnsafeBytes { src in
+                out.withUnsafeMutableBytes { dst in
+                    for i in 0..<sampleCount {
+                        let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
+                        let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))
+                        let scaled = clamped >= 1.0 ? Int32.max : Int32(clamped * 2147483648.0)
+                        dst.storeBytes(of: scaled.bigEndian, toByteOffset: i * 4, as: Int32.self)
+                    }
+                }
+            }
+            return out
+
+        case .u8:
+            var out = Data(count: sampleCount)
+            input.withUnsafeBytes { src in
+                out.withUnsafeMutableBytes { dst in
+                    for i in 0..<sampleCount {
+                        let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
+                        let clamped = max(-1.0, min(1.0, Float(bitPattern: bits)))
+                        let scaled = max(0, min(255, Int((clamped * 128.0) + 128.0)))
+                        dst[i] = UInt8(scaled)
+                    }
+                }
+            }
+            return out
+
+        case .s24le:
+            var out = Data(count: sampleCount * 3)
+            input.withUnsafeBytes { src in
+                out.withUnsafeMutableBytes { dst in
+                    for i in 0..<sampleCount {
+                        let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
+                        let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))
+                        let scaled = clamped >= 1.0 ? Int32(8388607) : Int32(clamped * 8388608.0)
+                        dst[i * 3] = UInt8(truncatingIfNeeded: scaled)
+                        dst[i * 3 + 1] = UInt8(truncatingIfNeeded: scaled >> 8)
+                        dst[i * 3 + 2] = UInt8(truncatingIfNeeded: scaled >> 16)
+                    }
+                }
+            }
+            return out
+
+        case .s24be:
+            var out = Data(count: sampleCount * 3)
+            input.withUnsafeBytes { src in
+                out.withUnsafeMutableBytes { dst in
+                    for i in 0..<sampleCount {
+                        let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
+                        let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))
+                        let scaled = clamped >= 1.0 ? Int32(8388607) : Int32(clamped * 8388608.0)
+                        dst[i * 3] = UInt8(truncatingIfNeeded: scaled >> 16)
+                        dst[i * 3 + 1] = UInt8(truncatingIfNeeded: scaled >> 8)
+                        dst[i * 3 + 2] = UInt8(truncatingIfNeeded: scaled)
+                    }
+                }
+            }
+            return out
+
+        case .s24_32le:
+            var out = Data(count: sampleCount * 4)
+            input.withUnsafeBytes { src in
+                out.withUnsafeMutableBytes { dst in
+                    for i in 0..<sampleCount {
+                        let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
+                        let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))
+                        let scaled = clamped >= 1.0 ? Int32(8388607) : Int32(clamped * 8388608.0)
+                        let packed = UInt32(bitPattern: scaled) & 0x00FF_FFFF
+                        dst.storeBytes(of: packed.littleEndian, toByteOffset: i * 4, as: UInt32.self)
+                    }
+                }
+            }
+            return out
+
+        case .s24_32be:
+            var out = Data(count: sampleCount * 4)
+            input.withUnsafeBytes { src in
+                out.withUnsafeMutableBytes { dst in
+                    for i in 0..<sampleCount {
+                        let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
+                        let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))
+                        let scaled = clamped >= 1.0 ? Int32(8388607) : Int32(clamped * 8388608.0)
+                        let packed = UInt32(bitPattern: scaled) & 0x00FF_FFFF
+                        dst.storeBytes(of: packed.bigEndian, toByteOffset: i * 4, as: UInt32.self)
                     }
                 }
             }

@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var preferencesWindowController: PreferencesWindowController?
     private var wifiLocationPermission: WiFiLocationPermissionController?
     private let bluetoothPermission = BluetoothPermissionController()
+    private let microphonePermission = MicrophonePermissionController()
     private var logs: LogStore?
     private var launchError: String?
     private var displayedError: String?
@@ -132,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         preferencesWindowController?.updateBluetoothPermissionStatus(bluetoothPermission.status)
+        preferencesWindowController?.updateMicrophonePermissionStatus(microphonePermission.status)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -800,6 +802,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 initialSerialPortConfigurations: initialSerialPorts,
                 initialWiFiLocationStatus: locationPermission.status,
                 initialBluetoothPermissionStatus: bluetoothPermission.status,
+                initialMicrophonePermissionStatus: microphonePermission.status,
                 initialBluetoothProxyStatus: supervisor?.bluetoothProxyStatus ?? .stopped,
                 coreState: supervisor?.state,
                 installedApps: supervisor?.installedApps ?? [],
@@ -828,6 +831,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 openBluetoothSettings: { [weak self] in
                     self?.bluetoothPermission.openSystemSettings()
                 },
+                openMicrophoneSettings: { [weak self] in
+                    self?.microphonePermission.openSystemSettings()
+                },
                 onRestart: { [weak self] restartCore, appSlugs in
                     guard let supervisor = self?.supervisor else { return }
                     if restartCore {
@@ -843,6 +849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         controller.updateWiFiLocationStatus(locationPermission.status)
         controller.updateBluetoothPermissionStatus(bluetoothPermission.status)
+        controller.updateMicrophonePermissionStatus(microphonePermission.status)
         controller.updateBluetoothProxyStatus(supervisor?.bluetoothProxyStatus ?? .stopped)
         controller.updateRuntimeState(coreState: supervisor?.state, installedApps: supervisor?.installedApps ?? [])
         NSApplication.shared.activate(ignoringOtherApps: true)

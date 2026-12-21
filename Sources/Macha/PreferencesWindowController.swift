@@ -28,6 +28,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     private let requestWiFiLocationAuthorization: () -> Void
     private let openWiFiLocationSettings: () -> Void
     private let openBluetoothSettings: () -> Void
+    private let openMicrophoneSettings: () -> Void
     private let onRestart: (_ restartCore: Bool, _ appSlugs: [String]) -> Void
 
     private(set) var origins: SharedFolderOrigins
@@ -38,6 +39,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     var detectedSerialDevices: [String] { detectedSerialDeviceInfos.map(\.devicePath) }
     private(set) var wifiLocationStatus: WiFiLocationStatus
     private(set) var bluetoothPermissionStatus: BluetoothPermissionStatus
+    private(set) var microphonePermissionStatus: MicrophonePermissionStatus
     private(set) var bluetoothProxyStatus: BluetoothProxyStatus
     private(set) var validationError: String?
     private var coreState: CoreState?
@@ -95,6 +97,12 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     private let wifiLocationDescriptionLabel = NSTextField(
         wrappingLabelWithString: "macOS requires Location Services permission to expose Wi-Fi network names (SSIDs) to Home Assistant."
     )
+    private let microphonePermissionBanner = NSBox()
+    private let microphonePermissionTitleLabel = NSTextField(wrappingLabelWithString: "")
+    private let microphonePermissionButton = NSButton(title: "Open Microphone Settings…", target: nil, action: nil)
+    private let microphonePermissionDescriptionLabel = NSTextField(
+        wrappingLabelWithString: "macOS requires Microphone permission for Home Assistant apps that capture audio input."
+    )
 
     var restartNoticeText: String { restartNoticeLabel.stringValue }
     var isRestartNoticeVisible: Bool { !restartNoticeLabel.isHidden }
@@ -109,6 +117,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     var bluetoothProxyStatusText: String { bluetoothProxyStatusLabel.stringValue }
     var isBluetoothPermissionBannerVisible: Bool { !bluetoothPermissionBanner.isHidden }
     var bluetoothPermissionBannerTitle: String { bluetoothPermissionTitleLabel.stringValue }
+    var isMicrophonePermissionBannerVisible: Bool { !microphonePermissionBanner.isHidden }
+    var microphonePermissionBannerTitle: String { microphonePermissionTitleLabel.stringValue }
     var isWiFiLocationBannerVisible: Bool { !wifiLocationBanner.isHidden }
     var wifiLocationBannerTitle: String { wifiLocationTitleLabel.stringValue }
     var wifiLocationBannerDescription: String { wifiLocationDescriptionLabel.stringValue }
@@ -166,6 +176,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         initialSerialPortConfigurations: [SerialPortConfiguration] = [],
         initialWiFiLocationStatus: WiFiLocationStatus = .notDetermined,
         initialBluetoothPermissionStatus: BluetoothPermissionStatus = .notDetermined,
+        initialMicrophonePermissionStatus: MicrophonePermissionStatus = .notDetermined,
         initialBluetoothProxyStatus: BluetoothProxyStatus = .stopped,
         coreState: CoreState? = nil,
         installedApps: [InstalledApp] = [],
@@ -179,6 +190,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         requestWiFiLocationAuthorization: @escaping () -> Void = {},
         openWiFiLocationSettings: @escaping () -> Void = {},
         openBluetoothSettings: @escaping () -> Void = {},
+        openMicrophoneSettings: @escaping () -> Void = {},
         onRestart: @escaping (_ restartCore: Bool, _ appSlugs: [String]) -> Void
     ) {
         self.dataDirectory = dataDirectory
@@ -199,6 +211,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         self.detectedSerialDeviceInfos = self.availableSerialDeviceInfos()
         self.wifiLocationStatus = initialWiFiLocationStatus
         self.bluetoothPermissionStatus = initialBluetoothPermissionStatus
+        self.microphonePermissionStatus = initialMicrophonePermissionStatus
         self.bluetoothProxyStatus = initialBluetoothProxyStatus
         self.coreState = coreState
         self.installedApps = installedApps
@@ -220,6 +233,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         self.requestWiFiLocationAuthorization = requestWiFiLocationAuthorization
         self.openWiFiLocationSettings = openWiFiLocationSettings
         self.openBluetoothSettings = openBluetoothSettings
+        self.openMicrophoneSettings = openMicrophoneSettings
         self.onRestart = onRestart
 
         let window = NSWindow(
@@ -519,6 +533,12 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         refreshUI()
     }
 
+    func updateMicrophonePermissionStatus(_ status: MicrophonePermissionStatus) {
+        guard microphonePermissionStatus != status else { return }
+        microphonePermissionStatus = status
+        refreshUI()
+    }
+
     func updateBluetoothProxyStatus(_ status: BluetoothProxyStatus) {
         guard bluetoothProxyStatus != status else { return }
         bluetoothProxyStatus = status
@@ -535,6 +555,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func triggerBluetoothSettingsAction() {
         openBluetoothSettings()
+    }
+
+    @objc func triggerMicrophoneSettingsAction() {
+        openMicrophoneSettings()
     }
 
     @objc func triggerWiFiLocationAction() {
@@ -745,6 +769,52 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         wifiBannerRow.translatesAutoresizingMaskIntoConstraints = false
         wifiLocationBanner.contentView?.addSubview(wifiBannerRow)
 
+        microphonePermissionBanner.boxType = .custom
+        microphonePermissionBanner.cornerRadius = 8
+        microphonePermissionBanner.borderWidth = 1
+        microphonePermissionBanner.fillColor = NSColor.systemOrange.withAlphaComponent(0.12)
+        microphonePermissionBanner.borderColor = NSColor.systemOrange.withAlphaComponent(0.35)
+        microphonePermissionBanner.contentViewMargins = .zero
+
+        let micBannerIconView = NSImageView()
+        micBannerIconView.image = NSImage(
+            systemSymbolName: "exclamationmark.triangle.fill",
+            accessibilityDescription: "Warning"
+        )?.withSymbolConfiguration(bannerIconConfig)
+        micBannerIconView.contentTintColor = .systemOrange
+        micBannerIconView.setContentHuggingPriority(.required, for: .horizontal)
+        micBannerIconView.setContentHuggingPriority(.required, for: .vertical)
+
+        microphonePermissionTitleLabel.font = .boldSystemFont(ofSize: 12)
+        microphonePermissionTitleLabel.textColor = .labelColor
+        microphonePermissionTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        microphonePermissionDescriptionLabel.font = .systemFont(ofSize: 11)
+        microphonePermissionDescriptionLabel.textColor = .secondaryLabelColor
+        microphonePermissionDescriptionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        microphonePermissionButton.target = self
+        microphonePermissionButton.action = #selector(triggerMicrophoneSettingsAction)
+        microphonePermissionButton.controlSize = .small
+        microphonePermissionButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        let micBannerTextStack = NSStackView(views: [
+            microphonePermissionTitleLabel,
+            microphonePermissionDescriptionLabel,
+            microphonePermissionButton
+        ])
+        micBannerTextStack.orientation = .vertical
+        micBannerTextStack.alignment = .leading
+        micBannerTextStack.spacing = 4
+        micBannerTextStack.setCustomSpacing(8, after: microphonePermissionDescriptionLabel)
+
+        let micBannerRow = NSStackView(views: [micBannerIconView, micBannerTextStack])
+        micBannerRow.orientation = .horizontal
+        micBannerRow.alignment = .top
+        micBannerRow.spacing = 10
+        micBannerRow.translatesAutoresizingMaskIntoConstraints = false
+        microphonePermissionBanner.contentView?.addSubview(micBannerRow)
+
         let serialSeparator = NSBox()
         serialSeparator.boxType = .separator
 
@@ -823,6 +893,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
 
         let mainStack = NSStackView(views: [
             wifiLocationBanner,
+            microphonePermissionBanner,
             foldersHeaderStack,
             grid,
             errorLabel,
@@ -849,6 +920,9 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             wifiLocationBanner.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             wifiLocationTitleLabel.widthAnchor.constraint(equalTo: wifiBannerTextStack.widthAnchor),
             wifiLocationDescriptionLabel.widthAnchor.constraint(equalTo: wifiBannerTextStack.widthAnchor),
+            microphonePermissionBanner.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            microphonePermissionTitleLabel.widthAnchor.constraint(equalTo: micBannerTextStack.widthAnchor),
+            microphonePermissionDescriptionLabel.widthAnchor.constraint(equalTo: micBannerTextStack.widthAnchor),
             foldersHeaderStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             foldersSubtitleLabel.widthAnchor.constraint(equalTo: foldersHeaderStack.widthAnchor),
             grid.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
@@ -916,6 +990,14 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
                 btBannerRow.trailingAnchor.constraint(equalTo: btBannerContentView.trailingAnchor, constant: -12)
             ])
         }
+        if let micBannerContentView = microphonePermissionBanner.contentView {
+            constraints.append(contentsOf: [
+                micBannerRow.topAnchor.constraint(equalTo: micBannerContentView.topAnchor, constant: 10),
+                micBannerRow.bottomAnchor.constraint(equalTo: micBannerContentView.bottomAnchor, constant: -10),
+                micBannerRow.leadingAnchor.constraint(equalTo: micBannerContentView.leadingAnchor, constant: 12),
+                micBannerRow.trailingAnchor.constraint(equalTo: micBannerContentView.trailingAnchor, constant: -12)
+            ])
+        }
         NSLayoutConstraint.activate(constraints)
     }
 
@@ -941,6 +1023,17 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             bluetoothProxyStatusLabel.stringValue = ""
             bluetoothPermissionBanner.isHidden = true
             bluetoothPermissionTitleLabel.stringValue = ""
+        }
+        switch microphonePermissionStatus {
+        case .denied:
+            microphonePermissionBanner.isHidden = false
+            microphonePermissionTitleLabel.stringValue = "Microphone permission denied"
+        case .restricted:
+            microphonePermissionBanner.isHidden = false
+            microphonePermissionTitleLabel.stringValue = "Microphone permission restricted"
+        case .notDetermined, .authorized:
+            microphonePermissionBanner.isHidden = true
+            microphonePermissionTitleLabel.stringValue = ""
         }
         switch wifiLocationStatus {
         case .notDetermined:

@@ -93,7 +93,7 @@ struct SupervisorAppDefinition: Sendable {
             }
         }
         var degradedCapabilities: [String] = []
-        for field in ["host_dbus", "audio"] {
+        for field in ["host_dbus"] {
             if try Self.boolean(field, in: configuration, default: false) {
                 degradedCapabilities.append(field)
             }

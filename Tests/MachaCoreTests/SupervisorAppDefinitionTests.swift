@@ -208,7 +208,7 @@ final class SupervisorAppDefinitionTests: XCTestCase {
             ],
             "ports": ["22/tcp": NSNull()]
         ])
-        XCTAssertEqual(definition.degradedCapabilities, ["host_dbus", "audio"])
+        XCTAssertEqual(definition.degradedCapabilities, ["host_dbus"])
         XCTAssertTrue(definition.uart)
         XCTAssertTrue(definition.audio)
         XCTAssertTrue(definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64)).usesAudio)

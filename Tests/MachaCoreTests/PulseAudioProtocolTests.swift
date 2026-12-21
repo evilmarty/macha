@@ -83,4 +83,20 @@ final class PulseAudioProtocolTests: XCTestCase {
         XCTAssertEqual(floats[1], 0.25, accuracy: 0.0001)
         XCTAssertEqual(floats[2], -0.5, accuracy: 0.0001)
     }
+
+    func testPCMConverterFloat32ToS16LE() {
+        var input = Data()
+        for value: Float in [0.0, 0.5, -1.0, 1.0] {
+            var bits = value.bitPattern.littleEndian
+            withUnsafeBytes(of: &bits) { input.append(contentsOf: $0) }
+        }
+        let encoded = PulseAudioPCMConverter.fromFloat32(input, format: .s16le)
+        XCTAssertEqual(encoded.count, 8)
+        let samples: [Int16] = encoded.withUnsafeBytes { raw in
+            (0..<4).map {
+                Int16(bitPattern: raw.loadUnaligned(fromByteOffset: $0 * 2, as: UInt16.self).littleEndian)
+            }
+        }
+        XCTAssertEqual(samples, [0, 16384, -32768, 32767])
+    }
 }

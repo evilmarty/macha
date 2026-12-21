@@ -68,7 +68,3 @@ USB-serial adapters (Zigbee, Z-Wave, Thread/Matter dongles) are bridged as raw b
 - **Supervisor plugins (`/dns/*`, `/audio/*`, `/cli/*`, `/multicast/*`, `/observer/*`, `/app/*`)**: Info/stats endpoints return empty/macOS-adapted metadata where expected by Core; mutation/control actions return `400` (or `404` for the unbundled standalone `/app/*` panel).
 - **Host network & NTP mutations**: macHA exposes host network/time info (including Wi-Fi SSID if Location Services is granted), but does not modify macOS network interfaces or NTP settings.
 - **Host power control**: `/host/reboot` and `/host/shutdown` are **disabled by default**. Enable them in **Preferences…** (`AllowHostPowerControl`) and add macHA to macOS Login Items if you want Home Assistant to come back up after a reboot.
-
-## State Format & Upgrades
-
-- **Property lists only**: macHA's private state (`supervisor.plist`, `restore-journal.plist`, app registry state) uses property lists. Older JSON state formats are not automatically migrated; stop the old app and its guests and start with a fresh data directory if migrating from a legacy format. (Home Assistant's own and app-owned JSON files remain unchanged.)

@@ -110,8 +110,6 @@ defaults write app.macha.supervisor StartCoreAutomatically -bool false
 defaults delete app.macha.supervisor <key> # restore a default
 ```
 
-macHA's private state uses property lists. Older JSON state is not migrated; stop the old app and its guests and use a new data directory when switching formats. Home Assistant and app-owned JSON remains unchanged.
-
 ## Documentation
 
 Detailed technical documentation is available in [`docs/`](docs/README.md):

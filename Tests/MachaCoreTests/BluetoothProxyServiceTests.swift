@@ -416,4 +416,80 @@ final class BluetoothProxyServiceTests: XCTestCase {
         try? await clientGroup.shutdownGracefully()
         await service.stop()
     }
+
+    func testLiveStatusReportingAcrossLifecycle() async throws {
+        let scanner = MockBluetoothScanner()
+        let statuses = OSAllocatedUnfairLock(initialState: [BluetoothProxyStatus]())
+        let service = BluetoothProxyService(
+            bindHost: "127.0.0.1",
+            preferredPort: 0,
+            allowedPeerIP: "127.0.0.1",
+            identity: ESPHomeProxyIdentity(macAddress: "02:AA:BB:CC:DD:EE"),
+            scanner: scanner,
+            onStatusChange: { status in
+                statuses.withLock { $0.append(status) }
+            }
+        )
+        let port = try await service.start()
+        XCTAssertEqual(service.currentStatus().isRunning, true)
+        XCTAssertEqual(service.currentStatus().summaryText, "Listening — waiting for Home Assistant…")
+
+        let clientGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        let channel = try await ClientBootstrap(group: clientGroup)
+            .channelInitializer { channel in
+                channel.pipeline.addHandler(TestClientCollector(onFrame: { _ in }, onClose: {}))
+            }
+            .connect(host: "127.0.0.1", port: Int(port))
+            .get()
+
+        func send(_ frame: ESPHomeFrame) async throws {
+            let encoded = frame.encodePlaintext()
+            var buffer = channel.allocator.buffer(capacity: encoded.count)
+            buffer.writeBytes(encoded)
+            try await channel.writeAndFlush(buffer)
+        }
+
+        var hello = ProtoWriter()
+        hello.writeString(field: 1, value: "StatusClient")
+        try await send(ESPHomeFrame(messageType: ESPHomeMessageType.helloRequest.rawValue, payload: hello.data))
+        try await send(
+            ESPHomeFrame(
+                messageType: ESPHomeMessageType.subscribeBluetoothLEAdvertisementsRequest.rawValue,
+                payload: Data()
+            )
+        )
+        var modeReq = ProtoWriter()
+        modeReq.writeUInt32(field: 1, value: ESPHomeBluetoothScannerMode.active.rawValue)
+        try await send(
+            ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothScannerSetModeRequest.rawValue, payload: modeReq.data)
+        )
+        var connectReq = ProtoWriter()
+        connectReq.writeUInt64(field: 1, value: 0xAABBCCDDEEFF)
+        connectReq.writeUInt32(field: 2, value: ESPHomeBluetoothDeviceRequestType.connectV3WithoutCache.rawValue)
+        try await send(
+            ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothDeviceRequest.rawValue, payload: connectReq.data)
+        )
+
+        for _ in 0..<40 {
+            let current = service.currentStatus()
+            if current.connectedClients == 1 && current.scannerMode == .active && current.activeGATTConnections == 1 {
+                break
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+
+        let connectedStatus = service.currentStatus()
+        XCTAssertEqual(connectedStatus.connectedClients, 1)
+        XCTAssertEqual(connectedStatus.scannerMode, .active)
+        XCTAssertEqual(connectedStatus.activeGATTConnections, 1)
+        XCTAssertEqual(connectedStatus.summaryText, "Connected · Active scan · 1/3 GATT")
+
+        try await channel.close()
+        try? await clientGroup.shutdownGracefully()
+        await service.stop()
+
+        XCTAssertFalse(service.currentStatus().isRunning)
+        XCTAssertEqual(service.currentStatus().connectedClients, 0)
+        XCTAssertGreaterThanOrEqual(statuses.withLock { $0.count }, 3)
+    }
 }

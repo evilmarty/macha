@@ -288,7 +288,7 @@ struct ESPHomeBluetoothProxyFeatureFlags: OptionSet, Sendable, Equatable {
     static let connectionParamsSetting = ESPHomeBluetoothProxyFeatureFlags(rawValue: 1 << 7)
 }
 
-enum ESPHomeBluetoothScannerState: UInt32, Sendable, Equatable {
+public enum ESPHomeBluetoothScannerState: UInt32, Sendable, Equatable {
     case idle = 0
     case starting = 1
     case running = 2
@@ -297,7 +297,7 @@ enum ESPHomeBluetoothScannerState: UInt32, Sendable, Equatable {
     case stopped = 5
 }
 
-enum ESPHomeBluetoothScannerMode: UInt32, Sendable, Equatable {
+public enum ESPHomeBluetoothScannerMode: UInt32, Sendable, Equatable {
     case passive = 0
     case active = 1
 }

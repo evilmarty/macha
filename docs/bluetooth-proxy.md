@@ -245,8 +245,11 @@ Home Assistant Core startup and runtime stability must **never** depend on Bluet
 2. **Phase 2 — Active GATT Connections & Scanner Mode Switching (Implemented)**
    - Connection slot management (`defaultMaxConnections = 3`, `BluetoothConnectionsFreeResponse`), full GATT table discovery with deterministic synthetic 16-bit ATT handles (`1...N`), characteristic & descriptor read/write/notify RPCs over `CBPeripheralDelegate`, dynamic passive/active scanner mode switching (`BluetoothScannerSetModeRequest`), and automatic peripheral disconnect on client disconnect or proxy stop.
    - *Enables*: SwitchBot actuators, BLE locks, scales, and active-control BLE devices.
-3. **Phase 3 — Hardening & Polish (Future)**
-   - Optional BLE pairing/bonding, Noise PSK support, and live status reporting (connected clients, devices in range, active GATT connections) in Preferences or menu bar.
+3. **Phase 3 — Live Status Reporting & Hardening (Implemented)**
+   - `BluetoothProxyStatus` live status model (`isRunning`, `scannerState`, `scannerMode`, `connectedClients`, `activeGATTConnections`/`maxGATTConnections`, `lastWarning`) forwarded through `MachaRuntime` and `Supervisor` into `PreferencesWindowController`.
+   - Automatic Bluetooth permission status refresh on app activation (`applicationDidBecomeActive`), concise proxy status logging to `supervisorLog`, and updated `README.md` / `docs/bluetooth-proxy.md`.
+4. **Future (Optional)**
+   - Optional BLE pairing/bonding, Noise PSK support if ever exposed beyond the private `vmnet` link, and `VZUSBPassthroughDevice` on macOS 27+.
 
 ---
 

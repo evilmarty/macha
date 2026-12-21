@@ -56,8 +56,14 @@ public final class Supervisor {
     public private(set) var state: CoreState = .stopped {
         didSet {
             if case .running = state { lastRunningState = state }
-            if case .stopped = state { coreRestartRequired = false }
-            if case .failed = state { coreRestartRequired = false }
+            if case .stopped = state {
+                coreRestartRequired = false
+                bluetoothProxyStatus = .stopped
+            }
+            if case .failed = state {
+                coreRestartRequired = false
+                bluetoothProxyStatus = .stopped
+            }
             if oldValue != state {
                 if case .downloading(let oldDetail, _) = oldValue,
                    case .downloading(let detail, _) = state, oldDetail == detail {
@@ -97,11 +103,19 @@ public final class Supervisor {
             }
         }
     }
+    public private(set) var bluetoothProxyStatus: BluetoothProxyStatus = .stopped {
+        didSet {
+            if oldValue != bluetoothProxyStatus {
+                onBluetoothProxyStatusChange?(bluetoothProxyStatus)
+            }
+        }
+    }
     public var onChange: (@MainActor (CoreState) -> Void)?
     public var onAppsChange: (@MainActor ([InstalledApp]) -> Void)?
     public var onCoreUpdateChange: (@MainActor (String?) -> Void)?
     public var onCoreRestartRequiredChange: (@MainActor (Bool) -> Void)?
     public var onProgressChange: (@MainActor ([Double]) -> Void)?
+    public var onBluetoothProxyStatusChange: (@MainActor (BluetoothProxyStatus) -> Void)?
     public var onDiscoveryWarning: (@MainActor (String) -> Void)?
     public var onActionError: (@MainActor (String) -> Void)?
     public var onAppActionError: (@MainActor (String) -> Void)?
@@ -356,6 +370,8 @@ public final class Supervisor {
                     case .discoveryWarning(let message):
                         self.record("Discovery warning: \(message)")
                         self.onDiscoveryWarning?(message)
+                    case .bluetoothProxyStatus(let status):
+                        self.bluetoothProxyStatus = status
                     }
                 }
             }

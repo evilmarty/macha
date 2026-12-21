@@ -38,6 +38,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     var detectedSerialDevices: [String] { detectedSerialDeviceInfos.map(\.devicePath) }
     private(set) var wifiLocationStatus: WiFiLocationStatus
     private(set) var bluetoothPermissionStatus: BluetoothPermissionStatus
+    private(set) var bluetoothProxyStatus: BluetoothProxyStatus
     private(set) var validationError: String?
     private var coreState: CoreState?
     private var installedApps: [InstalledApp] = []
@@ -80,6 +81,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     private let bluetoothProxyDescriptionLabel = NSTextField(
         wrappingLabelWithString: "Exposes nearby Bluetooth Low Energy devices to Home Assistant via the ESPHome Bluetooth Proxy integration. Takes effect immediately."
     )
+    private let bluetoothProxyStatusLabel = NSTextField(wrappingLabelWithString: "")
+    private let bluetoothProxyStatusContainer = NSView()
     private let bluetoothPermissionBanner = NSBox()
     private let bluetoothPermissionTitleLabel = NSTextField(wrappingLabelWithString: "")
     private let bluetoothPermissionButton = NSButton(title: "Open Bluetooth Settings…", target: nil, action: nil)
@@ -102,6 +105,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     var isHostPowerControlEnabled: Bool { hostPowerCheckbox.state == .on }
     var hostPowerDisclaimerText: String { hostPowerDisclaimerLabel.stringValue }
     var isBluetoothProxyEnabled: Bool { bluetoothProxyCheckbox.state == .on }
+    var isBluetoothProxyStatusVisible: Bool { !bluetoothProxyStatusContainer.isHidden }
+    var bluetoothProxyStatusText: String { bluetoothProxyStatusLabel.stringValue }
     var isBluetoothPermissionBannerVisible: Bool { !bluetoothPermissionBanner.isHidden }
     var bluetoothPermissionBannerTitle: String { bluetoothPermissionTitleLabel.stringValue }
     var isWiFiLocationBannerVisible: Bool { !wifiLocationBanner.isHidden }
@@ -161,6 +166,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         initialSerialPortConfigurations: [SerialPortConfiguration] = [],
         initialWiFiLocationStatus: WiFiLocationStatus = .notDetermined,
         initialBluetoothPermissionStatus: BluetoothPermissionStatus = .notDetermined,
+        initialBluetoothProxyStatus: BluetoothProxyStatus = .stopped,
         coreState: CoreState? = nil,
         installedApps: [InstalledApp] = [],
         chooseFolder: ((SharedFolder, URL) -> URL?)? = nil,
@@ -193,6 +199,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         self.detectedSerialDeviceInfos = self.availableSerialDeviceInfos()
         self.wifiLocationStatus = initialWiFiLocationStatus
         self.bluetoothPermissionStatus = initialBluetoothPermissionStatus
+        self.bluetoothProxyStatus = initialBluetoothProxyStatus
         self.coreState = coreState
         self.installedApps = installedApps
         if case .running = coreState {
@@ -512,6 +519,12 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         refreshUI()
     }
 
+    func updateBluetoothProxyStatus(_ status: BluetoothProxyStatus) {
+        guard bluetoothProxyStatus != status else { return }
+        bluetoothProxyStatus = status
+        refreshUI()
+    }
+
     func setBluetoothProxyEnabled(_ enabled: Bool) {
         guard bluetoothProxyEnabled != enabled else { return }
         bluetoothProxyEnabled = enabled
@@ -617,6 +630,13 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         bluetoothDescriptionContainer.translatesAutoresizingMaskIntoConstraints = false
         bluetoothDescriptionContainer.addSubview(bluetoothProxyDescriptionLabel)
 
+        bluetoothProxyStatusLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        bluetoothProxyStatusLabel.textColor = .secondaryLabelColor
+        bluetoothProxyStatusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        bluetoothProxyStatusContainer.translatesAutoresizingMaskIntoConstraints = false
+        bluetoothProxyStatusContainer.addSubview(bluetoothProxyStatusLabel)
+
         bluetoothPermissionBanner.boxType = .custom
         bluetoothPermissionBanner.cornerRadius = 8
         bluetoothPermissionBanner.borderWidth = 1
@@ -670,12 +690,13 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         let bluetoothStack = NSStackView(views: [
             bluetoothProxyCheckbox,
             bluetoothDescriptionContainer,
+            bluetoothProxyStatusContainer,
             bluetoothPermissionBanner
         ])
         bluetoothStack.orientation = .vertical
         bluetoothStack.alignment = .leading
         bluetoothStack.spacing = 4
-        bluetoothStack.setCustomSpacing(8, after: bluetoothDescriptionContainer)
+        bluetoothStack.setCustomSpacing(8, after: bluetoothProxyStatusContainer)
 
         wifiLocationBanner.boxType = .custom
         wifiLocationBanner.cornerRadius = 8
@@ -854,6 +875,16 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             bluetoothProxyDescriptionLabel.trailingAnchor.constraint(
                 equalTo: bluetoothDescriptionContainer.trailingAnchor
             ),
+            bluetoothProxyStatusContainer.widthAnchor.constraint(equalTo: bluetoothStack.widthAnchor),
+            bluetoothProxyStatusLabel.topAnchor.constraint(equalTo: bluetoothProxyStatusContainer.topAnchor),
+            bluetoothProxyStatusLabel.bottomAnchor.constraint(equalTo: bluetoothProxyStatusContainer.bottomAnchor),
+            bluetoothProxyStatusLabel.leadingAnchor.constraint(
+                equalTo: bluetoothProxyStatusContainer.leadingAnchor,
+                constant: max(checkboxTitleInset, 18)
+            ),
+            bluetoothProxyStatusLabel.trailingAnchor.constraint(
+                equalTo: bluetoothProxyStatusContainer.trailingAnchor
+            ),
             bluetoothPermissionBanner.widthAnchor.constraint(equalTo: bluetoothStack.widthAnchor),
             bluetoothPermissionTitleLabel.widthAnchor.constraint(equalTo: btBannerTextStack.widthAnchor),
             bluetoothPermissionDescriptionLabel.widthAnchor.constraint(equalTo: btBannerTextStack.widthAnchor),
@@ -892,6 +923,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         hostPowerCheckbox.state = allowHostPowerControl ? .on : .off
         bluetoothProxyCheckbox.state = bluetoothProxyEnabled ? .on : .off
         if bluetoothProxyEnabled {
+            bluetoothProxyStatusContainer.isHidden = false
+            bluetoothProxyStatusLabel.stringValue = bluetoothProxyStatus.summaryText
             switch bluetoothPermissionStatus {
             case .denied:
                 bluetoothPermissionBanner.isHidden = false
@@ -904,6 +937,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
                 bluetoothPermissionTitleLabel.stringValue = ""
             }
         } else {
+            bluetoothProxyStatusContainer.isHidden = true
+            bluetoothProxyStatusLabel.stringValue = ""
             bluetoothPermissionBanner.isHidden = true
             bluetoothPermissionTitleLabel.stringValue = ""
         }

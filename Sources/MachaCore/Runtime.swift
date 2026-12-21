@@ -14,6 +14,7 @@ public enum RuntimeEvent: Sendable {
     case coreRestartRequired(Bool)
     case failed(String)
     case discoveryWarning(String)
+    case bluetoothProxyStatus(BluetoothProxyStatus)
 }
 
 public protocol SupervisorRuntime: Sendable {
@@ -262,6 +263,9 @@ public actor MachaRuntime: SupervisorRuntime {
             onWarning: { [supervisorLog] message in
                 do { try supervisorLog.record("Bluetooth proxy: \(message)") }
                 catch { NSLog("macha: Bluetooth proxy: %@", message) }
+            },
+            onStatusChange: { [weak self] status in
+                Task { await self?.handleBluetoothProxyStatus(status) }
             }
         )
         do {
@@ -276,15 +280,35 @@ public actor MachaRuntime: SupervisorRuntime {
         } catch {
             let message = "Bluetooth proxy could not start: \(error.localizedDescription)"
             try? supervisorLog.record(message)
+            reportEvent?(.bluetoothProxyStatus(BluetoothProxyStatus(
+                isRunning: false,
+                scannerState: .failed,
+                scannerMode: .passive,
+                connectedClients: 0,
+                activeGATTConnections: 0,
+                maxGATTConnections: 3,
+                lastWarning: error.localizedDescription
+            )))
             reportEvent?(.discoveryWarning(message))
+        }
+    }
+
+    private func handleBluetoothProxyStatus(_ status: BluetoothProxyStatus) {
+        reportEvent?(.bluetoothProxyStatus(status))
+        if status.isRunning {
+            try? supervisorLog.record("Bluetooth proxy status: \(status.summaryText)")
         }
     }
 
     private func stopBluetoothProxy() async {
         active?.discoveryRelay?.unpublishLocalService()
-        guard let proxy = active?.bluetoothProxy else { return }
+        guard let proxy = active?.bluetoothProxy else {
+            reportEvent?(.bluetoothProxyStatus(.stopped))
+            return
+        }
         active?.bluetoothProxy = nil
         await proxy.stop()
+        reportEvent?(.bluetoothProxyStatus(.stopped))
         try? supervisorLog.record("Bluetooth proxy stopped.")
     }
 

@@ -94,6 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             supervisor.onProgressChange = { [weak self] _ in
                 self?.updateMenu()
             }
+            supervisor.onBluetoothProxyStatusChange = { [weak self] status in
+                self?.preferencesWindowController?.updateBluetoothProxyStatus(status)
+            }
             supervisor.onDiscoveryWarning = { message in
                 NSLog("macha: %@", message)
                 let alert = NSAlert()
@@ -125,6 +128,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSLog("macha: %@", error.localizedDescription)
             updateMenu()
         }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        preferencesWindowController?.updateBluetoothPermissionStatus(bluetoothPermission.status)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -793,6 +800,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 initialSerialPortConfigurations: initialSerialPorts,
                 initialWiFiLocationStatus: locationPermission.status,
                 initialBluetoothPermissionStatus: bluetoothPermission.status,
+                initialBluetoothProxyStatus: supervisor?.bluetoothProxyStatus ?? .stopped,
                 coreState: supervisor?.state,
                 installedApps: supervisor?.installedApps ?? [],
                 onOriginsChange: { [weak self] origins in
@@ -835,6 +843,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         controller.updateWiFiLocationStatus(locationPermission.status)
         controller.updateBluetoothPermissionStatus(bluetoothPermission.status)
+        controller.updateBluetoothProxyStatus(supervisor?.bluetoothProxyStatus ?? .stopped)
         controller.updateRuntimeState(coreState: supervisor?.state, installedApps: supervisor?.installedApps ?? [])
         NSApplication.shared.activate(ignoringOtherApps: true)
         controller.showWindow(nil)

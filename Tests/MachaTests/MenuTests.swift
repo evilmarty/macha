@@ -1224,4 +1224,46 @@ final class MenuTests: XCTestCase {
         XCTAssertFalse(delegate.isStatusBarIconPulsing)
         XCTAssertNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
     }
+
+    func testPreferencesWindowDisplaysLiveBluetoothProxyStatus() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let controller = PreferencesWindowController(
+            dataDirectory: root,
+            defaults: defaults,
+            initialOrigins: .default,
+            initialBluetoothProxyEnabled: false,
+            initialBluetoothPermissionStatus: .authorized,
+            initialBluetoothProxyStatus: .stopped,
+            onOriginsChange: { _ in },
+            onRestart: { _, _ in }
+        )
+        defer { controller.close() }
+
+        XCTAssertFalse(controller.isBluetoothProxyStatusVisible)
+
+        controller.setBluetoothProxyEnabled(true)
+        XCTAssertTrue(controller.isBluetoothProxyStatusVisible)
+        XCTAssertEqual(controller.bluetoothProxyStatusText, "Waiting for Core to start…")
+
+        controller.updateBluetoothProxyStatus(BluetoothProxyStatus(
+            isRunning: true,
+            scannerState: .running,
+            scannerMode: .active,
+            connectedClients: 1,
+            activeGATTConnections: 2,
+            maxGATTConnections: 3
+        ))
+        XCTAssertEqual(controller.bluetoothProxyStatusText, "Connected · Active scan · 2/3 GATT")
+
+        controller.setBluetoothProxyEnabled(false)
+        XCTAssertFalse(controller.isBluetoothProxyStatusVisible)
+    }
 }

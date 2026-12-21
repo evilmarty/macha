@@ -4,6 +4,71 @@ import NIOCore
 import NIOPosix
 import os
 
+public struct BluetoothProxyStatus: Equatable, Sendable {
+    public var isRunning: Bool
+    public var scannerState: ESPHomeBluetoothScannerState
+    public var scannerMode: ESPHomeBluetoothScannerMode
+    public var connectedClients: Int
+    public var activeGATTConnections: Int
+    public var maxGATTConnections: Int
+    public var lastWarning: String?
+
+    public static let stopped = BluetoothProxyStatus(
+        isRunning: false,
+        scannerState: .idle,
+        scannerMode: .passive,
+        connectedClients: 0,
+        activeGATTConnections: 0,
+        maxGATTConnections: 3,
+        lastWarning: nil
+    )
+
+    public init(
+        isRunning: Bool,
+        scannerState: ESPHomeBluetoothScannerState,
+        scannerMode: ESPHomeBluetoothScannerMode,
+        connectedClients: Int,
+        activeGATTConnections: Int,
+        maxGATTConnections: Int,
+        lastWarning: String? = nil
+    ) {
+        self.isRunning = isRunning
+        self.scannerState = scannerState
+        self.scannerMode = scannerMode
+        self.connectedClients = connectedClients
+        self.activeGATTConnections = activeGATTConnections
+        self.maxGATTConnections = maxGATTConnections
+        self.lastWarning = lastWarning
+    }
+
+    public var summaryText: String {
+        guard isRunning else {
+            if let lastWarning, !lastWarning.isEmpty {
+                return "Error: \(lastWarning)"
+            }
+            return "Waiting for Core to start…"
+        }
+        if scannerState == .failed {
+            if let lastWarning, !lastWarning.isEmpty {
+                return lastWarning
+            }
+            return "Bluetooth unavailable"
+        }
+        if connectedClients == 0 {
+            if let lastWarning, !lastWarning.isEmpty {
+                return lastWarning
+            }
+            return "Listening — waiting for Home Assistant…"
+        }
+        let modeText = scannerMode == .active ? "Active scan" : "Passive scan"
+        let gattText = "\(activeGATTConnections)/\(maxGATTConnections) GATT"
+        if scannerState == .idle, let lastWarning, !lastWarning.isEmpty {
+            return "Connected · \(lastWarning)"
+        }
+        return "Connected · \(modeText) · \(gattText)"
+    }
+}
+
 final class BluetoothProxyService: @unchecked Sendable {
     static let defaultPort: UInt16 = 6053
     static let batchFlushIntervalNanoseconds: UInt64 = 150_000_000
@@ -77,6 +142,12 @@ final class BluetoothProxyService: @unchecked Sendable {
         var flushTask: Task<Void, Never>?
         var keepaliveTask: Task<Void, Never>?
         var stopped = false
+        var scannerState: ESPHomeBluetoothScannerState = .idle
+        var scannerMode: ESPHomeBluetoothScannerMode = .passive
+        var activeGATTConnections = 0
+        var maxGATTConnections = 3
+        var lastWarning: String?
+        var lastEmittedStatus: BluetoothProxyStatus?
     }
 
     let bindHost: String
@@ -85,6 +156,7 @@ final class BluetoothProxyService: @unchecked Sendable {
     let identity: ESPHomeProxyIdentity
     private let scanner: any BluetoothScannerBackend
     private let onWarning: (@Sendable (String) -> Void)?
+    private let onStatusChange: (@Sendable (BluetoothProxyStatus) -> Void)?
     private let state = OSAllocatedUnfairLock(initialState: LockedState())
 
     init(
@@ -93,7 +165,8 @@ final class BluetoothProxyService: @unchecked Sendable {
         allowedPeerIP: String?,
         identity: ESPHomeProxyIdentity,
         scanner: any BluetoothScannerBackend = CoreBluetoothScanner(),
-        onWarning: (@Sendable (String) -> Void)? = nil
+        onWarning: (@Sendable (String) -> Void)? = nil,
+        onStatusChange: (@Sendable (BluetoothProxyStatus) -> Void)? = nil
     ) {
         self.bindHost = bindHost
         self.preferredPort = preferredPort
@@ -101,10 +174,47 @@ final class BluetoothProxyService: @unchecked Sendable {
         self.identity = identity
         self.scanner = scanner
         self.onWarning = onWarning
+        self.onStatusChange = onStatusChange
+        let initialState = scanner.currentState
+        let initialMode = scanner.currentMode
+        let maxConn = Int(scanner.maxConnections)
+        state.withLock { locked in
+            locked.scannerState = initialState
+            locked.scannerMode = initialMode
+            locked.maxGATTConnections = maxConn
+        }
     }
 
     var port: UInt16? {
         state.withLock { $0.boundPort }
+    }
+
+    func currentStatus() -> BluetoothProxyStatus {
+        state.withLock { Self.makeStatus(from: $0) }
+    }
+
+    private static func makeStatus(from locked: LockedState) -> BluetoothProxyStatus {
+        BluetoothProxyStatus(
+            isRunning: locked.boundPort != nil && !locked.stopped,
+            scannerState: locked.scannerState,
+            scannerMode: locked.scannerMode,
+            connectedClients: locked.clients.count,
+            activeGATTConnections: locked.activeGATTConnections,
+            maxGATTConnections: locked.maxGATTConnections,
+            lastWarning: locked.lastWarning
+        )
+    }
+
+    private func emitStatusIfChanged() {
+        let updated: BluetoothProxyStatus? = state.withLock { locked in
+            let status = Self.makeStatus(from: locked)
+            guard status != locked.lastEmittedStatus else { return nil }
+            locked.lastEmittedStatus = status
+            return status
+        }
+        if let updated {
+            onStatusChange?(updated)
+        }
     }
 
     func start() async throws -> UInt16 {
@@ -161,7 +271,9 @@ final class BluetoothProxyService: @unchecked Sendable {
             locked.boundPort = actualPort
             locked.keepaliveTask = keepaliveTask
             locked.stopped = false
+            locked.lastWarning = nil
         }
+        emitStatusIfChanged()
 
         return actualPort
     }
@@ -188,8 +300,12 @@ final class BluetoothProxyService: @unchecked Sendable {
             locked.pendingAdvertisements.removeAll()
             locked.flushTask = nil
             locked.keepaliveTask = nil
+            locked.activeGATTConnections = 0
+            locked.scannerState = .idle
+            locked.lastWarning = nil
             return result
         }
+        emitStatusIfChanged()
 
         flushTask?.cancel()
         keepaliveTask?.cancel()
@@ -241,6 +357,8 @@ final class BluetoothProxyService: @unchecked Sendable {
         }
         if !accepted {
             channel.close(promise: nil)
+        } else {
+            emitStatusIfChanged()
         }
     }
 
@@ -254,6 +372,9 @@ final class BluetoothProxyService: @unchecked Sendable {
                 locked.flushTask?.cancel()
                 locked.flushTask = nil
             }
+            if locked.clients.isEmpty {
+                locked.activeGATTConnections = 0
+            }
             return (hadSubscribers && !hasSubscribers, locked.clients.isEmpty)
         }
         if noClientsLeft {
@@ -262,6 +383,7 @@ final class BluetoothProxyService: @unchecked Sendable {
         if shouldStopScanning {
             scanner.stopScanning()
         }
+        emitStatusIfChanged()
     }
 
     private func handleFrame(_ frame: ESPHomeFrame, from id: UUID, channel: Channel) {
@@ -352,6 +474,14 @@ final class BluetoothProxyService: @unchecked Sendable {
         case .advertisement(let advertisement):
             enqueueAdvertisement(advertisement)
         case .stateChanged(let scannerState, let scannerMode):
+            state.withLock { locked in
+                locked.scannerState = scannerState
+                locked.scannerMode = scannerMode
+                if scannerState == .running {
+                    locked.lastWarning = nil
+                }
+            }
+            emitStatusIfChanged()
             let frame = ESPHomeSessionStateMachine.encodeScannerStateResponse(
                 state: scannerState,
                 mode: scannerMode
@@ -363,11 +493,14 @@ final class BluetoothProxyService: @unchecked Sendable {
                 limit: limit,
                 allocated: allocated
             )
-            let subscribers = state.withLock { locked in
-                locked.clients.values
+            let subscribers = state.withLock { locked -> [Channel] in
+                locked.activeGATTConnections = allocated.count
+                locked.maxGATTConnections = Int(limit)
+                return locked.clients.values
                     .filter { $0.session.isSubscribedToConnectionsFree }
                     .map(\.channel)
             }
+            emitStatusIfChanged()
             for channel in subscribers {
                 write(frame: frame, to: channel)
             }
@@ -412,6 +545,10 @@ final class BluetoothProxyService: @unchecked Sendable {
                 ESPHomeSessionStateMachine.encodeGATTErrorResponse(address: address, handle: handle, error: error)
             )
         case .warning(let message):
+            state.withLock { locked in
+                locked.lastWarning = message
+            }
+            emitStatusIfChanged()
             onWarning?(message)
         }
     }

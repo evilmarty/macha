@@ -20,20 +20,25 @@ enum BackupArchiveSource {
         }
     }
 
-    static func add(directory: Int32, name: String, excludeDatabase: Bool,
-                    excludeConfigurationPaths: Bool, to archive: BackupTarWriter) throws {
+    static func add(
+        directory: Int32, name: String, excludeDatabase: Bool,
+        excludeConfigurationPaths: Bool, to archive: BackupTarWriter
+    ) throws {
         var root = stat()
         guard fstat(directory, &root) == 0, root.st_mode & S_IFMT == S_IFDIR else {
             throw Error.invalidSource
         }
         try archive.header(name: name, info: root)
-        try walk(root: directory, current: directory, relative: [], archiveName: name,
-                 excludeDatabase: excludeDatabase, excludeConfigurationPaths: excludeConfigurationPaths, archive: archive)
+        try walk(
+            root: directory, current: directory, relative: [], archiveName: name,
+            excludeDatabase: excludeDatabase, excludeConfigurationPaths: excludeConfigurationPaths, archive: archive)
     }
 
-    private static func walk(root: Int32, current: Int32, relative: [String], archiveName: String,
-                             excludeDatabase: Bool, excludeConfigurationPaths: Bool,
-                             archive: BackupTarWriter) throws {
+    private static func walk(
+        root: Int32, current: Int32, relative: [String], archiveName: String,
+        excludeDatabase: Bool, excludeConfigurationPaths: Bool,
+        archive: BackupTarWriter
+    ) throws {
         try Task.checkCancellation()
         guard relative.count <= 1024 else { throw Error.tooDeep }
         let copied = dup(current)
@@ -62,8 +67,9 @@ enum BackupArchiveSource {
             if excludeConfigurationPaths && excluded(path, database: excludeDatabase) { continue }
             var info = stat()
             guard fstatat(current, filename, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw posix() }
-            let member = archiveName == "." ? "./" + path.joined(separator: "/") :
-                archiveName + "/" + path.joined(separator: "/")
+            let member =
+                archiveName == "."
+                ? "./" + path.joined(separator: "/") : archiveName + "/" + path.joined(separator: "/")
             switch info.st_mode & S_IFMT {
             case S_IFDIR:
                 let fd = openat(current, filename, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -74,16 +80,18 @@ enum BackupArchiveSource {
                     throw Error.changed
                 }
                 try archive.header(name: member, info: actual)
-                try walk(root: root, current: fd, relative: path, archiveName: archiveName,
-                         excludeDatabase: excludeDatabase, excludeConfigurationPaths: excludeConfigurationPaths,
-                         archive: archive)
+                try walk(
+                    root: root, current: fd, relative: path, archiveName: archiveName,
+                    excludeDatabase: excludeDatabase, excludeConfigurationPaths: excludeConfigurationPaths,
+                    archive: archive)
             case S_IFREG:
                 let fd = openat(current, filename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
                 guard fd >= 0 else { throw posix() }
                 defer { close(fd) }
                 var actual = stat()
                 guard fstat(fd, &actual) == 0, actual.st_mode & S_IFMT == S_IFREG,
-                      actual.st_dev == info.st_dev, actual.st_ino == info.st_ino, actual.st_size >= 0 else {
+                    actual.st_dev == info.st_dev, actual.st_ino == info.st_ino, actual.st_size >= 0
+                else {
                     throw Error.changed
                 }
                 try archive.header(name: member, info: actual)
@@ -111,9 +119,11 @@ enum BackupArchiveSource {
         guard let first = path.first, let last = path.last else { return false }
         if last == ".DS_Store" || (path.count > 1 && path[path.count - 2] == "__pycache__") { return true }
         if path.count == 1 {
-            if [".HA_RESTORE", "OZW_Log.txt"].contains(first) ||
-                first.hasSuffix(".db-shm") || first.hasSuffix(".log") ||
-                first.range(of: ".log.") != nil { return true }
+            if [".HA_RESTORE", "OZW_Log.txt"].contains(first) || first.hasSuffix(".db-shm") || first.hasSuffix(".log")
+                || first.range(of: ".log.") != nil
+            {
+                return true
+            }
             if database && ["home-assistant_v2.db", "home-assistant_v2.db-wal"].contains(first) { return true }
         }
         if path.count == 2 {

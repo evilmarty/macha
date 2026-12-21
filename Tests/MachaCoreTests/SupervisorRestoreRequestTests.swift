@@ -1,13 +1,15 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorRestoreRequestTests: XCTestCase {
     func testParsesRequestedSSLAndLocation() throws {
-        let data = Data("""
-        {"background":true,"homeassistant":true,"folders":["ssl"],
-         "password":"fixture-password","location":".cloud_backup"}
-        """.utf8)
+        let data = Data(
+            """
+            {"background":true,"homeassistant":true,"folders":["ssl"],
+             "password":"fixture-password","location":".cloud_backup"}
+            """.utf8)
         let request = try JSONDecoder().decode(SupervisorRestoreRequest.self, from: data)
         XCTAssertTrue(request.restoreSSL)
         XCTAssertEqual(request.location, .cloud)
@@ -63,13 +65,15 @@ final class SupervisorRestoreRequestTests: XCTestCase {
 
     func testRejectsUnsupportedScopes() throws {
         for field in [#""folders":["bogus"]"#, #""addons":["../bad"]"#, #""unknown":true"#] {
-            let data = Data("""
-            {"background":true,"homeassistant":true,\(field)}
-            """.utf8)
+            let data = Data(
+                """
+                {"background":true,"homeassistant":true,\(field)}
+                """.utf8)
             XCTAssertThrowsError(try JSONDecoder().decode(SupervisorRestoreRequest.self, from: data))
         }
-        XCTAssertThrowsError(try JSONDecoder().decode(
-            SupervisorRestoreRequest.self, from: Data(#"{"homeassistant":false}"#.utf8)
-        ))
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(
+                SupervisorRestoreRequest.self, from: Data(#"{"homeassistant":false}"#.utf8)
+            ))
     }
 }

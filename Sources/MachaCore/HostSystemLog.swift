@@ -81,14 +81,16 @@ final class HostSystemLog: SupervisorLogSource, Sendable {
             if let cursor = parsedRange.cursor {
                 priorCursor = cursor
                 guard let decoded = Self.parseCursor(cursor),
-                      decoded.identity == snapshot.identity,
-                      decoded.offset >= snapshot.windowStart,
-                      decoded.offset < snapshot.windowEnd else {
+                    decoded.identity == snapshot.identity,
+                    decoded.offset >= snapshot.windowStart,
+                    decoded.offset < snapshot.windowEnd
+                else {
                     throw SupervisorLogError.staleCursor
                 }
                 let relative = Int(decoded.offset - snapshot.windowStart)
                 guard let index = starts.firstIndex(of: relative),
-                      Self.lineFingerprint(in: bytes, startingAt: relative) == decoded.fingerprint else {
+                    Self.lineFingerprint(in: bytes, startingAt: relative) == decoded.fingerprint
+                else {
                     throw SupervisorLogError.staleCursor
                 }
                 anchor = index
@@ -139,8 +141,9 @@ final class HostSystemLog: SupervisorLogSource, Sendable {
         let identity = FileIdentity(device: metadata.st_dev, inode: metadata.st_ino)
         let fileSize = UInt64(max(0, metadata.st_size))
         guard fileSize > 0 else {
-            return FileSnapshot(identity: identity, handle: handle, windowStart: 0, windowEnd: 0,
-                                data: Data(), boundary: Data())
+            return FileSnapshot(
+                identity: identity, handle: handle, windowStart: 0, windowEnd: 0,
+                data: Data(), boundary: Data())
         }
 
         let rawStart: UInt64 = fileSize > UInt64(maxBytes) ? fileSize - UInt64(maxBytes) : 0
@@ -151,8 +154,9 @@ final class HostSystemLog: SupervisorLogSource, Sendable {
         if rawStart > 0 && !data.isEmpty {
             let prevByte = try Self.preadAll(fd: fd, offset: rawStart - 1, count: 1)
             if prevByte.first != 0x0A,
-               let newlineIndex = data.firstIndex(of: 0x0A),
-               newlineIndex + 1 < data.count {
+                let newlineIndex = data.firstIndex(of: 0x0A),
+                newlineIndex + 1 < data.count
+            {
                 let dropCount = newlineIndex + 1
                 data = Data(data.dropFirst(dropCount))
                 windowStart += UInt64(dropCount)
@@ -160,8 +164,9 @@ final class HostSystemLog: SupervisorLogSource, Sendable {
         }
 
         let boundary = try Self.readBoundary(fd: fd, offset: windowEnd)
-        return FileSnapshot(identity: identity, handle: handle, windowStart: windowStart,
-                            windowEnd: windowEnd, data: data, boundary: boundary)
+        return FileSnapshot(
+            identity: identity, handle: handle, windowStart: windowStart,
+            windowEnd: windowEnd, data: data, boundary: boundary)
     }
 
     private func makeFollowStream(
@@ -245,7 +250,8 @@ final class HostSystemLog: SupervisorLogSource, Sendable {
 
         if identity != candidateIdentity {
             if let existing = handle {
-                guard try drain(fd: existing.fd, offset: &offset, boundary: &boundary, continuation: continuation) else {
+                guard try drain(fd: existing.fd, offset: &offset, boundary: &boundary, continuation: continuation)
+                else {
                     return false
                 }
             }
@@ -357,13 +363,13 @@ final class HostSystemLog: SupervisorLogSource, Sendable {
     }
 
     private static func lineFingerprint(in bytes: [UInt8], startingAt start: Int) -> UInt64 {
-        var hash: UInt64 = 0xcbf29ce484222325
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         let end = min(bytes.count, start + fingerprintLimit)
         var index = start
         while index < end {
             let byte = bytes[index]
             hash ^= UInt64(byte)
-            hash = hash &* 0x100000001b3
+            hash = hash &* 0x100_0000_01b3
             if byte == 0x0A { break }
             index += 1
         }
@@ -376,13 +382,15 @@ final class HostSystemLog: SupervisorLogSource, Sendable {
         return "\(dev).\(ino).\(offset).\(String(fingerprint, radix: 16))"
     }
 
-    private static func parseCursor(_ cursor: String) -> (identity: FileIdentity, offset: UInt64, fingerprint: UInt64)? {
+    private static func parseCursor(_ cursor: String) -> (identity: FileIdentity, offset: UInt64, fingerprint: UInt64)?
+    {
         let parts = cursor.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4,
-              let devBits = UInt64(parts[0]),
-              let ino = UInt64(parts[1]),
-              let offset = UInt64(parts[2]),
-              let fingerprint = UInt64(parts[3], radix: 16) else {
+            let devBits = UInt64(parts[0]),
+            let ino = UInt64(parts[1]),
+            let offset = UInt64(parts[2]),
+            let fingerprint = UInt64(parts[3], radix: 16)
+        else {
             return nil
         }
         let device = dev_t(truncatingIfNeeded: Int64(bitPattern: devBits))

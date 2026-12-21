@@ -2,13 +2,13 @@ import Containerization
 import ContainerizationExtras
 import Darwin
 import Foundation
-import os
 import Virtualization
+import os
 
 public struct SerialPortConfiguration: Codable, Equatable, Hashable, Sendable {
     public static let defaultBaudRate: UInt32 = 115_200
     public static let supportedBaudRates: [UInt32] = [
-        9_600, 19_200, 38_400, 57_600, 115_200, 230_400, 460_800, 921_600
+        9_600, 19_200, 38_400, 57_600, 115_200, 230_400, 460_800, 921_600,
     ]
     public static let validBaudRateRange: ClosedRange<UInt32> = 300...4_000_000
 
@@ -26,7 +26,8 @@ public struct SerialPortConfiguration: Codable, Equatable, Hashable, Sendable {
 
     public static func isValidDevicePath(_ path: String) -> Bool {
         guard path.hasPrefix("/dev/cu."), path.utf8.count > 8, path.utf8.count <= 256,
-              !path.utf8.contains(0) else {
+            !path.utf8.contains(0)
+        else {
             return false
         }
         let name = path.dropFirst(5)
@@ -108,7 +109,9 @@ actor SerialPortRegistry {
         }
     }
 
-    func claimAvailable(_ paths: [String], for slug: String) -> (claimed: [String], skipped: [(path: String, owner: String)]) {
+    func claimAvailable(_ paths: [String], for slug: String) -> (
+        claimed: [String], skipped: [(path: String, owner: String)]
+    ) {
         var claimed: [String] = []
         var skipped: [(path: String, owner: String)] = []
         var seen: Set<String> = []
@@ -312,7 +315,8 @@ final class SerialPortBridge: @unchecked Sendable {
             self.guestWriteHandle = FileHandle(fileDescriptor: guestToHost[1], closeOnDealloc: true)
             self.onDisconnect = onDisconnect
             self.onReconnect = onReconnect
-            self.queue = DispatchQueue(label: "app.macha.serial-bridge.\(URL(fileURLWithPath: devicePath).lastPathComponent)")
+            self.queue = DispatchQueue(
+                label: "app.macha.serial-bridge.\(URL(fileURLWithPath: devicePath).lastPathComponent)")
             self.startPumping()
         } catch {
             Darwin.close(fd)
@@ -563,12 +567,14 @@ final class SerialPortBridge: @unchecked Sendable {
             !state.closed && state.disconnected
         }
         guard canReconnect else { return false }
-        guard let newFD = try? Self.openDevice(
-            path: targetPath,
-            baudRate: baudRate,
-            validateDevicePath: validateDevicePath,
-            exclusive: exclusive
-        ) else {
+        guard
+            let newFD = try? Self.openDevice(
+                path: targetPath,
+                baudRate: baudRate,
+                validateDevicePath: validateDevicePath,
+                exclusive: exclusive
+            )
+        else {
             return false
         }
 
@@ -661,8 +667,8 @@ final class SerialPortBridge: @unchecked Sendable {
         tty.c_cflag |= tcflag_t(CS8 | CREAD | CLOCAL)
         // With O_NONBLOCK, VMIN = 1 ensures empty reads return -1/EAGAIN rather than 0,
         // so 0 reliably signals EOF/hangup on disconnect.
-        tty.c_cc.16 = 1 // VMIN
-        tty.c_cc.17 = 0 // VTIME
+        tty.c_cc.16 = 1  // VMIN
+        tty.c_cc.17 = 0  // VTIME
 
         var speed = speed_t(baudRate)
         let usedStandardSpeed = cfsetspeed(&tty, speed) == 0

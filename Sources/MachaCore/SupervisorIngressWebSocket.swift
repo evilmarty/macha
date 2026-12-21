@@ -9,75 +9,87 @@ struct SupervisorIngressWebSocketConfiguration: Sendable {
     private let pending = IngressWebSocketPending()
 
     func upgrader() -> NIOWebSocketServerUpgrader {
-        NIOWebSocketServerUpgrader(maxFrameSize: 16 * 1024 * 1024, shouldUpgrade: { channel, head in
-            let excluded: Set<String> = SupervisorIngressProxy.hopByHopHeaders.union([
-                "host", "content-length", "sec-websocket-key", "sec-websocket-version",
-                "sec-websocket-protocol", "sec-websocket-extensions",
-                "x-supervisor-token", "x-hassio-key"
-            ])
-            guard head.method == .GET, head.uri.utf8.count <= 4096,
-                  head.headers["content-length"].isEmpty || head.headers["content-length"] == ["0"],
-                  head.headers["transfer-encoding"].isEmpty,
-                  let protocols = Self.protocols(head.headers["sec-websocket-protocol"]) else {
-                return channel.eventLoop.makeSucceededFuture(nil)
-            }
-            var headers: [String: String] = [:]
-            for (rawName, value) in head.headers {
-                let name = rawName.lowercased()
-                guard !excluded.contains(name) else { continue }
-                if let existing = headers[name] {
-                    headers[name] = name == "cookie" ? "\(existing); \(value)" : "\(existing), \(value)"
-                } else {
-                    headers[name] = value
+        NIOWebSocketServerUpgrader(
+            maxFrameSize: 16 * 1024 * 1024,
+            shouldUpgrade: { channel, head in
+                let excluded: Set<String> = SupervisorIngressProxy.hopByHopHeaders.union([
+                    "host", "content-length", "sec-websocket-key", "sec-websocket-version",
+                    "sec-websocket-protocol", "sec-websocket-extensions",
+                    "x-supervisor-token", "x-hassio-key",
+                ])
+                guard head.method == .GET, head.uri.utf8.count <= 4096,
+                    head.headers["content-length"].isEmpty || head.headers["content-length"] == ["0"],
+                    head.headers["transfer-encoding"].isEmpty,
+                    let protocols = Self.protocols(head.headers["sec-websocket-protocol"])
+                else {
+                    return channel.eventLoop.makeSucceededFuture(nil)
                 }
-            }
-            let request = SupervisorHTTPRequest(method: "GET", target: head.uri, range: nil, body: Data(),
-                                                upgrade: "websocket", forwardHeaders: headers)
-            let result = channel.eventLoop.makePromise(of: HTTPHeaders?.self)
-            let task = Task {
-                do {
-                    let destination = try await ingress.authorize(request)
-                    channel.eventLoop.execute {
-                        guard channel.isActive else {
-                            result.succeed(nil)
-                            return
-                        }
-                        let link = IngressWebSocketLink(downstream: channel, request: request,
-                                                        destination: destination, protocols: protocols,
-                                                        ready: { link, headers in
-                            pending.insert(link, for: channel)
-                            result.succeed(headers)
-                        }, failed: {
-                            UnifiedLogging.supervisor.error("ingress WebSocket upstream connection or handshake failed")
-                            result.succeed(nil)
-                        })
-                        link.connect()
+                var headers: [String: String] = [:]
+                for (rawName, value) in head.headers {
+                    let name = rawName.lowercased()
+                    guard !excluded.contains(name) else { continue }
+                    if let existing = headers[name] {
+                        headers[name] = name == "cookie" ? "\(existing); \(value)" : "\(existing), \(value)"
+                    } else {
+                        headers[name] = value
                     }
-                } catch is SupervisorIngressError {
-                    channel.eventLoop.execute { result.succeed(nil) }
-                } catch {
-                    UnifiedLogging.supervisor.error("ingress WebSocket authorization failed")
-                    channel.eventLoop.execute { result.succeed(nil) }
                 }
-            }
-            channel.closeFuture.whenComplete { _ in task.cancel() }
-            return result.futureResult
-        }, upgradePipelineHandler: { channel, _ in
-            guard let link = pending.remove(for: channel) else {
-                return channel.eventLoop.makeFailedFuture(SupervisorIngressError.unavailable)
-            }
-            return link.attachDownstream()
-        })
+                let request = SupervisorHTTPRequest(
+                    method: "GET", target: head.uri, range: nil, body: Data(),
+                    upgrade: "websocket", forwardHeaders: headers)
+                let result = channel.eventLoop.makePromise(of: HTTPHeaders?.self)
+                let task = Task {
+                    do {
+                        let destination = try await ingress.authorize(request)
+                        channel.eventLoop.execute {
+                            guard channel.isActive else {
+                                result.succeed(nil)
+                                return
+                            }
+                            let link = IngressWebSocketLink(
+                                downstream: channel, request: request,
+                                destination: destination, protocols: protocols,
+                                ready: { link, headers in
+                                    pending.insert(link, for: channel)
+                                    result.succeed(headers)
+                                },
+                                failed: {
+                                    UnifiedLogging.supervisor.error(
+                                        "ingress WebSocket upstream connection or handshake failed")
+                                    result.succeed(nil)
+                                })
+                            link.connect()
+                        }
+                    } catch is SupervisorIngressError {
+                        channel.eventLoop.execute { result.succeed(nil) }
+                    } catch {
+                        UnifiedLogging.supervisor.error("ingress WebSocket authorization failed")
+                        channel.eventLoop.execute { result.succeed(nil) }
+                    }
+                }
+                channel.closeFuture.whenComplete { _ in task.cancel() }
+                return result.futureResult
+            },
+            upgradePipelineHandler: { channel, _ in
+                guard let link = pending.remove(for: channel) else {
+                    return channel.eventLoop.makeFailedFuture(SupervisorIngressError.unavailable)
+                }
+                return link.attachDownstream()
+            })
     }
 
     private static func protocols(_ values: [String]) -> [String]? {
         let tokens = values.flatMap { $0.split(separator: ",", omittingEmptySubsequences: false) }
             .map { $0.trimmingCharacters(in: .whitespaces) }
         guard tokens.count <= 32, Set(tokens).count == tokens.count,
-              tokens.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 128 && $0.utf8.allSatisfy {
-                  (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ||
-                      [33, 35, 36, 37, 38, 39, 42, 43, 45, 46, 94, 95, 96, 124, 126].contains($0)
-              } }) else { return nil }
+            tokens.allSatisfy({
+                !$0.isEmpty && $0.utf8.count <= 128
+                    && $0.utf8.allSatisfy {
+                        (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                            || [33, 35, 36, 37, 38, 39, 42, 43, 45, 46, 94, 95, 96, 124, 126].contains($0)
+                    }
+            })
+        else { return nil }
         return tokens
     }
 }
@@ -126,9 +138,11 @@ private final class IngressWebSocketLink: @unchecked Sendable {
     private var timeout: Scheduled<Void>?
     private let maximumMessageBytes = 16 * 1024 * 1024
 
-    init(downstream: any Channel, request: SupervisorHTTPRequest, destination: SupervisorIngress.Destination,
-         protocols: [String], ready: @escaping @Sendable (IngressWebSocketLink, HTTPHeaders) -> Void,
-         failed: @escaping @Sendable () -> Void) {
+    init(
+        downstream: any Channel, request: SupervisorHTTPRequest, destination: SupervisorIngress.Destination,
+        protocols: [String], ready: @escaping @Sendable (IngressWebSocketLink, HTTPHeaders) -> Void,
+        failed: @escaping @Sendable () -> Void
+    ) {
         self.downstream = downstream
         self.request = request
         self.destination = destination
@@ -141,18 +155,23 @@ private final class IngressWebSocketLink: @unchecked Sendable {
     func connect() {
         let loop = downstream.eventLoop
         timeout = loop.scheduleTask(in: .seconds(15)) { [weak self] in self?.close() }
-        let handshake = IngressWebSocketHandshake(link: self, request: request,
-                                                  destination: destination, protocols: protocols)
+        let handshake = IngressWebSocketHandshake(
+            link: self, request: request,
+            destination: destination, protocols: protocols)
         let upgrader = NIOWebSocketClientUpgrader(maxFrameSize: maximumMessageBytes) { [self] channel, response in
             let selected = response.headers["sec-websocket-protocol"]
             guard selected.count <= 1, selected.first.map({ protocols.contains($0) }) ?? true,
-                  response.headers["sec-websocket-extensions"].isEmpty else {
+                response.headers["sec-websocket-extensions"].isEmpty
+            else {
                 close()
                 return channel.eventLoop.makeFailedFuture(SupervisorIngressError.invalidRequest)
             }
             return channel.pipeline.addHandler(IngressWebSocketFrames(link: self, fromClient: false)).map {
                 self.upstream = channel
-                guard !self.closed, self.downstream.isActive else { self.close(); return }
+                guard !self.closed, self.downstream.isActive else {
+                    self.close()
+                    return
+                }
                 self.handshakeFinished = true
                 self.timeout?.cancel()
                 self.timeout = nil
@@ -167,22 +186,21 @@ private final class IngressWebSocketLink: @unchecked Sendable {
         )
         ClientBootstrap(group: loop).connectTimeout(.seconds(10))
             .channelOption(ChannelOptions.maxMessagesPerRead, value: 1).channelInitializer { channel in
-            channel.pipeline.addHTTPClientHandlers(withClientUpgrade: upgrade).flatMap {
-                channel.pipeline.addHandler(handshake)
+                channel.pipeline.addHTTPClientHandlers(withClientUpgrade: upgrade).flatMap {
+                    channel.pipeline.addHandler(handshake)
+                }
+            }.connect(host: destination.address, port: Int(destination.port)).whenComplete { [weak self] result in
+                guard let self else {
+                    if case .success(let channel) = result { channel.close(promise: nil) }
+                    return
+                }
+                switch result {
+                case .success(let channel):
+                    if self.closed { channel.close(promise: nil) } else { self.upstream = channel }
+                case .failure:
+                    self.close()
+                }
             }
-        }.connect(host: destination.address, port: Int(destination.port)).whenComplete { [weak self] result in
-            guard let self else {
-                if case .success(let channel) = result { channel.close(promise: nil) }
-                return
-            }
-            switch result {
-            case .success(let channel):
-                if self.closed { channel.close(promise: nil) }
-                else { self.upstream = channel }
-            case .failure:
-                self.close()
-            }
-        }
     }
 
     func attachDownstream() -> EventLoopFuture<Void> {
@@ -201,23 +219,36 @@ private final class IngressWebSocketLink: @unchecked Sendable {
 
     func forward(_ frame: WebSocketFrame, fromClient: Bool) {
         guard !closed, (frame.maskKey != nil) == fromClient,
-              !frame.rsv1, !frame.rsv2, !frame.rsv3,
-              !(fromClient ? clientSentClose : appSentClose) else { close(); return }
+            !frame.rsv1, !frame.rsv2, !frame.rsv3,
+            !(fromClient ? clientSentClose : appSentClose)
+        else {
+            close()
+            return
+        }
         if !fromClient && !downstreamReady {
             let size = frame.unmaskedData.readableBytes
-            guard buffered.count < 64, size <= maximumMessageBytes - bufferedBytes else { close(); return }
+            guard buffered.count < 64, size <= maximumMessageBytes - bufferedBytes else {
+                close()
+                return
+            }
             buffered.append(frame)
             bufferedBytes += size
             return
         }
-        guard validFragment(frame, fromClient: fromClient) else { close(); return }
+        guard validFragment(frame, fromClient: fromClient) else {
+            close()
+            return
+        }
         guard let target = fromClient ? upstream : downstream, target.isActive else {
             close()
             return
         }
         let size = frame.unmaskedData.readableBytes + 14
         let pending = fromClient ? clientPendingBytes : appPendingBytes
-        guard size <= 2 * maximumMessageBytes - pending else { close(); return }
+        guard size <= 2 * maximumMessageBytes - pending else {
+            close()
+            return
+        }
         if fromClient { clientPendingBytes += size } else { appPendingBytes += size }
         if frame.opcode == .connectionClose {
             if fromClient { clientSentClose = true } else { appSentClose = true }
@@ -225,8 +256,9 @@ private final class IngressWebSocketLink: @unchecked Sendable {
                 timeout = downstream.eventLoop.scheduleTask(in: .seconds(5)) { [weak self] in self?.close() }
             }
         }
-        let output = WebSocketFrame(fin: frame.fin, opcode: frame.opcode,
-                                    maskKey: fromClient ? .random() : nil, data: frame.unmaskedData)
+        let output = WebSocketFrame(
+            fin: frame.fin, opcode: frame.opcode,
+            maskKey: fromClient ? .random() : nil, data: frame.unmaskedData)
         target.writeAndFlush(output).whenComplete { [weak self] result in
             guard let self else { return }
             if fromClient { self.clientPendingBytes -= size } else { self.appPendingBytes -= size }
@@ -288,8 +320,10 @@ private final class IngressWebSocketHandshake: ChannelInboundHandler, RemovableC
     let destination: SupervisorIngress.Destination
     let protocols: [String]
 
-    init(link: IngressWebSocketLink, request: SupervisorHTTPRequest,
-         destination: SupervisorIngress.Destination, protocols: [String]) {
+    init(
+        link: IngressWebSocketLink, request: SupervisorHTTPRequest,
+        destination: SupervisorIngress.Destination, protocols: [String]
+    ) {
         self.link = link
         self.request = request
         self.destination = destination
@@ -299,20 +333,29 @@ private final class IngressWebSocketHandshake: ChannelInboundHandler, RemovableC
     func channelActive(context: ChannelHandlerContext) {
         var headers = HTTPHeaders()
         headers.add(name: "Host", value: "\(destination.address):\(destination.port)")
-        for (name, value) in SupervisorIngressProxy.forwardedHeaders(request, token: destination.token,
-                                                                    user: destination.user) {
+        for (name, value) in SupervisorIngressProxy.forwardedHeaders(
+            request, token: destination.token,
+            user: destination.user)
+        {
             headers.add(name: name, value: value)
         }
         if !protocols.isEmpty { headers.add(name: "Sec-WebSocket-Protocol", value: protocols.joined(separator: ", ")) }
         let target = destination.path + (destination.query.map { "?" + $0 } ?? "")
-        context.write(wrapOutboundOut(.head(.init(version: .http1_1, method: .GET, uri: target,
-                                                  headers: headers))), promise: nil)
+        context.write(
+            wrapOutboundOut(
+                .head(
+                    .init(
+                        version: .http1_1, method: .GET, uri: target,
+                        headers: headers))), promise: nil)
         context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
         context.fireChannelActive()
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) { link.close() }
-    func channelInactive(context: ChannelHandlerContext) { link.close(); context.fireChannelInactive() }
+    func channelInactive(context: ChannelHandlerContext) {
+        link.close()
+        context.fireChannelInactive()
+    }
     func errorCaught(context: ChannelHandlerContext, error: Error) { link.close() }
 }
 
@@ -330,7 +373,10 @@ private final class IngressWebSocketFrames: ChannelInboundHandler, Sendable {
         link.forward(unwrapInboundIn(data), fromClient: fromClient)
     }
 
-    func channelInactive(context: ChannelHandlerContext) { link.close(); context.fireChannelInactive() }
+    func channelInactive(context: ChannelHandlerContext) {
+        link.close()
+        context.fireChannelInactive()
+    }
     func channelWritabilityChanged(context: ChannelHandlerContext) {
         link.writabilityChanged(fromClient: fromClient)
         context.fireChannelWritabilityChanged()

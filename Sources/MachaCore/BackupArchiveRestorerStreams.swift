@@ -58,29 +58,32 @@ final class RestorerArchiveStream {
     deinit { buffer.deallocate() }
 }
 
-let restorerArchiveRead: @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?,
-                                                 UnsafeMutablePointer<UnsafeRawPointer?>?) -> Int = { _, context, output in
-    guard let context, let output else { return -1 }
-    let stream = Unmanaged<RestorerArchiveStream>.fromOpaque(context).takeUnretainedValue()
-    do {
-        try Task.checkCancellation()
-        var data = try stream.source()
-        while let chunk = data, chunk.isEmpty { data = try stream.source() }
-        guard let data else { return 0 }
-        guard data.count <= 1_048_576 else {
-            throw BackupArchiveRestorer.Error.invalidArchive("invalid stream chunk")
-        }
-        if stream.readingHeader {
-            guard data.count <= 16 * 1024 * 1024 - stream.headerBytes else {
-                throw BackupArchiveRestorer.Error.invalidArchive("archive header limit exceeded")
+let restorerArchiveRead:
+    @convention(c) (
+        OpaquePointer?, UnsafeMutableRawPointer?,
+        UnsafeMutablePointer<UnsafeRawPointer?>?
+    ) -> Int = { _, context, output in
+        guard let context, let output else { return -1 }
+        let stream = Unmanaged<RestorerArchiveStream>.fromOpaque(context).takeUnretainedValue()
+        do {
+            try Task.checkCancellation()
+            var data = try stream.source()
+            while let chunk = data, chunk.isEmpty { data = try stream.source() }
+            guard let data else { return 0 }
+            guard data.count <= 1_048_576 else {
+                throw BackupArchiveRestorer.Error.invalidArchive("invalid stream chunk")
             }
-            stream.headerBytes += data.count
+            if stream.readingHeader {
+                guard data.count <= 16 * 1024 * 1024 - stream.headerBytes else {
+                    throw BackupArchiveRestorer.Error.invalidArchive("archive header limit exceeded")
+                }
+                stream.headerBytes += data.count
+            }
+            data.copyBytes(to: stream.buffer.assumingMemoryBound(to: UInt8.self), count: data.count)
+            output.pointee = UnsafeRawPointer(stream.buffer)
+            return data.count
+        } catch {
+            stream.error = error
+            return -1
         }
-        data.copyBytes(to: stream.buffer.assumingMemoryBound(to: UInt8.self), count: data.count)
-        output.pointee = UnsafeRawPointer(stream.buffer)
-        return data.count
-    } catch {
-        stream.error = error
-        return -1
     }
-}

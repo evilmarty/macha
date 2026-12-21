@@ -6,18 +6,22 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [
         .executable(name: "macha", targets: ["Macha"]),
-        .library(name: "MachaCore", targets: ["MachaCore"])
+        .library(name: "MachaCore", targets: ["MachaCore"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/containerization.git", exact: "0.60.1"),
         .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.0"),
         .package(url: "https://github.com/jedisct1/swift-sodium.git", exact: "0.12.0"),
-        .package(url: "https://github.com/jpsim/Yams.git", from: "6.1.0")
+        .package(url: "https://github.com/jpsim/Yams.git", from: "6.1.0"),
     ],
     targets: [
-        .target(name: "CBackupArchive", linkerSettings: [.linkedLibrary("archive"),
-                                                         .linkedLibrary("z"),
-                                                         .linkedLibrary("icucore")]),
+        .target(
+            name: "CBackupArchive",
+            linkerSettings: [
+                .linkedLibrary("archive"),
+                .linkedLibrary("z"),
+                .linkedLibrary("icucore"),
+            ]),
         .target(
             name: "MachaCore",
             dependencies: [
@@ -30,11 +34,11 @@ let package = Package(
                 .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOWebSocket", package: "swift-nio"),
                 .product(name: "Clibsodium", package: "swift-sodium"),
-                .product(name: "Yams", package: "Yams")
+                .product(name: "Yams", package: "Yams"),
             ]
         ),
         .executableTarget(name: "Macha", dependencies: ["MachaCore"]),
         .testTarget(name: "MachaCoreTests", dependencies: ["MachaCore"]),
-        .testTarget(name: "MachaTests", dependencies: ["Macha", "MachaCore"])
+        .testTarget(name: "MachaTests", dependencies: ["Macha", "MachaCore"]),
     ]
 )

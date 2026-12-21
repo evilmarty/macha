@@ -17,7 +17,8 @@ struct SupervisorLogRange: Sendable {
         guard header.hasPrefix("entries=") else { throw SupervisorLogError.invalidRange }
         let parts = header.dropFirst("entries=".count).split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 3,
-              let skip = Int(parts[1]), (-10_000...10_000).contains(skip) else {
+            let skip = Int(parts[1]), (-10_000...10_000).contains(skip)
+        else {
             throw SupervisorLogError.invalidRange
         }
         let count: Int?
@@ -55,9 +56,10 @@ public final class SupervisorLog: Writer, SupervisorLogSource, @unchecked Sendab
     }
 
     private init(directory: URL, maxBytes: UInt64, generations: Int, kind: LogStore.Kind) throws {
-        store = try LogStore(directory: directory, maxBytes: maxBytes, generations: generations,
-                             output: { _ in }, fileOutput: { _ in }, fileError: { _ in },
-                             followFile: false, kind: kind)
+        store = try LogStore(
+            directory: directory, maxBytes: maxBytes, generations: generations,
+            output: { _ in }, fileOutput: { _ in }, fileError: { _ in },
+            followFile: false, kind: kind)
         contents = try store.readData()
     }
 
@@ -141,8 +143,9 @@ public final class SupervisorLog: Writer, SupervisorLogSource, @unchecked Sendab
                 priorCursor = cursor
                 let prefix = "\(epoch)."
                 guard cursor.hasPrefix(prefix),
-                      let position = UInt64(cursor.dropFirst(prefix.count)),
-                      position >= baseOffset, position - baseOffset <= UInt64(contents.count) else {
+                    let position = UInt64(cursor.dropFirst(prefix.count)),
+                    position >= baseOffset, position - baseOffset <= UInt64(contents.count)
+                else {
                     throw SupervisorLogError.staleCursor
                 }
                 let relative = Int(position - baseOffset)

@@ -1,13 +1,14 @@
-import Darwin
 import ContainerizationEXT4
+import Darwin
 import Foundation
 
 struct SupervisorAppData {
     private let directory: URL
 
     init(directory: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw Self.posixError() }
         defer { close(fd) }
@@ -17,7 +18,8 @@ struct SupervisorAppData {
 
     func prepare(_ record: SupervisorAppRecord) throws -> URL {
         guard SupervisorAppRecord.validSlug(record.slug), record.options.count <= 1_048_576,
-              (try? JSONSerialization.jsonObject(with: record.options)) is [String: Any] else {
+            (try? JSONSerialization.jsonObject(with: record.options)) is [String: Any]
+        else {
             throw SupervisorAppRegistryError.invalidRecord
         }
         let root = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -83,7 +85,8 @@ struct SupervisorAppData {
                 throw Self.posixError()
             }
             guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-                  info.st_mode & 0o077 == 0, info.st_nlink == 1 else {
+                info.st_mode & 0o077 == 0, info.st_nlink == 1
+            else {
                 throw SupervisorAppRegistryError.invalidDirectory
             }
         }
@@ -112,8 +115,9 @@ struct SupervisorAppData {
         }
         do {
             if created {
-                let formatter = try EXT4.Formatter(.init(url.path), minDiskSize: 1024 * 1024 * 1024,
-                                                   journal: .init(defaultMode: .ordered))
+                let formatter = try EXT4.Formatter(
+                    .init(url.path), minDiskSize: 1024 * 1024 * 1024,
+                    journal: .init(defaultMode: .ordered))
                 try formatter.close()
             }
             let disk = openat(parent, name, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
@@ -122,7 +126,8 @@ struct SupervisorAppData {
             var info = stat()
             guard fstat(disk, &info) == 0 else { throw posixError() }
             guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-                  info.st_mode & 0o077 == 0, info.st_nlink == 1, info.st_size > 0 else {
+                info.st_mode & 0o077 == 0, info.st_nlink == 1, info.st_size > 0
+            else {
                 throw SupervisorAppRegistryError.invalidDirectory
             }
             guard fcntl(disk, F_FULLFSYNC) == 0, fsync(parent) == 0 else { throw posixError() }
@@ -153,7 +158,8 @@ struct SupervisorAppData {
             isOpen = false
             guard closeResult == 0 else { throw posixError() }
             guard renameat(directory, name, directory, "options.json") == 0,
-                  fsync(directory) == 0 else { throw posixError() }
+                fsync(directory) == 0
+            else { throw posixError() }
         } catch {
             if isOpen { close(fd) }
             if unlinkat(directory, name, 0) != 0 && errno != ENOENT { throw posixError() }
@@ -165,7 +171,8 @@ struct SupervisorAppData {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw posixError() }
         guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
-              info.st_mode & 0o077 == 0 else { throw SupervisorAppRegistryError.invalidDirectory }
+            info.st_mode & 0o077 == 0
+        else { throw SupervisorAppRegistryError.invalidDirectory }
     }
 
     private static func posixError() -> POSIXError {

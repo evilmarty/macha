@@ -24,14 +24,17 @@ enum BackupArchiveValidator {
         var sslPresent: Bool { folders.contains(.ssl) }
     }
 
-    static func validateWithTimeout(workspace: URL, seal: SupervisorRestorePipeline.Seal, password: String?,
-                                    maxEntries: Int, maxBytes: Int64,
-                                    currentCoreVersion: String = CoreVersion.minimumSupportedString) async throws -> Result {
+    static func validateWithTimeout(
+        workspace: URL, seal: SupervisorRestorePipeline.Seal, password: String?,
+        maxEntries: Int, maxBytes: Int64,
+        currentCoreVersion: String = CoreVersion.minimumSupportedString
+    ) async throws -> Result {
         try await withThrowingTaskGroup(of: Result.self) { group in
             group.addTask {
-                try validate(workspace: workspace, seal: seal, password: password,
-                             maxEntries: maxEntries, maxBytes: maxBytes,
-                             currentCoreVersion: currentCoreVersion)
+                try validate(
+                    workspace: workspace, seal: seal, password: password,
+                    maxEntries: maxEntries, maxBytes: maxBytes,
+                    currentCoreVersion: currentCoreVersion)
             }
             group.addTask {
                 try await Task.sleep(for: .seconds(600))
@@ -43,9 +46,11 @@ enum BackupArchiveValidator {
         }
     }
 
-    static func validate(workspace: URL, seal: SupervisorRestorePipeline.Seal, password: String?,
-                         maxEntries: Int, maxBytes: Int64,
-                         currentCoreVersion: String = CoreVersion.minimumSupportedString) throws -> Result {
+    static func validate(
+        workspace: URL, seal: SupervisorRestorePipeline.Seal, password: String?,
+        maxEntries: Int, maxBytes: Int64,
+        currentCoreVersion: String = CoreVersion.minimumSupportedString
+    ) throws -> Result {
         guard maxEntries > 0, maxBytes >= 0 else { throw SupervisorRestorePipeline.Error.invalidLimits }
         let document = try BackupMetadataReader.read(workspace: workspace, seal: seal)
         let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: document)
@@ -70,8 +75,9 @@ enum BackupArchiveValidator {
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_dev == seal.device, info.st_ino == seal.inode,
-              info.st_size == seal.size, info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1 else {
+            info.st_size == seal.size, info.st_mode & S_IFMT == S_IFREG,
+            info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1
+        else {
             throw invalid("archive changed")
         }
         guard let outer = archive_read_new() else { throw invalid("cannot open archive") }
@@ -97,12 +103,14 @@ enum BackupArchiveValidator {
             let status = archive_read_next_header(outer, &entry)
             if status == 1 { break }
             guard status == 0, let entry, let path = archive_entry_pathname(entry),
-                  let raw = String(validatingCString: path) else { throw invalid("invalid outer entry") }
+                let raw = String(validatingCString: path)
+            else { throw invalid("invalid outer entry") }
             let name = try canonical(raw)
             let size = archive_entry_size(entry)
             guard names.count < maxOuterEntries,
-                  names.insert(name).inserted, archive_entry_filetype(entry) == S_IFREG,
-                  archive_entry_hardlink(entry) == nil, size > 0 else { throw invalid("invalid outer entry") }
+                names.insert(name).inserted, archive_entry_filetype(entry) == S_IFREG,
+                archive_entry_hardlink(entry) == nil, size > 0
+            else { throw invalid("invalid outer entry") }
             let component: String?
             if name == "homeassistant" + suffix {
                 component = "homeassistant"
@@ -140,8 +148,9 @@ enum BackupArchiveValidator {
                     let limited = LimitedStream(limit: expandedLimit, source: plaintext)
                     expanded = { try limited.next() }
                 }
-                let inner = try validateInner(source: expanded, component: component,
-                                              maxEntries: maxEntries - count, maxBytes: maxBytes - total)
+                let inner = try validateInner(
+                    source: expanded, component: component,
+                    maxEntries: maxEntries - count, maxBytes: maxBytes - total)
                 count += inner.count
                 total += inner.size
                 database = database || inner.database
@@ -155,11 +164,12 @@ enum BackupArchiveValidator {
         let metadataAddons = Set(metadata.addons.map(\.slug))
         for addonSlug in metadataAddons { expected.insert(addonSlug + suffix) }
         guard names == expected else { throw invalid("unsupported outer entries") }
-        return Result(slug: metadata.slug, size: total,
-                      homeassistantPresent: metadata.homeassistant != nil,
-                      databasePresent: database,
-                      folders: metadataFolders,
-                      addons: metadataAddons)
+        return Result(
+            slug: metadata.slug, size: total,
+            homeassistantPresent: metadata.homeassistant != nil,
+            databasePresent: database,
+            folders: metadataFolders,
+            addons: metadataAddons)
     }
 
     private struct InnerResult {
@@ -168,8 +178,10 @@ enum BackupArchiveValidator {
         let database: Bool
     }
 
-    private static func validateInner(source: @escaping () throws -> Data?, component: String,
-                                      maxEntries: Int, maxBytes: Int64) throws -> InnerResult {
+    private static func validateInner(
+        source: @escaping () throws -> Data?, component: String,
+        maxEntries: Int, maxBytes: Int64
+    ) throws -> InnerResult {
         let stream = ArchiveStream(source: source)
         guard let archive = archive_read_new() else { throw invalid("cannot open inner archive") }
         defer {
@@ -177,7 +189,8 @@ enum BackupArchiveValidator {
             withExtendedLifetime(stream) {}
         }
         guard archive_read_support_format_tar(archive) == 0,
-              archive_read_open(archive, Unmanaged.passUnretained(stream).toOpaque(), nil, archiveRead, nil) == 0 else {
+            archive_read_open(archive, Unmanaged.passUnretained(stream).toOpaque(), nil, archiveRead, nil) == 0
+        else {
             throw stream.error ?? invalid("cannot open inner archive")
         }
         var entries: [String: String] = [:]
@@ -195,22 +208,27 @@ enum BackupArchiveValidator {
             stream.readingHeader = false
             if status == 1 { break }
             guard status == 0, let entry, let path = archive_entry_pathname(entry),
-                  let raw = String(validatingCString: path) else { throw stream.error ?? invalid("invalid inner entry") }
+                let raw = String(validatingCString: path)
+            else { throw stream.error ?? invalid("invalid inner entry") }
             guard entries.count + (rootSeen ? 1 : 0) < maxEntries else { throw invalid("too many entries") }
             if raw == "." || raw == "./" {
                 guard !rootSeen, archive_entry_filetype(entry) == S_IFDIR,
-                      archive_entry_hardlink(entry) == nil else { throw invalid("invalid archive root") }
+                    archive_entry_hardlink(entry) == nil
+                else { throw invalid("invalid archive root") }
                 rootSeen = true
                 continue
             }
             let name = try canonical(raw)
             guard name.utf8.count <= 1_048_576,
-                  name.utf8.count + 256 <= 192 * 1024 * 1024 - metadataBytes else {
+                name.utf8.count + 256 <= 192 * 1024 * 1024 - metadataBytes
+            else {
                 throw invalid("archive metadata limit exceeded")
             }
             metadataBytes += name.utf8.count + 256
-            guard component != "homeassistant" || name == "data" || name == "homeassistant.json" ||
-                    name.hasPrefix("data/") else { throw invalid("unsupported content") }
+            guard
+                component != "homeassistant" || name == "data" || name == "homeassistant.json"
+                    || name.hasPrefix("data/")
+            else { throw invalid("unsupported content") }
             guard entries[name] == nil else { throw invalid("duplicate entry") }
             let hostName = try casefold(name)
             guard hostNames.insert(hostName).inserted else { throw invalid("conflicting filesystem paths") }
@@ -251,16 +269,19 @@ enum BackupArchiveValidator {
                 total += size
             case S_IFLNK:
                 guard name != "homeassistant.json" || component != "homeassistant",
-                      let value = archive_entry_symlink(entry), let target = String(validatingCString: value),
-                      !target.isEmpty, !target.hasPrefix("/") else { throw invalid("unsafe symbolic link") }
+                    let value = archive_entry_symlink(entry), let target = String(validatingCString: value),
+                    !target.isEmpty, !target.hasPrefix("/")
+                else { throw invalid("unsafe symbolic link") }
                 guard target.utf8.count <= 1_048_576,
-                      target.utf8.count <= 192 * 1024 * 1024 - metadataBytes else {
+                    target.utf8.count <= 192 * 1024 * 1024 - metadataBytes
+                else {
                     throw invalid("archive metadata limit exceeded")
                 }
                 metadataBytes += target.utf8.count
                 let resolved = resolve(target, relativeTo: name)
                 guard component != "homeassistant" || resolved.hasPrefix("data/"),
-                      component == "homeassistant" || (resolved != ".." && !resolved.hasPrefix("../")) else {
+                    component == "homeassistant" || (resolved != ".." && !resolved.hasPrefix("../"))
+                else {
                     throw invalid("unsafe symbolic link")
                 }
                 links[name] = resolved
@@ -288,8 +309,8 @@ enum BackupArchiveValidator {
             try Task.checkCancellation()
             guard entries[target] == "file" else { throw invalid("unsafe symbolic link") }
         }
-        let database = component == "homeassistant" &&
-            ["file", "link"].contains(entries["data/home-assistant_v2.db"] ?? "")
+        let database =
+            component == "homeassistant" && ["file", "link"].contains(entries["data/home-assistant_v2.db"] ?? "")
         return InnerResult(size: total, count: entries.count + (rootSeen ? 1 : 0), database: database)
     }
 
@@ -310,8 +331,7 @@ enum BackupArchiveValidator {
         for part in target.split(separator: "/") {
             if part == "." { continue }
             if part == ".." {
-                if let last = parts.last, last != ".." { _ = parts.popLast() }
-                else { parts.append("..") }
+                if let last = parts.last, last != ".." { _ = parts.popLast() } else { parts.append("..") }
             } else {
                 parts.append(String(part))
             }
@@ -375,7 +395,8 @@ enum BackupArchiveValidator {
     private static func unicode17CombiningClass(_ scalar: UInt32) -> UInt8? {
         switch scalar {
         case 0x1acf...0x1adc, 0x1ae0...0x1ae5, 0x1ae7...0x1aea,
-             0x1e6e3, 0x1e6e6, 0x1e6ee...0x1e6ef, 0x1e6f5: 230
+            0x1e6e3, 0x1e6e6, 0x1e6ee...0x1e6ef, 0x1e6f5:
+            230
         case 0x1add, 0x1ae6, 0x10efa, 0x10efb: 220
         case 0x1aeb: 234
         default: nil
@@ -383,10 +404,12 @@ enum BackupArchiveValidator {
     }
 
     private static func supportedVersion(_ version: String, currentCoreVersion: String) -> Bool {
-        let pattern = #"^[vV]?([0-9]+(?:\.[0-9]+)*)(?:[._-]?(?:alpha|beta|preview|post|rev|pre|rc|dev|a|b|c|r)[0-9]+(?:[._-]?dev[0-9]+)?(?:\+[A-Za-z0-9.-]+)?|[-+][A-Za-z0-9.-]+(?:\+[A-Za-z0-9.-]+)?)?$"#
+        let pattern =
+            #"^[vV]?([0-9]+(?:\.[0-9]+)*)(?:[._-]?(?:alpha|beta|preview|post|rev|pre|rc|dev|a|b|c|r)[0-9]+(?:[._-]?dev[0-9]+)?(?:\+[A-Za-z0-9.-]+)?|[-+][A-Za-z0-9.-]+(?:\+[A-Za-z0-9.-]+)?)?$"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: version, range: NSRange(version.startIndex..., in: version)),
-              let range = Range(match.range(at: 1), in: version) else { return false }
+            let match = regex.firstMatch(in: version, range: NSRange(version.startIndex..., in: version)),
+            let range = Range(match.range(at: 1), in: version)
+        else { return false }
         let parts = version[range].split(separator: ".").compactMap { UInt64($0) }
         guard parts.count == version[range].split(separator: ".").count else { return false }
         let suffix = version[range.upperBound...]
@@ -464,29 +487,32 @@ private final class ArchiveStream {
     deinit { buffer.deallocate() }
 }
 
-private let archiveRead: @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?,
-                                         UnsafeMutablePointer<UnsafeRawPointer?>?) -> Int = { _, context, output in
-    guard let context, let output else { return -1 }
-    let stream = Unmanaged<ArchiveStream>.fromOpaque(context).takeUnretainedValue()
-    do {
-        try Task.checkCancellation()
-        var data = try stream.source()
-        while let chunk = data, chunk.isEmpty { data = try stream.source() }
-        guard let data else { return 0 }
-        guard data.count <= 1_048_576 else {
-            throw BackupArchiveValidator.Error.invalidArchive("invalid stream chunk")
-        }
-        if stream.readingHeader {
-            guard data.count <= 16 * 1024 * 1024 - stream.headerBytes else {
-                throw BackupArchiveValidator.Error.invalidArchive("archive header limit exceeded")
+private let archiveRead:
+    @convention(c) (
+        OpaquePointer?, UnsafeMutableRawPointer?,
+        UnsafeMutablePointer<UnsafeRawPointer?>?
+    ) -> Int = { _, context, output in
+        guard let context, let output else { return -1 }
+        let stream = Unmanaged<ArchiveStream>.fromOpaque(context).takeUnretainedValue()
+        do {
+            try Task.checkCancellation()
+            var data = try stream.source()
+            while let chunk = data, chunk.isEmpty { data = try stream.source() }
+            guard let data else { return 0 }
+            guard data.count <= 1_048_576 else {
+                throw BackupArchiveValidator.Error.invalidArchive("invalid stream chunk")
             }
-            stream.headerBytes += data.count
+            if stream.readingHeader {
+                guard data.count <= 16 * 1024 * 1024 - stream.headerBytes else {
+                    throw BackupArchiveValidator.Error.invalidArchive("archive header limit exceeded")
+                }
+                stream.headerBytes += data.count
+            }
+            data.copyBytes(to: stream.buffer.assumingMemoryBound(to: UInt8.self), count: data.count)
+            output.pointee = UnsafeRawPointer(stream.buffer)
+            return data.count
+        } catch {
+            stream.error = error
+            return -1
         }
-        data.copyBytes(to: stream.buffer.assumingMemoryBound(to: UInt8.self), count: data.count)
-        output.pointee = UnsafeRawPointer(stream.buffer)
-        return data.count
-    } catch {
-        stream.error = error
-        return -1
     }
-}

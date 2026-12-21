@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 private final class LogCollector: @unchecked Sendable {
@@ -23,20 +24,24 @@ final class LogStoreTests: XCTestCase {
     func testAppLogsUseMainDirectoryAndRotateWithoutColliding() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o755])
         let logs = try SupervisorAppLogs(directory: directory)
         let git = try await logs.store(for: "core_git_pull")
         try git.write(Data(repeating: 65, count: 1_048_576))
         try git.write(Data("new\n".utf8))
-        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("core_git_pull.log")),
-                       Data("new\n".utf8))
+        XCTAssertEqual(
+            try Data(contentsOf: directory.appendingPathComponent("core_git_pull.log")),
+            Data("new\n".utf8))
         XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("core_git_pull.log.1")).count, 1_048_576)
         let other = try await logs.store(for: "core_git_pull.1")
         try other.write(Data("other\n".utf8))
-        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("core_git_pull.1.log")),
-                       Data("other\n".utf8))
-        let attributes = try FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("core_git_pull.log").path)
+        XCTAssertEqual(
+            try Data(contentsOf: directory.appendingPathComponent("core_git_pull.1.log")),
+            Data("other\n".utf8))
+        let attributes = try FileManager.default.attributesOfItem(
+            atPath: directory.appendingPathComponent("core_git_pull.log").path)
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
         for slug in ["core", "core.1", "supervisor", "supervisor.2"] {
             do {
@@ -62,8 +67,9 @@ final class LogStoreTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let output = LogCollector()
-        let store = try LogStore(directory: directory, output: output.append, fileOutput: { _ in },
-                                 fileError: { _ in }, followFile: false)
+        let store = try LogStore(
+            directory: directory, output: output.append, fileOutput: { _ in },
+            fileError: { _ in }, followFile: false)
         try store.write(Data([0x63, 0x61, 0x66, 0xC3]))
         try store.write(Data([0xA9, 0x0A, 0x70, 0x61, 0x72, 0x74]))
         XCTAssertEqual(output.values, ["café"])
@@ -146,9 +152,11 @@ final class LogStoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appendingPathComponent("home-assistant.log")
         let received = expectation(description: "A new file entry is forwarded")
-        let follower = FileLogFollower(url: file, emit: { message in
-            if message == "new entry" { received.fulfill() }
-        }, reportError: { _ in })
+        let follower = FileLogFollower(
+            url: file,
+            emit: { message in
+                if message == "new entry" { received.fulfill() }
+            }, reportError: { _ in })
         follower.start()
         try Data("new entry\n".utf8).write(to: file)
         wait(for: [received], timeout: 5)
@@ -160,8 +168,9 @@ final class LogStoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let errors = LogCollector()
-        let follower = FileLogFollower(url: directory, emit: { _ in },
-                                       reportError: { errors.append($0.localizedDescription) })
+        let follower = FileLogFollower(
+            url: directory, emit: { _ in },
+            reportError: { errors.append($0.localizedDescription) })
         follower.start()
         XCTAssertEqual(errors.values.count, 1)
         withExtendedLifetime(follower) {}
@@ -192,7 +201,8 @@ final class LogStoreTests: XCTestCase {
         XCTAssertTrue(content.hasSuffix("latest event\n"))
         XCTAssertFalse(content.contains("Core output"))
         XCTAssertEqual(try core.read(), "Core output\n")
-        let attributes = try FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("supervisor.log").path)
+        let attributes = try FileManager.default.attributesOfItem(
+            atPath: directory.appendingPathComponent("supervisor.log").path)
         let permissions = try XCTUnwrap(attributes[.posixPermissions] as? NSNumber)
         XCTAssertEqual(permissions.intValue & 0o777, 0o600)
     }
@@ -251,8 +261,9 @@ final class LogStoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let coreLog = directory.appendingPathComponent("home-assistant.log")
         try Data("abcdefgh".utf8).write(to: coreLog)
-        let store = try LogStore(directory: directory.appendingPathComponent("logs"), coreLog: coreLog,
-                                 maxBytes: 5, generations: 2)
+        let store = try LogStore(
+            directory: directory.appendingPathComponent("logs"), coreLog: coreLog,
+            maxBytes: 5, generations: 2)
         try store.write(Data("s6".utf8))
         XCTAssertEqual(try store.read(), "s6\n--- Home Assistant ---\ndefgh")
     }

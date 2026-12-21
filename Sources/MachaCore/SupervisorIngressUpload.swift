@@ -26,9 +26,11 @@ final class SupervisorIngressUpload: @unchecked Sendable {
     private let maximumBufferedBytes = 256 * 1024
     private let maximumResponseBytes = 16 * 1024 * 1024
 
-    init(downstream: any Channel, request: SupervisorHTTPRequest, contentLength: String?,
-         destination: SupervisorIngress.Destination,
-         complete: @escaping @Sendable (SupervisorHTTPResponse) -> Void) {
+    init(
+        downstream: any Channel, request: SupervisorHTTPRequest, contentLength: String?,
+        destination: SupervisorIngress.Destination,
+        complete: @escaping @Sendable (SupervisorHTTPResponse) -> Void
+    ) {
         self.downstream = downstream
         self.request = request
         self.contentLength = contentLength
@@ -155,27 +157,41 @@ final class SupervisorIngressUpload: @unchecked Sendable {
         guard !closed else { return }
         switch part {
         case .head(let head):
-            guard responseHead == nil, !informational else { fail(); return }
+            guard responseHead == nil, !informational else {
+                fail()
+                return
+            }
             if (100..<200).contains(head.status.code) {
-                guard head.status != .switchingProtocols else { fail(); return }
+                guard head.status != .switchingProtocols else {
+                    fail()
+                    return
+                }
                 informational = true
             } else {
                 responseHead = head
             }
         case .body(var buffer):
             guard responseHead != nil, buffer.readableBytes <= maximumResponseBytes - responseBody.count,
-                  let bytes = buffer.readBytes(length: buffer.readableBytes) else { fail(); return }
+                let bytes = buffer.readBytes(length: buffer.readableBytes)
+            else {
+                fail()
+                return
+            }
             responseBody.append(contentsOf: bytes)
         case .end:
             if informational {
                 informational = false
                 return
             }
-            guard let head = responseHead else { fail(); return }
+            guard let head = responseHead else {
+                fail()
+                return
+            }
             let headers = SupervisorIngressProxy.forwardedResponseHeaders(head.headers, streaming: false)
-            let response = SupervisorHTTPResponse(status: Int(head.status.code),
-                                                  contentType: head.headers["content-type"].first,
-                                                  body: responseBody, headers: headers)
+            let response = SupervisorHTTPResponse(
+                status: Int(head.status.code),
+                contentType: head.headers["content-type"].first,
+                body: responseBody, headers: headers)
             cancel()
             complete(response)
         }

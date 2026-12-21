@@ -12,7 +12,7 @@ actor SupervisorNetworkEndpoint {
                 "mode": mode,
                 "auth": auth,
                 "ssid": ssid ?? NSNull(),
-                "signal": signal ?? NSNull()
+                "signal": signal ?? NSNull(),
             ]
         }
 
@@ -20,7 +20,7 @@ actor SupervisorNetworkEndpoint {
             [
                 "mode": mode,
                 "auth": auth,
-                "ssid": ssid ?? NSNull()
+                "ssid": ssid ?? NSNull(),
             ]
         }
     }
@@ -38,7 +38,7 @@ actor SupervisorNetworkEndpoint {
                 "ssid": ssid,
                 "mac": mac,
                 "frequency": frequency,
-                "signal": signal
+                "signal": signal,
             ]
         }
     }
@@ -51,8 +51,10 @@ actor SupervisorNetworkEndpoint {
         let ready: Bool
         let routeMetric: Int?
 
-        init(method: String, address: [String], nameservers: [String], gateway: String?, ready: Bool,
-             routeMetric: Int? = nil) {
+        init(
+            method: String, address: [String], nameservers: [String], gateway: String?, ready: Bool,
+            routeMetric: Int? = nil
+        ) {
             self.method = method
             self.address = address
             self.nameservers = nameservers
@@ -68,7 +70,7 @@ actor SupervisorNetworkEndpoint {
                 "nameservers": nameservers,
                 "gateway": gateway ?? NSNull(),
                 "route_metric": routeMetric ?? NSNull(),
-                "ready": ready
+                "ready": ready,
             ]
             if includeIPv6Fields {
                 dict["addr_gen_mode"] = "default"
@@ -82,7 +84,7 @@ actor SupervisorNetworkEndpoint {
                 "addresses": address,
                 "gateway": gateway ?? NSNull(),
                 "nameservers": nameservers,
-                "ready": ready
+                "ready": ready,
             ]
         }
 
@@ -92,7 +94,7 @@ actor SupervisorNetworkEndpoint {
                 "addresses": address,
                 "gateway": gateway ?? NSNull(),
                 "route_metric": routeMetric ?? NSNull(),
-                "nameservers": nameservers
+                "nameservers": nameservers,
             ]
             if includeIPv6Fields {
                 dict["addr_gen_mode"] = "default"
@@ -148,7 +150,7 @@ actor SupervisorNetworkEndpoint {
                 "wifi": wifi?.json ?? NSNull(),
                 "vlan": NSNull(),
                 "mdns": "default",
-                "llmnr": "default"
+                "llmnr": "default",
             ]
         }
 
@@ -163,7 +165,7 @@ actor SupervisorNetworkEndpoint {
                     "connected": connected,
                     "ipv4": ipv4.v2StateJSON,
                     "ipv6": ipv6.v2StateJSON,
-                    "wifi": wifi?.json ?? NSNull()
+                    "wifi": wifi?.json ?? NSNull(),
                 ] as [String: Any],
                 "config": [
                     "enabled": enabled,
@@ -171,8 +173,8 @@ actor SupervisorNetworkEndpoint {
                     "ipv6": ipv6.v2ConfigJSON(includeIPv6Fields: true),
                     "wifi": wifi?.v2ConfigJSON ?? NSNull(),
                     "mdns": "default",
-                    "llmnr": "default"
-                ] as [String: Any]
+                    "llmnr": "default",
+                ] as [String: Any],
             ]
         }
     }
@@ -223,12 +225,15 @@ actor SupervisorNetworkEndpoint {
         self.scanAccessPoints = scanAccessPoints
     }
 
-    func response(to request: SupervisorHTTPRequest,
-                  version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
+    func response(
+        to request: SupervisorHTTPRequest,
+        version: SupervisorAPIVersion = .v1
+    ) async -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil, url.query == nil,
-              url.fragment == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target),
+            url.scheme == nil, url.host == nil, url.query == nil,
+            url.fragment == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid network request")
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
@@ -327,11 +332,11 @@ actor SupervisorNetworkEndpoint {
                         "interface": virtual.interface,
                         "address": virtual.address,
                         "gateway": virtual.gateway,
-                        "dns": virtual.dns
+                        "dns": virtual.dns,
                     ],
                     "host_internet": hostInternet,
-                    "supervisor_internet": virtual.internetAvailable
-                ]
+                    "supervisor_internet": virtual.internetAvailable,
+                ],
             ])
         } catch {
             UnifiedLogging.supervisor.error("unable to read network status")
@@ -357,7 +362,9 @@ actor SupervisorNetworkEndpoint {
             let points = try scanAccessPoints(match.interface)
             return json(["result": "ok", "data": ["accesspoints": points.map(\.json)]])
         } catch {
-            UnifiedLogging.supervisor.error("unable to scan Wi-Fi access points on \(match.interface, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            UnifiedLogging.supervisor.error(
+                "unable to scan Wi-Fi access points on \(match.interface, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            )
             return .error(500, "Unable to scan Wi-Fi access points on \(match.interface)")
         }
     }

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SubprocessRunnerTests: XCTestCase {
@@ -9,7 +10,7 @@ final class SubprocessRunnerTests: XCTestCase {
             executable: "/bin/sh",
             arguments: [
                 "-c",
-                "head -c 262144 /dev/zero | tr '\\0' 'A'; head -c 262144 /dev/zero | tr '\\0' 'B' >&2"
+                "head -c 262144 /dev/zero | tr '\\0' 'A'; head -c 262144 /dev/zero | tr '\\0' 'B' >&2",
             ],
             standardOutput: .capture(),
             standardError: .capture(),

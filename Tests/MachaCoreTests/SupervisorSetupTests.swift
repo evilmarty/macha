@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorSetupTests: XCTestCase {
@@ -12,8 +13,9 @@ final class SupervisorSetupTests: XCTestCase {
 
         XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .existing)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["config"])
-        XCTAssertEqual(try String(contentsOf: config.appendingPathComponent("configuration.yaml"), encoding: .utf8),
-                       "existing")
+        XCTAssertEqual(
+            try String(contentsOf: config.appendingPathComponent("configuration.yaml"), encoding: .utf8),
+            "existing")
     }
 
     func testInterruptedInitializationRemainsIsolatedUntilSelectionIsPersisted() throws {
@@ -25,19 +27,22 @@ final class SupervisorSetupTests: XCTestCase {
         let configuration = directory.appendingPathComponent("config/configuration.yaml")
         XCTAssertEqual(try String(contentsOf: configuration, encoding: .utf8), "default_config:\nhassio:\n")
         let storage = directory.appendingPathComponent("config/.storage")
-        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: storage, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
         XCTAssertThrowsError(try SupervisorSetup.finish(directory: directory))
         XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
 
         let backup = storage.appendingPathComponent("backup")
-        let wrongSelection = #"{"version":1,"minor_version":9,"key":"backup","data":{"config":{"create_backup":{"agent_ids":[]}}}}"#
+        let wrongSelection =
+            #"{"version":1,"minor_version":9,"key":"backup","data":{"config":{"create_backup":{"agent_ids":[]}}}}"#
         try Data(wrongSelection.utf8).write(to: backup)
         XCTAssertThrowsError(try SupervisorSetup.finish(directory: directory))
         XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
 
-        let selected = #"{"version":1,"minor_version":9,"key":"backup","data":{"config":{"create_backup":{"agent_ids":["hassio.local"]}}}}"#
+        let selected =
+            #"{"version":1,"minor_version":9,"key":"backup","data":{"config":{"create_backup":{"agent_ids":["hassio.local"]}}}}"#
         try Data(selected.utf8).write(to: backup)
         try SupervisorSetup.finish(directory: directory)
         XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .ready)
@@ -63,8 +68,9 @@ final class SupervisorSetupTests: XCTestCase {
         try SupervisorSetup.prepareConfiguration(directory: directory)
         try SupervisorSetup.prepareConfiguration(directory: directory)
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("ssl").path))
-        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("config/configuration.yaml")),
-                       Data("default_config:\nhassio:\n".utf8))
+        XCTAssertEqual(
+            try Data(contentsOf: directory.appendingPathComponent("config/configuration.yaml")),
+            Data("default_config:\nhassio:\n".utf8))
     }
 
     func testInvalidAndSymlinkStateFailClosed() throws {
@@ -92,9 +98,11 @@ final class SupervisorSetupTests: XCTestCase {
 
         try SupervisorSetup.prepareConfiguration(directory: directory)
         let storage = directory.appendingPathComponent("config/.storage")
-        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        let selected = #"{"version":1,"minor_version":9,"key":"backup","data":{"config":{"create_backup":{"agent_ids":["hassio.local"]}}}}"#
+        try FileManager.default.createDirectory(
+            at: storage, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        let selected =
+            #"{"version":1,"minor_version":9,"key":"backup","data":{"config":{"create_backup":{"agent_ids":["hassio.local"]}}}}"#
         try Data(selected.utf8).write(to: storage.appendingPathComponent("backup"))
         try SupervisorSetup.finish(directory: directory)
 
@@ -120,9 +128,11 @@ final class SupervisorSetupTests: XCTestCase {
 
         try SupervisorSetup.prepareConfiguration(directory: directory)
         let storage = directory.appendingPathComponent("config/.storage")
-        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        let selected = #"{"version":1,"minor_version":9,"key":"backup","data":{"config":{"create_backup":{"agent_ids":["hassio.local"]}}}}"#
+        try FileManager.default.createDirectory(
+            at: storage, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        let selected =
+            #"{"version":1,"minor_version":9,"key":"backup","data":{"config":{"create_backup":{"agent_ids":["hassio.local"]}}}}"#
         try Data(selected.utf8).write(to: storage.appendingPathComponent("backup"))
         try SupervisorSetup.finish(directory: directory)
         XCTAssertEqual(try fence.inspect(), .active)
@@ -134,15 +144,17 @@ final class SupervisorSetupTests: XCTestCase {
         XCTAssertEqual(saved.timezone, "Australia/Brisbane")
         XCTAssertEqual(saved.coreVersion, "2026.12.3")
         XCTAssertEqual(saved.coreImageDigest, "sha256:abc")
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: directory.appendingPathComponent("supervisor-guests.plist").path
-        ))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: directory.appendingPathComponent("supervisor-guests.plist").path
+            ))
     }
 
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return directory
     }
 }

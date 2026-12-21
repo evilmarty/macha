@@ -1,13 +1,15 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
 final class SupervisorJobEndpointTests: XCTestCase {
     func testStatusAndEventReportActualJobState() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let job = try await jobs.start(.backup)
@@ -36,7 +38,8 @@ final class SupervisorJobEndpointTests: XCTestCase {
         let completedInfo = await endpoint.info(to: infoRequest)
         let completedInfoData = try XCTUnwrap(try object(completedInfo)["data"] as? [String: Any])
         XCTAssertTrue((completedInfoData["jobs"] as? [Any])?.isEmpty == true)
-        let event = try XCTUnwrap(try JSONSerialization.jsonObject(with: SupervisorJobEndpoint.event(for: completed)) as? [String: Any])
+        let event = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: SupervisorJobEndpoint.event(for: completed)) as? [String: Any])
         let outer = try XCTUnwrap(event["data"] as? [String: Any])
         XCTAssertEqual(outer["event"] as? String, "job")
         let eventData = try XCTUnwrap(outer["data"] as? [String: Any])
@@ -46,24 +49,29 @@ final class SupervisorJobEndpointTests: XCTestCase {
 
     func testRejectsMalformedIdentifiersAndUnknownJobs() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let endpoint = SupervisorJobEndpoint(jobs: try SupervisorJobs(directory: directory))
-        for path in ["/jobs/../x", "/jobs/123456789012345678901234567890ab?x=1",
-                     "/jobs/123456789012345678901234567890AB",
-                     "/jobs/123456789012345678901234567890ab"] {
-            let response = await endpoint.response(to: SupervisorHTTPRequest(
-                method: "GET", target: path, range: nil, body: Data()
-            ))
+        for path in [
+            "/jobs/../x", "/jobs/123456789012345678901234567890ab?x=1",
+            "/jobs/123456789012345678901234567890AB",
+            "/jobs/123456789012345678901234567890ab",
+        ] {
+            let response = await endpoint.response(
+                to: SupervisorHTTPRequest(
+                    method: "GET", target: path, range: nil, body: Data()
+                ))
             XCTAssertEqual(response.status, 404)
         }
     }
 
     func testExposesAllJobKindsAndKeepsRestoreRunningUntilFinalized() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let endpoint = SupervisorJobEndpoint(jobs: jobs)
@@ -71,11 +79,13 @@ final class SupervisorJobEndpointTests: XCTestCase {
         for kind in [SupervisorJob.Kind.importBackup, .deleteBackup] {
             let job = try await jobs.start(kind)
             let runningInfo = await endpoint.info(to: infoRequest)
-            let runningJobs = try XCTUnwrap((try object(runningInfo)["data"] as? [String: Any])?["jobs"] as? [[String: Any]])
+            let runningJobs = try XCTUnwrap(
+                (try object(runningInfo)["data"] as? [String: Any])?["jobs"] as? [[String: Any]])
             XCTAssertEqual(runningJobs.first?["uuid"] as? String, job.hexID)
             XCTAssertEqual(runningJobs.first?["done"] as? Bool, false)
 
-            let lookupRequest = SupervisorHTTPRequest(method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data())
+            let lookupRequest = SupervisorHTTPRequest(
+                method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data())
             let runningLookup = await endpoint.response(to: lookupRequest)
             XCTAssertEqual(runningLookup.status, 200)
             let runningData = try XCTUnwrap(try object(runningLookup)["data"] as? [String: Any])
@@ -104,8 +114,9 @@ final class SupervisorJobEndpointTests: XCTestCase {
 
     func testJobOptionsPersistenceAndReset() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
 
         do {
@@ -113,24 +124,27 @@ final class SupervisorJobEndpointTests: XCTestCase {
             let endpoint = SupervisorJobEndpoint(jobs: jobs)
 
             // Reject invalid condition
-            let invalid = await endpoint.options(to: .init(
-                method: "POST", target: "/jobs/options", range: nil,
-                body: Data(#"{"ignore_conditions":["not_a_condition"]}"#.utf8)
-            ))
+            let invalid = await endpoint.options(
+                to: .init(
+                    method: "POST", target: "/jobs/options", range: nil,
+                    body: Data(#"{"ignore_conditions":["not_a_condition"]}"#.utf8)
+                ))
             XCTAssertEqual(invalid.status, 400)
 
             // Reject unknown key
-            let unknownKey = await endpoint.options(to: .init(
-                method: "POST", target: "/jobs/options", range: nil,
-                body: Data(#"{"unknown":true}"#.utf8)
-            ))
+            let unknownKey = await endpoint.options(
+                to: .init(
+                    method: "POST", target: "/jobs/options", range: nil,
+                    body: Data(#"{"unknown":true}"#.utf8)
+                ))
             XCTAssertEqual(unknownKey.status, 400)
 
             // Set valid conditions (with duplicate deduplicated)
-            let updated = await endpoint.options(to: .init(
-                method: "POST", target: "/jobs/options", range: nil,
-                body: Data(#"{"ignore_conditions":["healthy","free_space","healthy"]}"#.utf8)
-            ))
+            let updated = await endpoint.options(
+                to: .init(
+                    method: "POST", target: "/jobs/options", range: nil,
+                    body: Data(#"{"ignore_conditions":["healthy","free_space","healthy"]}"#.utf8)
+                ))
             XCTAssertEqual(updated.status, 200)
 
             let info = await endpoint.info(to: .init(method: "GET", target: "/jobs/info", range: nil, body: Data()))
@@ -141,14 +155,16 @@ final class SupervisorJobEndpointTests: XCTestCase {
         // Reopen and verify persistence, then reset
         let reopened = try SupervisorJobs(directory: directory)
         let endpoint = SupervisorJobEndpoint(jobs: reopened)
-        let infoAfterReopen = await endpoint.info(to: .init(method: "GET", target: "/jobs/info", range: nil, body: Data()))
+        let infoAfterReopen = await endpoint.info(
+            to: .init(method: "GET", target: "/jobs/info", range: nil, body: Data()))
         let dataAfterReopen = try XCTUnwrap(try object(infoAfterReopen)["data"] as? [String: Any])
         XCTAssertEqual(dataAfterReopen["ignore_conditions"] as? [String], ["healthy", "free_space"])
 
         let reset = await endpoint.reset(to: .init(method: "POST", target: "/jobs/reset", range: nil, body: Data()))
         XCTAssertEqual(reset.status, 200)
 
-        let infoAfterReset = await endpoint.info(to: .init(method: "GET", target: "/jobs/info", range: nil, body: Data()))
+        let infoAfterReset = await endpoint.info(
+            to: .init(method: "GET", target: "/jobs/info", range: nil, body: Data()))
         let dataAfterReset = try XCTUnwrap(try object(infoAfterReset)["data"] as? [String: Any])
         XCTAssertEqual(dataAfterReset["ignore_conditions"] as? [String], [])
     }
@@ -159,8 +175,9 @@ final class SupervisorJobEndpointTests: XCTestCase {
         let logsDir = dir.appendingPathComponent("logs", isDirectory: true)
         let backupsDir = dir.appendingPathComponent("backups", isDirectory: true)
         for sub in [jobsDir, logsDir, backupsDir] {
-            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: sub, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
         }
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -173,58 +190,67 @@ final class SupervisorJobEndpointTests: XCTestCase {
 
         // Running job cannot be deleted
         let running = try await jobs.start(.backup)
-        let deleteRunning = await router.response(to: .init(
-            method: "DELETE", target: "/jobs/\(running.hexID)", range: nil, body: Data()
-        ))
+        let deleteRunning = await router.response(
+            to: .init(
+                method: "DELETE", target: "/jobs/\(running.hexID)", range: nil, body: Data()
+            ))
         XCTAssertEqual(deleteRunning.status, 400)
 
         // Completed job can be deleted (and disappears on GET)
         _ = try await jobs.succeed(running.id, reference: "abcd1234")
-        let deleteCompleted = await router.response(to: .init(
-            method: "DELETE", target: "/v2/jobs/\(running.hexID)", range: nil, body: Data()
-        ))
+        let deleteCompleted = await router.response(
+            to: .init(
+                method: "DELETE", target: "/v2/jobs/\(running.hexID)", range: nil, body: Data()
+            ))
         XCTAssertEqual(deleteCompleted.status, 200)
 
-        let fetchDeleted = await router.response(to: .init(
-            method: "GET", target: "/jobs/\(running.hexID)", range: nil, body: Data()
-        ))
+        let fetchDeleted = await router.response(
+            to: .init(
+                method: "GET", target: "/jobs/\(running.hexID)", range: nil, body: Data()
+            ))
         XCTAssertEqual(fetchDeleted.status, 404)
 
         // Deleting unknown job returns 404
-        let deleteMissing = await router.response(to: .init(
-            method: "DELETE", target: "/jobs/\(running.hexID)", range: nil, body: Data()
-        ))
+        let deleteMissing = await router.response(
+            to: .init(
+                method: "DELETE", target: "/jobs/\(running.hexID)", range: nil, body: Data()
+            ))
         XCTAssertEqual(deleteMissing.status, 404)
 
         // Restore held for finalization cannot be deleted
         let restore = try await jobs.start(.restore)
         _ = try await jobs.succeedRestoreForFinalization(restore.id)
-        let deleteHeld = await router.response(to: .init(
-            method: "DELETE", target: "/jobs/\(restore.hexID)", range: nil, body: Data()
-        ))
+        let deleteHeld = await router.response(
+            to: .init(
+                method: "DELETE", target: "/jobs/\(restore.hexID)", range: nil, body: Data()
+            ))
         XCTAssertEqual(deleteHeld.status, 400)
         try await jobs.completeRestoreFinalization(restore.id)
-        let deleteFinalized = await router.response(to: .init(
-            method: "DELETE", target: "/jobs/\(restore.hexID)", range: nil, body: Data()
-        ))
+        let deleteFinalized = await router.response(
+            to: .init(
+                method: "DELETE", target: "/jobs/\(restore.hexID)", range: nil, body: Data()
+            ))
         XCTAssertEqual(deleteFinalized.status, 200)
 
         // V2 options and reset routes
-        let v2Options = await router.response(to: .init(
-            method: "POST", target: "/v2/jobs/options", range: nil,
-            body: Data(#"{"ignore_conditions":["healthy"]}"#.utf8)
-        ))
+        let v2Options = await router.response(
+            to: .init(
+                method: "POST", target: "/v2/jobs/options", range: nil,
+                body: Data(#"{"ignore_conditions":["healthy"]}"#.utf8)
+            ))
         XCTAssertEqual(v2Options.status, 200)
-        let v2Reset = await router.response(to: .init(
-            method: "POST", target: "/v2/jobs/reset", range: nil, body: Data()
-        ))
+        let v2Reset = await router.response(
+            to: .init(
+                method: "POST", target: "/v2/jobs/reset", range: nil, body: Data()
+            ))
         XCTAssertEqual(v2Reset.status, 200)
     }
 
     func testCoreUpdateJobLifecycleAndSerialization() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let jobs = try SupervisorJobs(directory: dir)
@@ -237,9 +263,10 @@ final class SupervisorJobEndpointTests: XCTestCase {
             XCTFail("Expected busy error while coreUpdate is running")
         } catch SupervisorJobError.busy {}
 
-        let runningRes = await endpoint.response(to: .init(
-            method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data()
-        ))
+        let runningRes = await endpoint.response(
+            to: .init(
+                method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data()
+            ))
         let runningData = try XCTUnwrap(try object(runningRes)["data"] as? [String: Any])
         XCTAssertEqual(runningData["name"] as? String, "core_update")
         XCTAssertEqual(runningData["done"] as? Bool, false)
@@ -247,17 +274,19 @@ final class SupervisorJobEndpointTests: XCTestCase {
         XCTAssertTrue(runningData["stage"] is NSNull)
 
         _ = await jobs.updateProgress(job.id, progress: 45, stage: "downloading")
-        let progressRes = await endpoint.response(to: .init(
-            method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data()
-        ))
+        let progressRes = await endpoint.response(
+            to: .init(
+                method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data()
+            ))
         let progressData = try XCTUnwrap(try object(progressRes)["data"] as? [String: Any])
         XCTAssertEqual(progressData["progress"] as? Int, 45)
         XCTAssertEqual(progressData["stage"] as? String, "downloading")
 
         _ = try await jobs.succeed(job.id, reference: "2026.12.4")
-        let doneRes = await endpoint.response(to: .init(
-            method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data()
-        ))
+        let doneRes = await endpoint.response(
+            to: .init(
+                method: "GET", target: "/jobs/\(job.hexID)", range: nil, body: Data()
+            ))
         let doneData = try XCTUnwrap(try object(doneRes)["data"] as? [String: Any])
         XCTAssertEqual(doneData["name"] as? String, "core_update")
         XCTAssertEqual(doneData["done"] as? Bool, true)

@@ -59,13 +59,15 @@ struct SupervisorGuestFence {
     static func currentBoot() throws -> UUID {
         var size = 0
         guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0,
-              size > 1, size <= 128 else {
+            size > 1, size <= 128
+        else {
             throw SupervisorGuestFenceError.bootIdentityUnavailable
         }
         var buffer = [UInt8](repeating: 0, count: size)
         guard sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0,
-              size > 1, size <= buffer.count, buffer[size - 1] == 0,
-              let value = UUID(uuidString: String(decoding: buffer[..<(size - 1)], as: UTF8.self)) else {
+            size > 1, size <= buffer.count, buffer[size - 1] == 0,
+            let value = UUID(uuidString: String(decoding: buffer[..<(size - 1)], as: UTF8.self))
+        else {
             throw SupervisorGuestFenceError.bootIdentityUnavailable
         }
         return value

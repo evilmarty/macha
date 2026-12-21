@@ -283,8 +283,9 @@ final class BluetoothProxyService: @unchecked Sendable {
         scanner.disconnectAll()
         scanner.stopScanning()
 
-        let (group, serverChannel, clients, flushTask, keepaliveTask) = state.withLock { locked
-            -> (MultiThreadedEventLoopGroup?, Channel?, [Channel], Task<Void, Never>?, Task<Void, Never>?) in
+        let (group, serverChannel, clients, flushTask, keepaliveTask) = state.withLock {
+            locked
+                -> (MultiThreadedEventLoopGroup?, Channel?, [Channel], Task<Void, Never>?, Task<Void, Never>?) in
             locked.stopped = true
             let result = (
                 locked.group,
@@ -334,7 +335,7 @@ final class BluetoothProxyService: @unchecked Sendable {
                 "mac": identity.compactMAC,
                 "platform": "macOS",
                 "board": "mac",
-                "network": "ethernet"
+                "network": "ethernet",
             ]
         )
     }
@@ -391,8 +392,9 @@ final class BluetoothProxyService: @unchecked Sendable {
         let scannerState = scanner.currentState
         let scannerMode = scanner.currentMode
 
-        let outcome = state.withLock { locked
-            -> (actions: [ESPHomeSessionAction], startScan: Bool, stopScan: Bool, failed: Bool) in
+        let outcome = state.withLock {
+            locked
+                -> (actions: [ESPHomeSessionAction], startScan: Bool, stopScan: Bool, failed: Bool) in
             guard let client = locked.clients[id] else {
                 return ([], false, false, false)
             }

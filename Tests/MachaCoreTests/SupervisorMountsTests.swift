@@ -1,6 +1,7 @@
 import Foundation
-import os
 import XCTest
+import os
+
 @testable import MachaCore
 
 final class SupervisorMountsTests: XCTestCase {
@@ -75,16 +76,16 @@ final class SupervisorMountsTests: XCTestCase {
 
         // POST /mounts (CIFS backup mount with password)
         let cifsBody = """
-        {
-            "name": "nas_backup",
-            "type": "cifs",
-            "usage": "backup",
-            "server": "192.168.1.50",
-            "share": "ha_backups",
-            "username": "ha",
-            "password": "super-secret-password"
-        }
-        """
+            {
+                "name": "nas_backup",
+                "type": "cifs",
+                "usage": "backup",
+                "server": "192.168.1.50",
+                "share": "ha_backups",
+                "username": "ha",
+                "password": "super-secret-password"
+            }
+            """
         let createCifs = await endpoint.response(to: request("POST", "/mounts", body: cifsBody))
         XCTAssertEqual(createCifs.status, 200)
         XCTAssertEqual(driver.mountCalls(), ["nas_backup"])
@@ -95,14 +96,14 @@ final class SupervisorMountsTests: XCTestCase {
 
         // POST /mounts (NFS media mount)
         let nfsBody = """
-        {
-            "name": "media_nfs",
-            "type": "nfs",
-            "usage": "media",
-            "server": "nas.local",
-            "path": "/export/media"
-        }
-        """
+            {
+                "name": "media_nfs",
+                "type": "nfs",
+                "usage": "media",
+                "server": "nas.local",
+                "path": "/export/media"
+            }
+            """
         let createNfs = await endpoint.response(to: request("POST", "/mounts", body: nfsBody))
         XCTAssertEqual(createNfs.status, 200)
 
@@ -136,13 +137,13 @@ final class SupervisorMountsTests: XCTestCase {
 
         // PUT /mounts/nas_backup updates server & remounts
         let updateBody = """
-        {
-            "type": "cifs",
-            "usage": "backup",
-            "server": "192.168.1.51",
-            "share": "ha_backups"
-        }
-        """
+            {
+                "type": "cifs",
+                "usage": "backup",
+                "server": "192.168.1.51",
+                "share": "ha_backups"
+            }
+            """
         let update = await endpoint.response(to: request("PUT", "/mounts/nas_backup", body: updateBody))
         XCTAssertEqual(update.status, 200)
         XCTAssertEqual(driver.unmountCalls().last, "nas_backup")
@@ -197,7 +198,7 @@ final class SupervisorMountsTests: XCTestCase {
             // Unknown type
             #"{"name":"ok_name","type":"smb","usage":"backup","server":"nas","share":"s"}"#,
             // Unknown usage
-            #"{"name":"ok_name","type":"cifs","usage":"other","server":"nas","share":"s"}"#
+            #"{"name":"ok_name","type":"cifs","usage":"other","server":"nas","share":"s"}"#,
         ] {
             let response = await endpoint.response(to: request("POST", "/mounts", body: invalidBody))
             XCTAssertEqual(response.status, 400, "Expected 400 for \(invalidBody)")
@@ -216,9 +217,12 @@ final class SupervisorMountsTests: XCTestCase {
 
         let driver = MockMountDriver()
         let mounts = try SupervisorMountsEndpoint(directory: dir, driver: driver)
-        let createResp = await mounts.response(to: request("POST", "/mounts", body: """
-        {"name":"nas_backup","type":"cifs","usage":"backup","server":"nas.local","share":"backups"}
-        """))
+        let createResp = await mounts.response(
+            to: request(
+                "POST", "/mounts",
+                body: """
+                    {"name":"nas_backup","type":"cifs","usage":"backup","server":"nas.local","share":"backups"}
+                    """))
         XCTAssertEqual(createResp.status, 200)
 
         let storage = try SupervisorBackupStorage(directory: backupsDir)
@@ -227,7 +231,8 @@ final class SupervisorMountsTests: XCTestCase {
         // Default backup location is .local until default_backup_mount is set
         let beforeDefault = await storage.defaultBackupLocation()
         XCTAssertEqual(beforeDefault, .local)
-        _ = await mounts.response(to: request("POST", "/mounts/options", body: #"{"default_backup_mount":"nas_backup"}"#))
+        _ = await mounts.response(
+            to: request("POST", "/mounts/options", body: #"{"default_backup_mount":"nas_backup"}"#))
         let afterDefault = await storage.defaultBackupLocation()
         XCTAssertEqual(afterDefault, .mount("nas_backup"))
 
@@ -331,17 +336,19 @@ final class SupervisorMountsTests: XCTestCase {
         let makeDisks: @Sendable (Bool) -> [HostDisk] = { includeRW in
             var disks: [HostDisk] = []
             if includeRW {
-                disks.append(HostDisk(
-                    name: "SanDisk Extreme SSD", vendor: "SanDisk", model: "Extreme SSD",
-                    serial: "123", size: 5_000_000_000_000, id: "disk4", devPath: "/dev/disk4",
-                    connectionBus: "usb", removable: true, ejectable: true, partitions: [rwPartition]
-                ))
+                disks.append(
+                    HostDisk(
+                        name: "SanDisk Extreme SSD", vendor: "SanDisk", model: "Extreme SSD",
+                        serial: "123", size: 5_000_000_000_000, id: "disk4", devPath: "/dev/disk4",
+                        connectionBus: "usb", removable: true, ejectable: true, partitions: [rwPartition]
+                    ))
             }
-            disks.append(HostDisk(
-                name: "SD Card", vendor: "Apple", model: "SD Card",
-                serial: "456", size: 1_000_000_000_000, id: "disk5", devPath: "/dev/disk5",
-                connectionBus: "sdio", removable: true, ejectable: true, partitions: [roPartition]
-            ))
+            disks.append(
+                HostDisk(
+                    name: "SD Card", vendor: "Apple", model: "SD Card",
+                    serial: "456", size: 1_000_000_000_000, id: "disk5", devPath: "/dev/disk5",
+                    connectionBus: "sdio", removable: true, ejectable: true, partitions: [roPartition]
+                ))
             return disks
         }
 
@@ -354,9 +361,12 @@ final class SupervisorMountsTests: XCTestCase {
         )
 
         // Create disk mount by device
-        let createBackup = await endpoint.response(to: request("POST", "/mounts", body: """
-        {"name":"EXTERNAL","type":"disk","usage":"backup","device":"/dev/disk4s1"}
-        """))
+        let createBackup = await endpoint.response(
+            to: request(
+                "POST", "/mounts",
+                body: """
+                    {"name":"EXTERNAL","type":"disk","usage":"backup","device":"/dev/disk4s1"}
+                    """))
         XCTAssertEqual(createBackup.status, 200)
         XCTAssertTrue(driver.mountCalls().isEmpty, "Disk mounts must not invoke network mount driver")
 
@@ -365,26 +375,38 @@ final class SupervisorMountsTests: XCTestCase {
         XCTAssertEqual(claimed, ["fad7dcfe-2082-4326-855c-2807358b90d4"])
 
         // Duplicate UUID rejected with 409
-        let dupUUID = await endpoint.response(to: request("POST", "/mounts", body: """
-        {"name":"EXTERNAL_2","type":"disk","usage":"media","uuid":"FAD7DCFE-2082-4326-855C-2807358B90D4"}
-        """))
+        let dupUUID = await endpoint.response(
+            to: request(
+                "POST", "/mounts",
+                body: """
+                    {"name":"EXTERNAL_2","type":"disk","usage":"media","uuid":"FAD7DCFE-2082-4326-855C-2807358B90D4"}
+                    """))
         XCTAssertEqual(dupUUID.status, 409)
 
         // Mismatched device + uuid rejected with 400
-        let mismatch = await endpoint.response(to: request("POST", "/mounts", body: """
-        {"name":"MISMATCH","type":"disk","usage":"media","device":"/dev/disk4s1","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
-        """))
+        let mismatch = await endpoint.response(
+            to: request(
+                "POST", "/mounts",
+                body: """
+                    {"name":"MISMATCH","type":"disk","usage":"media","device":"/dev/disk4s1","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
+                    """))
         XCTAssertEqual(mismatch.status, 400)
 
         // Read-only disk rejected for backup usage, accepted for media (forced read_only: true)
-        let roBackup = await endpoint.response(to: request("POST", "/mounts", body: """
-        {"name":"RO_BACKUP","type":"disk","usage":"backup","device":"/dev/disk5s1"}
-        """))
+        let roBackup = await endpoint.response(
+            to: request(
+                "POST", "/mounts",
+                body: """
+                    {"name":"RO_BACKUP","type":"disk","usage":"backup","device":"/dev/disk5s1"}
+                    """))
         XCTAssertEqual(roBackup.status, 400)
 
-        let roMedia = await endpoint.response(to: request("POST", "/mounts", body: """
-        {"name":"RO_MEDIA","type":"disk","usage":"media","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
-        """))
+        let roMedia = await endpoint.response(
+            to: request(
+                "POST", "/mounts",
+                body: """
+                    {"name":"RO_MEDIA","type":"disk","usage":"media","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
+                    """))
         XCTAssertEqual(roMedia.status, 200)
 
         // GET /mounts reports uuid, filesystem, user_path, read_only, and active state
@@ -429,9 +451,12 @@ final class SupervisorMountsTests: XCTestCase {
         XCTAssertEqual(reloadOK.status, 200)
 
         // PUT updates usage from backup to share, preserving UUID and updating user_path
-        let putShare = await endpoint.response(to: request("PUT", "/mounts/EXTERNAL", body: """
-        {"name":"EXTERNAL","type":"disk","usage":"share","uuid":"fad7dcfe-2082-4326-855c-2807358b90d4","read_only":true}
-        """))
+        let putShare = await endpoint.response(
+            to: request(
+                "PUT", "/mounts/EXTERNAL",
+                body: """
+                    {"name":"EXTERNAL","type":"disk","usage":"share","uuid":"fad7dcfe-2082-4326-855c-2807358b90d4","read_only":true}
+                    """))
         XCTAssertEqual(putShare.status, 200)
         let afterPut = try parseData(await endpoint.response(to: request("GET", "/mounts")))
         let afterPutMounts = try XCTUnwrap(afterPut["mounts"] as? [[String: Any]])
@@ -480,15 +505,18 @@ final class SupervisorMountsTests: XCTestCase {
             filesystem: "apfs", size: 1000, readOnly: false, mountable: true, mountURL: backupVol
         )
         let connectedDisks = OSAllocatedUnfairLock<[HostDisk]>(initialState: [
-            HostDisk(name: "Media", vendor: "Test", model: "M", serial: "1", size: 1000,
-                     id: "disk4", devPath: "/dev/disk4", connectionBus: "usb",
-                     removable: true, ejectable: true, partitions: [mediaPartition]),
-            HostDisk(name: "Share", vendor: "Test", model: "S", serial: "2", size: 1000,
-                     id: "disk5", devPath: "/dev/disk5", connectionBus: "usb",
-                     removable: true, ejectable: true, partitions: [sharePartition]),
-            HostDisk(name: "Backup", vendor: "Test", model: "B", serial: "3", size: 1000,
-                     id: "disk6", devPath: "/dev/disk6", connectionBus: "usb",
-                     removable: true, ejectable: true, partitions: [backupPartition])
+            HostDisk(
+                name: "Media", vendor: "Test", model: "M", serial: "1", size: 1000,
+                id: "disk4", devPath: "/dev/disk4", connectionBus: "usb",
+                removable: true, ejectable: true, partitions: [mediaPartition]),
+            HostDisk(
+                name: "Share", vendor: "Test", model: "S", serial: "2", size: 1000,
+                id: "disk5", devPath: "/dev/disk5", connectionBus: "usb",
+                removable: true, ejectable: true, partitions: [sharePartition]),
+            HostDisk(
+                name: "Backup", vendor: "Test", model: "B", serial: "3", size: 1000,
+                id: "disk6", devPath: "/dev/disk6", connectionBus: "usb",
+                removable: true, ejectable: true, partitions: [backupPartition]),
         ])
         let notifications = OSAllocatedUnfairLock<[Set<SupervisorMount.Usage>]>(initialState: [])
 
@@ -502,34 +530,41 @@ final class SupervisorMountsTests: XCTestCase {
         )
 
         // Backup mount does not trigger shared mount notifications
-        let backupRes = await endpoint.response(to: request(
-            "POST", "/mounts",
-            body: #"{"name":"BACKUP_EXT","type":"disk","usage":"backup","device":"/dev/disk6s1"}"#
-        ))
+        let backupRes = await endpoint.response(
+            to: request(
+                "POST", "/mounts",
+                body: #"{"name":"BACKUP_EXT","type":"disk","usage":"backup","device":"/dev/disk6s1"}"#
+            ))
         XCTAssertEqual(backupRes.status, 200)
         XCTAssertTrue(notifications.withLock { $0 }.isEmpty)
 
         // Media & share mounts trigger notifications and appear in activeSharedMounts
-        let mediaRes = await endpoint.response(to: request(
-            "POST", "/mounts",
-            body: #"{"name":"MEDIA_EXT","type":"disk","usage":"media","device":"/dev/disk4s1"}"#
-        ))
+        let mediaRes = await endpoint.response(
+            to: request(
+                "POST", "/mounts",
+                body: #"{"name":"MEDIA_EXT","type":"disk","usage":"media","device":"/dev/disk4s1"}"#
+            ))
         XCTAssertEqual(mediaRes.status, 200)
-        let shareRes = await endpoint.response(to: request(
-            "POST", "/mounts",
-            body: #"{"name":"SHARE_EXT","type":"disk","usage":"share","device":"/dev/disk5s1"}"#
-        ))
+        let shareRes = await endpoint.response(
+            to: request(
+                "POST", "/mounts",
+                body: #"{"name":"SHARE_EXT","type":"disk","usage":"share","device":"/dev/disk5s1"}"#
+            ))
         XCTAssertEqual(shareRes.status, 200)
         XCTAssertEqual(notifications.withLock { $0 }, [[.media], [.share]])
 
         let activeMedia = await endpoint.activeSharedMounts(for: .media)
-        XCTAssertEqual(activeMedia, [
-            .init(name: "MEDIA_EXT", usage: .media, url: mediaVol, readOnly: false)
-        ])
+        XCTAssertEqual(
+            activeMedia,
+            [
+                .init(name: "MEDIA_EXT", usage: .media, url: mediaVol, readOnly: false)
+            ])
         let activeShare = await endpoint.activeSharedMounts(for: .share)
-        XCTAssertEqual(activeShare, [
-            .init(name: "SHARE_EXT", usage: .share, url: shareVol, readOnly: true)
-        ])
+        XCTAssertEqual(
+            activeShare,
+            [
+                .init(name: "SHARE_EXT", usage: .share, url: shareVol, readOnly: true)
+            ])
 
         // Disconnecting the media disk skips it from activeSharedMounts
         connectedDisks.withLock { $0 = [] }
@@ -579,10 +614,11 @@ final class SupervisorMountsTests: XCTestCase {
         let listWithEmptyJSON = await endpoint.response(to: request("GET", "/mounts", body: "{}"))
         XCTAssertEqual(listWithEmptyJSON.status, 200)
 
-        let create = await endpoint.response(to: request(
-            "POST", "/mounts",
-            body: #"{"name":"DRIVE","type":"disk","usage":"media","device":"/dev/disk4s1"}"#
-        ))
+        let create = await endpoint.response(
+            to: request(
+                "POST", "/mounts",
+                body: #"{"name":"DRIVE","type":"disk","usage":"media","device":"/dev/disk4s1"}"#
+            ))
         XCTAssertEqual(create.status, 200)
 
         let reloadWithEmptyJSON = await endpoint.response(to: request("POST", "/mounts/DRIVE/reload", body: "{}"))
@@ -606,8 +642,10 @@ final class SupervisorMountsTests: XCTestCase {
         )
         let logsDir = dir.appendingPathComponent("logs", isDirectory: true)
         let jobsDir = dir.appendingPathComponent("jobs", isDirectory: true)
-        try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: jobsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: logsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let log = try SupervisorLog(directory: logsDir, maxBytes: 1024, generations: 1)
         let jobs = try SupervisorJobs(directory: jobsDir)
         let storage = try SupervisorBackupStorage(directory: backupsDir)

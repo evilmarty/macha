@@ -3,7 +3,7 @@ import Foundation
 extension SupervisorAppsEndpoint {
     private static let sensitivePrivileges: Set<String> = [
         "BPF", "CHECKPOINT_RESTORE", "DAC_READ_SEARCH", "NET_ADMIN", "NET_RAW",
-        "PERFMON", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_RAWIO"
+        "PERFMON", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_RAWIO",
     ]
 
     static func securityRating(
@@ -80,8 +80,10 @@ extension SupervisorAppsEndpoint {
         }
     }
 
-    static func storeModel(_ app: App, record: SupervisorAppRecord?,
-                                   version: SupervisorAPIVersion = .v1) -> [String: Any] {
+    static func storeModel(
+        _ app: App, record: SupervisorAppRecord?,
+        version: SupervisorAPIVersion = .v1
+    ) -> [String: Any] {
         var value = app.storeModel
         if let record {
             value["installed"] = true
@@ -109,26 +111,31 @@ extension SupervisorAppsEndpoint {
             "watchdog": record.watchdog,
             "ingress_panel": record.ingress?.panel ?? false,
             "protected": record.protected,
-            "auto_update": record.autoUpdate
+            "auto_update": record.autoUpdate,
         ]
     }
 
-    static func installedModel(_ record: SupervisorAppRecord, app: App?,
-                                       version: SupervisorAPIVersion = .v1) -> [String: Any] {
-        var value = app.map { storeModel($0, record: record, version: version) } ?? [
-            "slug": record.slug, "name": record.slug, "description": "",
-            "version": record.version, "version_latest": record.version,
-            "installed": true, "update_available": false, "available": false,
-            "repository": "", "stage": "stable", "detached": true,
-            "icon": false, "logo": false
-        ]
+    static func installedModel(
+        _ record: SupervisorAppRecord, app: App?,
+        version: SupervisorAPIVersion = .v1
+    ) -> [String: Any] {
+        var value =
+            app.map { storeModel($0, record: record, version: version) } ?? [
+                "slug": record.slug, "name": record.slug, "description": "",
+                "version": record.version, "version_latest": record.version,
+                "installed": true, "update_available": false, "available": false,
+                "repository": "", "stage": "stable", "detached": true,
+                "icon": false, "logo": false,
+            ]
         value["state"] = state(record)
         value["detached"] = app == nil
         return value
     }
 
-    func installedDetails(_ record: SupervisorAppRecord, app: App?,
-                                  version: SupervisorAPIVersion = .v1) async throws -> [String: Any] {
+    func installedDetails(
+        _ record: SupervisorAppRecord, app: App?,
+        version: SupervisorAPIVersion = .v1
+    ) async throws -> [String: Any] {
         var value: [String: Any]
         if let app {
             value = app.uninstalledDetails
@@ -182,8 +189,10 @@ extension SupervisorAppsEndpoint {
         value["system_managed_config_entry"] = record.systemManagedConfigEntry ?? NSNull()
         value["machine"] = app?.config["machine"] as? [String] ?? []
         value["network_description"] = app?.config["ports_description"] as? [String: String] ?? [:]
-        for key in ["host_ipc", "host_uts", "host_dbus", "gpio", "usb",
-                    "kernel_modules", "devicetree", "udev", "video"] {
+        for key in [
+            "host_ipc", "host_uts", "host_dbus", "gpio", "usb",
+            "kernel_modules", "devicetree", "udev", "video",
+        ] {
             value[key] = app?.config[key] as? Bool ?? false
         }
         value["audio"] = (app?.config["audio"] as? Bool) ?? record.usesAudio
@@ -202,7 +211,8 @@ extension SupervisorAppsEndpoint {
         value["ingress_port"] = NSNull()
         value["ingress_panel"] = record.ingress?.panel ?? false
         if let ingressInfo = record.ingress, let ingress,
-           let endpoints = try? await ingress.endpoints(for: record) {
+            let endpoints = try? await ingress.endpoints(for: record)
+        {
             value["ingress_entry"] = endpoints.entry
             value["ingress_url"] = endpoints.url
             value["ingress_port"] = ingressInfo.port
@@ -244,10 +254,10 @@ extension SupervisorAppsEndpoint {
         return value
     }
 
-
     private func textFile(_ url: URL, missing: String) -> SupervisorHTTPResponse {
         guard let data = try? Self.readFile(url, limit: 1_048_576),
-              let value = String(data: data, encoding: .utf8) else {
+            let value = String(data: data, encoding: .utf8)
+        else {
             return SupervisorHTTPResponse(status: 200, contentType: "text/plain", body: Data(missing.utf8))
         }
         return SupervisorHTTPResponse(status: 200, contentType: "text/plain", body: Data(value.utf8))
@@ -257,20 +267,23 @@ extension SupervisorAppsEndpoint {
         switch resource {
         case "icon", "logo":
             guard let image = app?.file(resource + ".png"),
-                  let data = try? Self.readFile(image, limit: 10 * 1024 * 1024) else {
+                let data = try? Self.readFile(image, limit: 10 * 1024 * 1024)
+            else {
                 return .error(404, "App image not found")
             }
             return SupervisorHTTPResponse(status: 200, contentType: "image/png", body: data)
         case "documentation":
             guard let app else {
-                return SupervisorHTTPResponse(status: 200, contentType: "text/plain",
-                                              body: Data("No documentation available.".utf8))
+                return SupervisorHTTPResponse(
+                    status: 200, contentType: "text/plain",
+                    body: Data("No documentation available.".utf8))
             }
             return textFile(app.root.appendingPathComponent("DOCS.md"), missing: "No documentation available.")
         case "changelog":
             guard let app else {
-                return SupervisorHTTPResponse(status: 200, contentType: "text/plain",
-                                              body: Data("No changelog available.".utf8))
+                return SupervisorHTTPResponse(
+                    status: 200, contentType: "text/plain",
+                    body: Data("No changelog available.".utf8))
             }
             return textFile(app.root.appendingPathComponent("CHANGELOG.md"), missing: "No changelog available.")
         default:
@@ -279,19 +292,21 @@ extension SupervisorAppsEndpoint {
     }
 
     func json(_ value: [String: Any]) throws -> SupervisorHTTPResponse {
-        SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                               body: try JSONSerialization.data(withJSONObject: value))
+        SupervisorHTTPResponse(
+            status: 200, contentType: "application/json",
+            body: try JSONSerialization.data(withJSONObject: value))
     }
 
     func validRead(_ request: SupervisorHTTPRequest) -> Bool {
         let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
-        return request.method == "GET" && request.range == nil &&
-            (request.body.isEmpty || emptyObject) && request.upload == nil
+        return request.method == "GET" && request.range == nil && (request.body.isEmpty || emptyObject)
+            && request.upload == nil
     }
 
     func validEmptyPost(_ request: SupervisorHTTPRequest) -> Bool {
-        request.method == "POST" && request.range == nil && request.upload == nil &&
-            (request.body.isEmpty || (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true)
+        request.method == "POST" && request.range == nil && request.upload == nil
+            && (request.body.isEmpty
+                || (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true)
     }
 
     func validPost(_ request: SupervisorHTTPRequest) -> Bool {
@@ -299,13 +314,14 @@ extension SupervisorAppsEndpoint {
     }
 
     static func validSlug(_ slug: String) -> Bool {
-        !slug.isEmpty && slug.utf8.count <= 64 &&
-            slug.utf8.allSatisfy { (48...57).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 || $0 == 46 }
+        !slug.isEmpty && slug.utf8.count <= 64
+            && slug.utf8.allSatisfy {
+                (48...57).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 || $0 == 46
+            }
     }
 
     static func validRepositorySlug(_ slug: String) -> Bool {
-        slug.utf8.count == 8 &&
-            slug.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        slug.utf8.count == 8 && slug.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
     static func regularFile(_ url: URL) -> Bool {
@@ -317,8 +333,9 @@ extension SupervisorAppsEndpoint {
 
     static func readFile(_ url: URL, limit: Int) throws -> Data {
         guard regularFile(url),
-              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = (attributes[.size] as? NSNumber)?.intValue, size <= limit else {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+            let size = (attributes[.size] as? NSNumber)?.intValue, size <= limit
+        else {
             throw SupervisorAppsError.invalidRepositoryData
         }
         return try Data(contentsOf: url)
@@ -326,7 +343,7 @@ extension SupervisorAppsEndpoint {
 
     func validDelete(_ request: SupervisorHTTPRequest) -> Bool {
         let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
-        return request.method == "DELETE" && request.range == nil &&
-            (request.body.isEmpty || emptyObject) && request.upload == nil
+        return request.method == "DELETE" && request.range == nil && (request.body.isEmpty || emptyObject)
+            && request.upload == nil
     }
 }

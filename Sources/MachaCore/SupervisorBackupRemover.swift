@@ -23,9 +23,11 @@ struct SupervisorBackupRemover: Sendable {
                 do {
                     try await jobs.requireRecovery(job.id)
                 } catch {
-                    UnifiedLogging.supervisor.error("unable to mark backup deletion \(job.id.uuidString, privacy: .public) for recovery")
+                    UnifiedLogging.supervisor.error(
+                        "unable to mark backup deletion \(job.id.uuidString, privacy: .public) for recovery")
                 }
-                UnifiedLogging.supervisor.error("backup deletion \(job.id.uuidString, privacy: .public) requires manual attention")
+                UnifiedLogging.supervisor.error(
+                    "backup deletion \(job.id.uuidString, privacy: .public) requires manual attention")
                 throw SupervisorJobError.recoveryRequired
             }
             throw original

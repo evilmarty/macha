@@ -43,8 +43,10 @@ actor SupervisorBackupStorage {
         let metadata: Data?
         let archiveSize: Int64?
 
-        init(job: UUID, slug: String, location: SupervisorBackupLocation,
-             metadata: Data? = nil, archiveSize: Int64? = nil) {
+        init(
+            job: UUID, slug: String, location: SupervisorBackupLocation,
+            metadata: Data? = nil, archiveSize: Int64? = nil
+        ) {
             version = 1
             self.job = job
             self.slug = slug
@@ -96,9 +98,11 @@ actor SupervisorBackupStorage {
             var localInfo = stat()
             var cloudInfo = stat()
             guard fstat(root, &rootInfo) == 0, fstat(work, &workInfo) == 0,
-                  fstat(local, &localInfo) == 0, fstat(cloud, &cloudInfo) == 0 else { throw Self.posixError() }
+                fstat(local, &localInfo) == 0, fstat(cloud, &cloudInfo) == 0
+            else { throw Self.posixError() }
             guard rootInfo.st_dev == workInfo.st_dev, rootInfo.st_dev == localInfo.st_dev,
-                  rootInfo.st_dev == cloudInfo.st_dev else {
+                rootInfo.st_dev == cloudInfo.st_dev
+            else {
                 throw SupervisorBackupStorageError.invalidDirectory
             }
             let loadedOptions = try Self.readOptionsIfPresent(directory: root)
@@ -155,8 +159,9 @@ actor SupervisorBackupStorage {
 
     func defaultBackupLocation() async -> SupervisorBackupLocation {
         guard let mounts,
-              let name = await mounts.currentDefaultBackupMount(),
-              await mounts.backupMountURL(named: name) != nil else {
+            let name = await mounts.currentDefaultBackupMount(),
+            await mounts.backupMountURL(named: name) != nil
+        else {
             return .local
         }
         return .mount(name)
@@ -216,7 +221,8 @@ actor SupervisorBackupStorage {
         var info = stat()
         guard fstat(archive, &info) == 0 else { throw Self.posixError() }
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-              info.st_mode & 0o077 == 0, info.st_nlink == 1, info.st_size > 0 else {
+            info.st_mode & 0o077 == 0, info.st_nlink == 1, info.st_size > 0
+        else {
             throw SupervisorBackupStorageError.invalidArchive
         }
         if case .mount(let mountName) = location {
@@ -232,14 +238,19 @@ actor SupervisorBackupStorage {
             return
         }
         let destination = directory(for: location)
-        guard try !Self.names(in: destination).contains(where: {
-            location == .local ? Self.parsedSlug(from: $0) == slug : $0.hasPrefix("\(slug)-")
-        }) else {
+        guard
+            try !Self.names(in: destination).contains(where: {
+                location == .local ? Self.parsedSlug(from: $0) == slug : $0.hasPrefix("\(slug)-")
+            })
+        else {
             throw POSIXError(.EEXIST)
         }
         guard fcntl(archive, F_FULLFSYNC) == 0 else { throw Self.posixError() }
-        guard renameatx_np(output, "archive.tar", destination,
-                           Self.archiveName(slug: slug, job: job), UInt32(RENAME_EXCL)) == 0 else {
+        guard
+            renameatx_np(
+                output, "archive.tar", destination,
+                Self.archiveName(slug: slug, job: job), UInt32(RENAME_EXCL)) == 0
+        else {
             throw Self.posixError()
         }
         guard fsync(output) == 0, fsync(destination) == 0 else {
@@ -279,7 +290,8 @@ actor SupervisorBackupStorage {
         var info = stat()
         guard fstat(archive, &info) == 0 else { throw Self.posixError() }
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-              info.st_mode & 0o077 == 0, info.st_nlink == 1, info.st_size > 0 else {
+            info.st_mode & 0o077 == 0, info.st_nlink == 1, info.st_size > 0
+        else {
             throw SupervisorBackupStorageError.invalidArchive
         }
         var staged = stat()
@@ -322,28 +334,36 @@ actor SupervisorBackupStorage {
     }
 
     // The caller must validate the staged archive before publication.
-    func stageUpload(job: UUID, slug: String, location: SupervisorBackupLocation,
-                     upload: SupervisorUploadFile, maxArchiveBytes: UInt64) async throws {
+    func stageUpload(
+        job: UUID, slug: String, location: SupervisorBackupLocation,
+        upload: SupervisorUploadFile, maxArchiveBytes: UInt64
+    ) async throws {
         let reader = try upload.openForReading()
         defer {
-            do { try reader.close() }
-            catch { UnifiedLogging.supervisor.error("unable to close Supervisor upload reader") }
+            do { try reader.close() } catch {
+                UnifiedLogging.supervisor.error("unable to close Supervisor upload reader")
+            }
         }
         try await stage(job: job, slug: slug, location: location, reader: reader, maxArchiveBytes: maxArchiveBytes)
     }
 
-    func stageStoredArchive(job: UUID, slug: String, location: SupervisorBackupLocation,
-                            maxArchiveBytes: UInt64) async throws {
+    func stageStoredArchive(
+        job: UUID, slug: String, location: SupervisorBackupLocation,
+        maxArchiveBytes: UInt64
+    ) async throws {
         let reader = try await open(slug: slug, location: location)
         defer {
-            do { try reader.close() }
-            catch { UnifiedLogging.supervisor.error("unable to close Supervisor backup reader") }
+            do { try reader.close() } catch {
+                UnifiedLogging.supervisor.error("unable to close Supervisor backup reader")
+            }
         }
         try await stage(job: job, slug: slug, location: location, reader: reader, maxArchiveBytes: maxArchiveBytes)
     }
 
-    func stage(job: UUID, slug: String, location: SupervisorBackupLocation,
-                       reader: FileHandle, maxArchiveBytes: UInt64) async throws {
+    func stage(
+        job: UUID, slug: String, location: SupervisorBackupLocation,
+        reader: FileHandle, maxArchiveBytes: UInt64
+    ) async throws {
         try Self.checkSlug(slug)
         guard maxArchiveBytes > 0 else { throw SupervisorBackupStorageError.invalidArchive }
         guard uploadsInFlight.insert(job).inserted else { throw SupervisorBackupStorageError.inUse }
@@ -371,7 +391,8 @@ actor SupervisorBackupStorage {
                     try chunk.withUnsafeBytes { bytes in
                         var offset = 0
                         while offset < bytes.count {
-                            let count = Darwin.write(file, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                            let count = Darwin.write(
+                                file, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
                             if count < 0 && errno == EINTR { continue }
                             guard count > 0 else { throw count == 0 ? POSIXError(.EIO) : Self.posixError() }
                             offset += count
@@ -385,9 +406,10 @@ actor SupervisorBackupStorage {
                 var opened = stat()
                 var current = stat()
                 guard fstat(file, &opened) == 0,
-                      fstatat(output, "archive.tar", &current, AT_SYMLINK_NOFOLLOW) == 0,
-                      opened.st_dev == current.st_dev, opened.st_ino == current.st_ino,
-                      unlinkat(output, "archive.tar", 0) == 0, fsync(output) == 0 else {
+                    fstatat(output, "archive.tar", &current, AT_SYMLINK_NOFOLLOW) == 0,
+                    opened.st_dev == current.st_dev, opened.st_ino == current.st_ino,
+                    unlinkat(output, "archive.tar", 0) == 0, fsync(output) == 0
+                else {
                     throw SupervisorBackupStorageError.uncertainPublication
                 }
                 throw error
@@ -400,8 +422,10 @@ actor SupervisorBackupStorage {
         }
     }
 
-    func assignUploadSlug(job: UUID, provisional: String, slug: String,
-                          location: SupervisorBackupLocation) throws {
+    func assignUploadSlug(
+        job: UUID, provisional: String, slug: String,
+        location: SupervisorBackupLocation
+    ) throws {
         try Self.checkSlug(provisional)
         try Self.checkSlug(slug)
         guard !uploadsInFlight.contains(job) else { throw SupervisorBackupStorageError.inUse }
@@ -418,9 +442,11 @@ actor SupervisorBackupStorage {
 
     // The inspector checks the archive in an isolated guest; re-sealing here
     // prevents publishing a different file under the inspected metadata.
-    func publishInspected(job: UUID, provisional: String, location: SupervisorBackupLocation,
-                          inspection: SupervisorBackupMetadataInspector.Result,
-                          maxArchiveBytes: UInt64) async throws {
+    func publishInspected(
+        job: UUID, provisional: String, location: SupervisorBackupLocation,
+        inspection: SupervisorBackupMetadataInspector.Result,
+        maxArchiveBytes: UInt64
+    ) async throws {
         try Self.checkSlug(provisional)
         try Self.checkSlug(inspection.metadata.slug)
         guard uploadsInFlight.insert(job).inserted else { throw SupervisorBackupStorageError.inUse }
@@ -449,13 +475,13 @@ actor SupervisorBackupStorage {
                 // This backup has not been published in the other location.
             }
         }
-        let manifest = Manifest(job: job, slug: inspection.metadata.slug, location: location,
-                                metadata: inspection.document, archiveSize: Int64(seal.size))
+        let manifest = Manifest(
+            job: job, slug: inspection.metadata.slug, location: location,
+            metadata: inspection.document, archiveSize: Int64(seal.size))
         try Self.replaceManifest(manifest, directory: workspace)
         uploadsInFlight.remove(job)
         try await publish(job: job, slug: inspection.metadata.slug, location: location)
     }
-
 
     func discardWorkspaceIfPresent(job: UUID) async throws {
         var entry = stat()
@@ -486,7 +512,9 @@ actor SupervisorBackupStorage {
         } else {
             let destination = directory(for: location)
             var published = stat()
-            if fstatat(destination, Self.archiveName(slug: manifest.slug, job: job), &published, AT_SYMLINK_NOFOLLOW) == 0 {
+            if fstatat(destination, Self.archiveName(slug: manifest.slug, job: job), &published, AT_SYMLINK_NOFOLLOW)
+                == 0
+            {
                 throw SupervisorBackupStorageError.uncertainPublication
             }
             guard errno == ENOENT else { throw Self.posixError() }
@@ -505,19 +533,22 @@ actor SupervisorBackupStorage {
             var opened = stat()
             var current = stat()
             guard fstat(file, &opened) == 0,
-                  fstatat(output, "archive.tar", &current, AT_SYMLINK_NOFOLLOW) == 0 else {
+                fstatat(output, "archive.tar", &current, AT_SYMLINK_NOFOLLOW) == 0
+            else {
                 throw Self.posixError()
             }
             guard opened.st_mode & S_IFMT == S_IFREG, opened.st_uid == getuid(),
-                  opened.st_mode & 0o077 == 0, opened.st_nlink == 1,
-                  opened.st_dev == current.st_dev, opened.st_ino == current.st_ino else {
+                opened.st_mode & 0o077 == 0, opened.st_nlink == 1,
+                opened.st_dev == current.st_dev, opened.st_ino == current.st_ino
+            else {
                 throw SupervisorBackupStorageError.invalidArchive
             }
             guard unlinkat(output, "archive.tar", 0) == 0, fsync(output) == 0 else { throw Self.posixError() }
         }
         guard unlinkat(workspace, "output", AT_REMOVEDIR) == 0,
-              unlinkat(workspace, "manifest.plist", 0) == 0, fsync(workspace) == 0,
-              unlinkat(workFD, name, AT_REMOVEDIR) == 0, fsync(workFD) == 0 else {
+            unlinkat(workspace, "manifest.plist", 0) == 0, fsync(workspace) == 0,
+            unlinkat(workFD, name, AT_REMOVEDIR) == 0, fsync(workFD) == 0
+        else {
             throw SupervisorBackupStorageError.uncertainDeletion
         }
     }

@@ -15,7 +15,7 @@ actor SupervisorResolutionEndpoint {
                 "type": type,
                 "context": context,
                 "reference": reference ?? NSNull(),
-                "reference_extra": NSNull()
+                "reference_extra": NSNull(),
             ]
         }
     }
@@ -34,7 +34,7 @@ actor SupervisorResolutionEndpoint {
                 "context": context,
                 "reference": reference ?? NSNull(),
                 "reference_extra": NSNull(),
-                "auto": auto
+                "auto": auto,
             ]
         }
     }
@@ -46,7 +46,7 @@ actor SupervisorResolutionEndpoint {
         var json: [String: Any] {
             [
                 "slug": slug,
-                "enabled": enabled
+                "enabled": enabled,
             ]
         }
     }
@@ -68,15 +68,18 @@ actor SupervisorResolutionEndpoint {
     private var issues: [String: Issue] = [:]
     private var suggestions: [String: Suggestion] = [:]
 
-    init(directory: URL? = nil,
-         isHealthy: @escaping @Sendable () async -> Bool = { true },
-         freeSpaceBytes: @escaping @Sendable () async -> Int64? = {
-             guard let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityKey]),
-                   let available = values.volumeAvailableCapacity else { return nil }
-             return Int64(available)
-         },
-         applySuggestion: (@Sendable (Suggestion) async throws -> Void)? = nil,
-         onIssueEvent: (@Sendable (Data) async -> Void)? = nil) {
+    init(
+        directory: URL? = nil,
+        isHealthy: @escaping @Sendable () async -> Bool = { true },
+        freeSpaceBytes: @escaping @Sendable () async -> Int64? = {
+            guard let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityKey]),
+                let available = values.volumeAvailableCapacity
+            else { return nil }
+            return Int64(available)
+        },
+        applySuggestion: (@Sendable (Suggestion) async throws -> Void)? = nil,
+        onIssueEvent: (@Sendable (Data) async -> Void)? = nil
+    ) {
         self.storageDirectory = directory
         self.isHealthy = isHealthy
         self.freeSpaceBytes = freeSpaceBytes
@@ -92,9 +95,10 @@ actor SupervisorResolutionEndpoint {
 
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil, url.query == nil,
-              url.fragment == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target),
+            url.scheme == nil, url.host == nil, url.query == nil,
+            url.fragment == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid resolution request")
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
@@ -269,8 +273,8 @@ actor SupervisorResolutionEndpoint {
             "operation": "event",
             "data": [
                 "event": event,
-                "data": payload
-            ]
+                "data": payload,
+            ],
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
         await onIssueEvent(data)
@@ -281,13 +285,16 @@ actor SupervisorResolutionEndpoint {
         let sortedIssues = issues.values.sorted { $0.uuid < $1.uuid }.map(\.json)
         let sortedChecks = Self.defaultCheckSlugs.compactMap { checks[$0]?.json }
         let sortedSuggestions = suggestions.values.sorted { $0.uuid < $1.uuid }.map(\.json)
-        return json(["result": "ok", "data": [
-            "unsupported": Self.defaultUnsupported,
-            "unhealthy": healthy ? [String]() : ["supervisor"],
-            "issues": sortedIssues,
-            "checks": sortedChecks,
-            "suggestions": sortedSuggestions
-        ]])
+        return json([
+            "result": "ok",
+            "data": [
+                "unsupported": Self.defaultUnsupported,
+                "unhealthy": healthy ? [String]() : ["supervisor"],
+                "issues": sortedIssues,
+                "checks": sortedChecks,
+                "suggestions": sortedSuggestions,
+            ],
+        ])
     }
 
     private func updateCheckOptions(slug: String, request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
@@ -295,8 +302,9 @@ actor SupervisorResolutionEndpoint {
             return .error(404, "Check not found")
         }
         guard !request.body.isEmpty,
-              let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
-              Set(body.keys).isSubset(of: ["enabled"]) else {
+            let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+            Set(body.keys).isSubset(of: ["enabled"])
+        else {
             return .error(400, "Invalid check options")
         }
         if let rawEnabled = body["enabled"] {
@@ -358,7 +366,9 @@ actor SupervisorResolutionEndpoint {
                 await emitIssueEvent("issue_removed", issue: issue)
             }
         } else {
-            issues = issues.filter { !($0.value.context == suggestion.context && $0.value.reference == suggestion.reference) }
+            issues = issues.filter {
+                !($0.value.context == suggestion.context && $0.value.reference == suggestion.reference)
+            }
         }
         return json(["result": "ok", "data": [:] as [String: Any]])
     }
@@ -436,14 +446,16 @@ actor SupervisorResolutionEndpoint {
         defer { close(fileFD) }
         var fileStat = stat()
         guard fstat(fileFD, &fileStat) == 0, (fileStat.st_mode & S_IFMT) == S_IFREG,
-              fileStat.st_uid == getuid(), fileStat.st_mode & 0o077 == 0 else { return nil }
+            fileStat.st_uid == getuid(), fileStat.st_mode & 0o077 == 0
+        else { return nil }
         let handle = FileHandle(fileDescriptor: fileFD, closeOnDealloc: false)
         return try? handle.readToEnd()
     }
 
     private static func savePrivateFile(_ data: Data, named name: String, in directory: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let dirFD = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard dirFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(dirFD) }

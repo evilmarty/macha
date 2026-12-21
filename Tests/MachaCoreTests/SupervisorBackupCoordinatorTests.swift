@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
@@ -82,24 +83,28 @@ final class SupervisorBackupCoordinatorTests: XCTestCase {
         let jobsDir = directory.appendingPathComponent("jobs")
         let storageDir = directory.appendingPathComponent("backups")
         for path in [jobsDir, storageDir] {
-            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: path, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700])
         }
         let jobs = try SupervisorJobs(directory: jobsDir)
         let storage = try SupervisorBackupStorage(directory: storageDir)
         let coordinator = SupervisorBackupCoordinator(jobs: jobs) { _ in }
-        let job = try await coordinator.startBackup({ job in
-            _ = try await storage.createWorkspace(job: job.id, slug: "12345678")
-            throw Failure.expected
-        }, cleanFailure: { job, error in
-            try await SupervisorBackupCoordinator.cleanFailedBackup(job: job, error: error, storage: storage)
-        })
+        let job = try await coordinator.startBackup(
+            { job in
+                _ = try await storage.createWorkspace(job: job.id, slug: "12345678")
+                throw Failure.expected
+            },
+            cleanFailure: { job, error in
+                try await SupervisorBackupCoordinator.cleanFailedBackup(job: job, error: error, storage: storage)
+            })
         try await waitUntil { try await jobs.get(job.id)?.state == .failed }
         let failed = try await jobs.get(job.id)
         XCTAssertEqual(failed?.error, "Backup creation failed.")
         let another = try await jobs.start(.backup)
         _ = try await jobs.fail(another.id, message: "done")
-        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: storageDir.appendingPathComponent("work").path).isEmpty)
+        XCTAssertTrue(
+            try FileManager.default.contentsOfDirectory(atPath: storageDir.appendingPathComponent("work").path).isEmpty)
     }
 
     func testUncertainHookFailureRetainsWorkspaceForRecovery() async throws {
@@ -108,24 +113,29 @@ final class SupervisorBackupCoordinatorTests: XCTestCase {
         let jobsDir = directory.appendingPathComponent("jobs")
         let storageDir = directory.appendingPathComponent("backups")
         for path in [jobsDir, storageDir] {
-            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: path, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700])
         }
         let jobs = try SupervisorJobs(directory: jobsDir)
         let storage = try SupervisorBackupStorage(directory: storageDir)
         let coordinator = SupervisorBackupCoordinator(jobs: jobs) { _ in
             XCTFail("An uncertain backup sent a completion event")
         }
-        let job = try await coordinator.startBackup({ job in
-            _ = try await storage.createWorkspace(job: job.id, slug: "12345678")
-            throw SupervisorBackupHookFailure(operationError: Failure.expected, cleanupError: nil)
-        }, cleanFailure: { job, error in
-            try await SupervisorBackupCoordinator.cleanFailedBackup(job: job, error: error, storage: storage)
-        })
+        let job = try await coordinator.startBackup(
+            { job in
+                _ = try await storage.createWorkspace(job: job.id, slug: "12345678")
+                throw SupervisorBackupHookFailure(operationError: Failure.expected, cleanupError: nil)
+            },
+            cleanFailure: { job, error in
+                try await SupervisorBackupCoordinator.cleanFailedBackup(job: job, error: error, storage: storage)
+            })
         try await waitUntil { try await jobs.interrupted() != nil }
         let interrupted = try await jobs.interrupted()
         XCTAssertEqual(interrupted?.id, job.id)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storageDir.appendingPathComponent("work").path).count, 1)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: storageDir.appendingPathComponent("work").path).count, 1
+        )
     }
 
     func testUncertainPublicationRetainsWorkspaceForRecovery() async throws {
@@ -134,20 +144,23 @@ final class SupervisorBackupCoordinatorTests: XCTestCase {
         let jobsDir = directory.appendingPathComponent("jobs")
         let storageDir = directory.appendingPathComponent("backups")
         for path in [jobsDir, storageDir] {
-            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: path, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700])
         }
         let jobs = try SupervisorJobs(directory: jobsDir)
         let storage = try SupervisorBackupStorage(directory: storageDir)
         let coordinator = SupervisorBackupCoordinator(jobs: jobs) { _ in
             XCTFail("Uncertain publication sent a completion event")
         }
-        let job = try await coordinator.startBackup({ job in
-            _ = try await storage.createWorkspace(job: job.id, slug: "12345678")
-            throw SupervisorBackupStorageError.uncertainPublication
-        }, cleanFailure: { job, error in
-            try await SupervisorBackupCoordinator.cleanFailedBackup(job: job, error: error, storage: storage)
-        })
+        let job = try await coordinator.startBackup(
+            { job in
+                _ = try await storage.createWorkspace(job: job.id, slug: "12345678")
+                throw SupervisorBackupStorageError.uncertainPublication
+            },
+            cleanFailure: { job, error in
+                try await SupervisorBackupCoordinator.cleanFailedBackup(job: job, error: error, storage: storage)
+            })
         try await waitUntil {
             let interrupted = try await jobs.interrupted()
             let current = try await jobs.get(job.id)
@@ -155,7 +168,9 @@ final class SupervisorBackupCoordinatorTests: XCTestCase {
         }
         let interrupted = try await jobs.interrupted()
         XCTAssertEqual(interrupted?.id, job.id)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storageDir.appendingPathComponent("work").path).count, 1)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: storageDir.appendingPathComponent("work").path).count, 1
+        )
     }
 
     func testRetryDoesNotSendRestoreNotifications() async throws {
@@ -178,8 +193,9 @@ final class SupervisorBackupCoordinatorTests: XCTestCase {
         let jobsDir = directory.appendingPathComponent("jobs")
         let backups = directory.appendingPathComponent("backups")
         for path in [jobsDir, backups] {
-            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: path, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700])
         }
         let jobs = try SupervisorJobs(directory: jobsDir)
         let storage = try SupervisorBackupStorage(directory: backups)
@@ -206,8 +222,9 @@ final class SupervisorBackupCoordinatorTests: XCTestCase {
         let jobsDir = directory.appendingPathComponent("jobs")
         let backups = directory.appendingPathComponent("backups")
         for path in [jobsDir, backups] {
-            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: path, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700])
         }
         let jobs = try SupervisorJobs(directory: jobsDir)
         let storage = try SupervisorBackupStorage(directory: backups)
@@ -229,8 +246,9 @@ final class SupervisorBackupCoordinatorTests: XCTestCase {
 
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return directory
     }
 }

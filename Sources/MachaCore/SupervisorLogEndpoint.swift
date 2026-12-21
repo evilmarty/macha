@@ -4,19 +4,23 @@ struct SupervisorLogEndpoint: Sendable {
     let log: any SupervisorLogSource
     let bootID: @Sendable () -> String
 
-    init(log: any SupervisorLogSource, bootID: @escaping @Sendable () -> String = SupervisorHostEndpoint.currentBootID) {
+    init(log: any SupervisorLogSource, bootID: @escaping @Sendable () -> String = SupervisorHostEndpoint.currentBootID)
+    {
         self.log = log
         self.bootID = bootID
     }
 
-    func response(to request: SupervisorHTTPRequest, logPath: String = "/supervisor/logs",
-                  defaultLines: Int? = 100) -> SupervisorHTTPResponse {
+    func response(
+        to request: SupervisorHTTPRequest, logPath: String = "/supervisor/logs",
+        defaultLines: Int? = 100
+    ) -> SupervisorHTTPResponse {
         guard request.method == "GET" else {
             return .error(405, "Method not allowed")
         }
         guard let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil,
-              url.percentEncodedPath == url.path else {
+            url.scheme == nil, url.host == nil,
+            url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid request target")
         }
         let follow: Bool
@@ -50,8 +54,9 @@ struct SupervisorLogEndpoint: Sendable {
         }
         let items = url.queryItems ?? []
         guard items.allSatisfy({ $0.name == "lines" || $0.name == "no_colors" }),
-              items.filter({ $0.name == "lines" }).count <= 1,
-              items.filter({ $0.name == "no_colors" }).count <= 1 else {
+            items.filter({ $0.name == "lines" }).count <= 1,
+            items.filter({ $0.name == "no_colors" }).count <= 1
+        else {
             return .error(400, "Unsupported log options")
         }
         let stripColors: Bool
@@ -66,25 +71,29 @@ struct SupervisorLogEndpoint: Sendable {
         let linesItem = items.first { $0.name == "lines" }
         let lines = linesItem.map { max(2, Int($0.value ?? "") ?? 100) }
         do {
-            let selection = try log.query(range: linesItem == nil ? request.range : nil,
-                                          lines: lines ?? (request.range == nil ? defaultLines : nil),
-                                          follow: follow)
+            let selection = try log.query(
+                range: linesItem == nil ? request.range : nil,
+                lines: lines ?? (request.range == nil ? defaultLines : nil),
+                follow: follow)
             var headers = ["x-accel-buffering": "no"]
             if let cursor = selection.cursor { headers["x-first-cursor"] = cursor }
             if let stream = selection.stream {
                 let outputStream = stripColors ? Self.stripANSI(stream: stream) : stream
-                return SupervisorHTTPResponse(status: 200, contentType: contentType,
-                                              stream: outputStream, headers: headers)
+                return SupervisorHTTPResponse(
+                    status: 200, contentType: contentType,
+                    stream: outputStream, headers: headers)
             }
             let body = stripColors ? Self.stripANSI(selection.data) : selection.data
-            return SupervisorHTTPResponse(status: 200, contentType: contentType,
-                                          body: body, headers: headers)
+            return SupervisorHTTPResponse(
+                status: 200, contentType: contentType,
+                body: body, headers: headers)
         } catch SupervisorLogError.invalidRange {
             return .error(400, "Invalid log range")
         } catch SupervisorLogError.staleCursor {
             return .error(410, "Log cursor expired")
         } catch {
-            UnifiedLogging.supervisor.error("unable to read logs for \(logPath, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            UnifiedLogging.supervisor.error(
+                "unable to read logs for \(logPath, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return .error(500, "Unable to read logs")
         }
     }
@@ -120,8 +129,10 @@ struct SupervisorLogEndpoint: Sendable {
                 }
             }
             guard validQuality else { continue }
-            ranges.append(MediaRange(type: String(typeParts[0]), subtype: String(typeParts[1]),
-                                     quality: quality, index: index))
+            ranges.append(
+                MediaRange(
+                    type: String(typeParts[0]), subtype: String(typeParts[1]),
+                    quality: quality, index: index))
         }
         guard !ranges.isEmpty else { return nil }
 
@@ -149,16 +160,16 @@ struct SupervisorLogEndpoint: Sendable {
                 } else {
                     continue
                 }
-                if specificity > matchedSpecificity ||
-                    (specificity == matchedSpecificity && range.quality > matchedQuality) {
+                if specificity > matchedSpecificity
+                    || (specificity == matchedSpecificity && range.quality > matchedQuality)
+                {
                     matchedSpecificity = specificity
                     matchedQuality = range.quality
                     matchedOrder = range.index
                 }
             }
             guard matchedSpecificity >= 0, matchedQuality > 0.0 else { continue }
-            if matchedQuality > bestQuality ||
-                (matchedQuality == bestQuality && matchedOrder < bestOrder) {
+            if matchedQuality > bestQuality || (matchedQuality == bestQuality && matchedOrder < bestOrder) {
                 bestType = candidate
                 bestQuality = matchedQuality
                 bestOrder = matchedOrder
@@ -233,7 +244,7 @@ struct SupervisorLogEndpoint: Sendable {
                         output.append(byte)
                     }
                 case .escape:
-                    if byte == 0x5B { // '['
+                    if byte == 0x5B {  // '['
                         state = .csiParams
                         pending.append(byte)
                     } else {

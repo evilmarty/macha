@@ -231,9 +231,8 @@ struct ESPHomeBluetoothGATTCharacteristic: Sendable, Equatable {
     let descriptors: [ESPHomeBluetoothGATTDescriptor]
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.uuid.0 == rhs.uuid.0 && lhs.uuid.1 == rhs.uuid.1 &&
-            lhs.handle == rhs.handle && lhs.properties == rhs.properties &&
-            lhs.descriptors == rhs.descriptors
+        lhs.uuid.0 == rhs.uuid.0 && lhs.uuid.1 == rhs.uuid.1 && lhs.handle == rhs.handle
+            && lhs.properties == rhs.properties && lhs.descriptors == rhs.descriptors
     }
 }
 
@@ -243,8 +242,8 @@ struct ESPHomeBluetoothGATTService: Sendable, Equatable {
     let characteristics: [ESPHomeBluetoothGATTCharacteristic]
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.uuid.0 == rhs.uuid.0 && lhs.uuid.1 == rhs.uuid.1 &&
-            lhs.handle == rhs.handle && lhs.characteristics == rhs.characteristics
+        lhs.uuid.0 == rhs.uuid.0 && lhs.uuid.1 == rhs.uuid.1 && lhs.handle == rhs.handle
+            && lhs.characteristics == rhs.characteristics
     }
 }
 
@@ -395,7 +394,7 @@ struct ESPHomeProxyIdentity: Sendable, Equatable {
         model: String = "Mac",
         manufacturer: String = "Apple",
         featureFlags: ESPHomeBluetoothProxyFeatureFlags = [
-            .passiveScan, .activeConnections, .rawAdvertisements, .stateAndMode
+            .passiveScan, .activeConnections, .rawAdvertisements, .stateAndMode,
         ]
     ) {
         self.name = name
@@ -463,13 +462,17 @@ struct ESPHomeSessionStateMachine: Sendable {
         case .authenticationRequest:
             var writer = ProtoWriter()
             writer.writeBool(field: 1, value: false)
-            return [.send(ESPHomeFrame(messageType: ESPHomeMessageType.authenticationResponse.rawValue,
-                                       payload: writer.data))]
+            return [
+                .send(
+                    ESPHomeFrame(
+                        messageType: ESPHomeMessageType.authenticationResponse.rawValue,
+                        payload: writer.data))
+            ]
 
         case .disconnectRequest:
             return [
                 .send(ESPHomeFrame(messageType: ESPHomeMessageType.disconnectResponse.rawValue, payload: Data())),
-                .close
+                .close,
             ]
 
         case .disconnectResponse:
@@ -485,8 +488,12 @@ struct ESPHomeSessionStateMachine: Sendable {
             return [.send(Self.encodeDeviceInfoResponse(identity: identity))]
 
         case .listEntitiesRequest:
-            return [.send(ESPHomeFrame(messageType: ESPHomeMessageType.listEntitiesDoneResponse.rawValue,
-                                       payload: Data()))]
+            return [
+                .send(
+                    ESPHomeFrame(
+                        messageType: ESPHomeMessageType.listEntitiesDoneResponse.rawValue,
+                        payload: Data()))
+            ]
 
         case .subscribeStatesRequest:
             return []
@@ -505,7 +512,7 @@ struct ESPHomeSessionStateMachine: Sendable {
             wantsRawAdvertisements = (flags & 1) != 0 || flags == 0
             return [
                 .subscribed(raw: wantsRawAdvertisements),
-                .send(Self.encodeScannerStateResponse(state: scannerState, mode: scannerMode))
+                .send(Self.encodeScannerStateResponse(state: scannerState, mode: scannerMode)),
             ]
 
         case .unsubscribeBluetoothLEAdvertisementsRequest:
@@ -633,12 +640,12 @@ struct ESPHomeSessionStateMachine: Sendable {
             return []
 
         case .helloResponse, .authenticationResponse, .deviceInfoResponse,
-             .listEntitiesDoneResponse, .bluetoothLERawAdvertisementsResponse,
-             .bluetoothScannerStateResponse, .bluetoothDeviceConnectionResponse,
-             .bluetoothGATTGetServicesResponse, .bluetoothGATTGetServicesDoneResponse,
-             .bluetoothGATTReadResponse, .bluetoothGATTNotifyDataResponse,
-             .bluetoothConnectionsFreeResponse, .bluetoothGATTErrorResponse,
-             .bluetoothGATTWriteResponse, .bluetoothGATTNotifyResponse:
+            .listEntitiesDoneResponse, .bluetoothLERawAdvertisementsResponse,
+            .bluetoothScannerStateResponse, .bluetoothDeviceConnectionResponse,
+            .bluetoothGATTGetServicesResponse, .bluetoothGATTGetServicesDoneResponse,
+            .bluetoothGATTReadResponse, .bluetoothGATTNotifyDataResponse,
+            .bluetoothConnectionsFreeResponse, .bluetoothGATTErrorResponse,
+            .bluetoothGATTWriteResponse, .bluetoothGATTNotifyResponse:
             return []
         }
     }

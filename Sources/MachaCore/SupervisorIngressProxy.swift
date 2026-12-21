@@ -13,26 +13,29 @@ enum SupervisorIngressProxyError: Error {
 final class SupervisorIngressProxy: Sendable {
     static let hopByHopHeaders: Set<String> = [
         "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-        "te", "trailers", "transfer-encoding", "upgrade"
+        "te", "trailers", "transfer-encoding", "upgrade",
     ]
 
     private static let excludedRequestHeaders: Set<String> = hopByHopHeaders.union([
         "host", "content-length", "content-type", "accept", "range",
         "x-supervisor-token", "x-hassio-key",
         "x-ingress-path", "x-forwarded-prefix",
-        "x-remote-user-id", "x-remote-user-name", "x-remote-user-display-name", "x-remote-user-groups"
+        "x-remote-user-id", "x-remote-user-name", "x-remote-user-display-name", "x-remote-user-groups",
     ])
 
     private static let excludedResponseHeaders: Set<String> = hopByHopHeaders.union([
-        "content-type", "content-length"
+        "content-type", "content-length",
     ])
 
-    func forward(_ request: SupervisorHTTPRequest, address: String, port: UInt16,
-                 path: String, query: String?, token: String,
-                 user: SupervisorIngressUser) async throws -> SupervisorHTTPResponse {
+    func forward(
+        _ request: SupervisorHTTPRequest, address: String, port: UInt16,
+        path: String, query: String?, token: String,
+        user: SupervisorIngressUser
+    ) async throws -> SupervisorHTTPResponse {
         var parsed = in_addr()
         guard inet_pton(AF_INET, address, &parsed) == 1, parsed.s_addr != 0,
-              ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].contains(request.method) else {
+            ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].contains(request.method)
+        else {
             throw SupervisorIngressProxyError.invalidRequest
         }
         let uri = path + (query.map { "?\($0)" } ?? "")
@@ -42,8 +45,10 @@ final class SupervisorIngressProxy: Sendable {
         let channel = try await ClientBootstrap(group: loop)
             .connectTimeout(.seconds(10))
             .channelOption(ChannelOptions.maxMessagesPerRead, value: 1)
-            .channelOption(ChannelOptions.recvAllocator,
-                           value: FixedSizeRecvByteBufferAllocator(capacity: 64 * 1024))
+            .channelOption(
+                ChannelOptions.recvAllocator,
+                value: FixedSizeRecvByteBufferAllocator(capacity: 64 * 1024)
+            )
             .channelInitializer { channel in
                 channel.pipeline.addHTTPClientHandlers().flatMap {
                     channel.pipeline.addHandler(handler)
@@ -63,8 +68,9 @@ final class SupervisorIngressProxy: Sendable {
             for (name, value) in Self.forwardedHeaders(request, token: token, user: user) {
                 headers.add(name: name, value: value)
             }
-            let head = HTTPRequestHead(version: .http1_1, method: HTTPMethod(rawValue: request.method),
-                                       uri: uri, headers: headers)
+            let head = HTTPRequestHead(
+                version: .http1_1, method: HTTPMethod(rawValue: request.method),
+                uri: uri, headers: headers)
             try await channel.writeAndFlush(HTTPClientRequestPart.head(head)).get()
             if !request.body.isEmpty {
                 var buffer = channel.allocator.buffer(capacity: request.body.count)
@@ -79,8 +85,10 @@ final class SupervisorIngressProxy: Sendable {
         }
     }
 
-    static func forwardedHeaders(_ request: SupervisorHTTPRequest, token: String,
-                                 user: SupervisorIngressUser) -> [String: String] {
+    static func forwardedHeaders(
+        _ request: SupervisorHTTPRequest, token: String,
+        user: SupervisorIngressUser
+    ) -> [String: String] {
         var headers: [String: String] = [:]
         for (rawName, value) in request.forwardHeaders {
             let name = rawName.lowercased()
@@ -181,8 +189,10 @@ private final class IngressProxyResponseHandler: ChannelInboundHandler, @uncheck
                 }
             })
             let headers = SupervisorIngressProxy.forwardedResponseHeaders(response.headers, streaming: true)
-            result.succeed(SupervisorHTTPResponse(status: status, contentType: contentType,
-                                                  stream: stream, headers: headers))
+            result.succeed(
+                SupervisorHTTPResponse(
+                    status: status, contentType: contentType,
+                    stream: stream, headers: headers))
         case .body(var buffer):
             guard head != nil else {
                 fail(SupervisorIngressProxyError.invalidResponse, channel: context.channel)
@@ -203,9 +213,11 @@ private final class IngressProxyResponseHandler: ChannelInboundHandler, @uncheck
             finished = true
             if bodyless {
                 let headers = SupervisorIngressProxy.forwardedResponseHeaders(head.headers, streaming: false)
-                result.succeed(SupervisorHTTPResponse(status: Int(head.status.code),
-                                                      contentType: head.headers["content-type"].first,
-                                                      body: Data(), headers: headers))
+                result.succeed(
+                    SupervisorHTTPResponse(
+                        status: Int(head.status.code),
+                        contentType: head.headers["content-type"].first,
+                        body: Data(), headers: headers))
             } else {
                 bridge?.finish()
             }

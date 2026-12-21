@@ -1,7 +1,8 @@
 import Darwin
 import Foundation
-import os
 import XCTest
+import os
+
 @testable import MachaCore
 
 final class PulseAudioBridgeTests: XCTestCase {
@@ -179,9 +180,14 @@ final class PulseAudioBridgeTests: XCTestCase {
 
         let socketURL = dir.appendingPathComponent("pulse.sock")
         let snapshot = HostAudioDeviceSnapshot(devices: [
-            HostAudioDeviceInfo(uid: "BuiltInMic", name: "MacBook Pro Microphone", hasInput: true, hasOutput: false, isDefaultInput: true),
-            HostAudioDeviceInfo(uid: "BuiltInSpeaker", name: "MacBook Pro Speakers", hasInput: false, hasOutput: true, isDefaultOutput: true),
-            HostAudioDeviceInfo(uid: "USB_DAC", name: "USB DAC", hasInput: false, hasOutput: true, isDefaultOutput: false)
+            HostAudioDeviceInfo(
+                uid: "BuiltInMic", name: "MacBook Pro Microphone", hasInput: true, hasOutput: false,
+                isDefaultInput: true),
+            HostAudioDeviceInfo(
+                uid: "BuiltInSpeaker", name: "MacBook Pro Speakers", hasInput: false, hasOutput: true,
+                isDefaultOutput: true),
+            HostAudioDeviceInfo(
+                uid: "USB_DAC", name: "USB DAC", hasInput: false, hasOutput: true, isDefaultOutput: false),
         ])
         let backend = MockOutputBackend()
         let inputBackend = MockInputBackend()
@@ -205,7 +211,7 @@ final class PulseAudioBridgeTests: XCTestCase {
         var auth = PulseAudioTagWriter()
         auth.writeU32(PulseAudioCommand.auth.rawValue)
         auth.writeU32(1)
-        auth.writeU32(35 | 0x8000_0000) // client v35 + SHM flag
+        auth.writeU32(35 | 0x8000_0000)  // client v35 + SHM flag
         auth.writeArbitrary(Data(repeating: 0, count: 256))
         try sendFrame(PulseAudioFrame(channel: PulseAudioFrame.commandChannel, payload: auth.data), to: fd)
 
@@ -213,7 +219,7 @@ final class PulseAudioBridgeTests: XCTestCase {
         var reader = PulseAudioTagReader(authReply.payload)
         XCTAssertEqual(try reader.readU32(), PulseAudioCommand.reply.rawValue)
         XCTAssertEqual(try reader.readU32(), 1)
-        XCTAssertEqual(try reader.readU32(), 32) // negotiated v32, SHM cleared
+        XCTAssertEqual(try reader.readU32(), 32)  // negotiated v32, SHM cleared
 
         // 2. SET_CLIENT_NAME
         var setName = PulseAudioTagWriter()
@@ -239,9 +245,9 @@ final class PulseAudioBridgeTests: XCTestCase {
         XCTAssertEqual(try reader.readU32(), PulseAudioCommand.reply.rawValue)
         XCTAssertEqual(try reader.readU32(), 3)
         XCTAssertEqual(try reader.readString(), "pulseaudio")
-        _ = try reader.readString() // version
-        _ = try reader.readString() // user
-        _ = try reader.readString() // host
+        _ = try reader.readString()  // version
+        _ = try reader.readString()  // user
+        _ = try reader.readString()  // host
         _ = try reader.readSampleSpec()
         XCTAssertEqual(try reader.readString(), "macha_output.USB_DAC")
         XCTAssertEqual(try reader.readString(), "macha_input.BuiltInMic")
@@ -253,26 +259,26 @@ final class PulseAudioBridgeTests: XCTestCase {
         create.writeU32(4)
         create.writeSampleSpec(spec)
         create.writeChannelMap(.defaultMap(channels: 2))
-        create.writeU32(0xFFFF_FFFF) // default sink
+        create.writeU32(0xFFFF_FFFF)  // default sink
         create.writeString(nil)
-        create.writeU32(0xFFFF_FFFF) // maxlength
-        create.writeBool(false) // corked
-        create.writeU32(0xFFFF_FFFF) // tlength
-        create.writeU32(0xFFFF_FFFF) // prebuf
-        create.writeU32(0xFFFF_FFFF) // minreq
-        create.writeU32(0) // syncid
+        create.writeU32(0xFFFF_FFFF)  // maxlength
+        create.writeBool(false)  // corked
+        create.writeU32(0xFFFF_FFFF)  // tlength
+        create.writeU32(0xFFFF_FFFF)  // prebuf
+        create.writeU32(0xFFFF_FFFF)  // minreq
+        create.writeU32(0)  // syncid
         create.writeCVolume(.normal(channels: 2))
-        for _ in 0..<7 { create.writeBool(false) } // v12 flags
-        create.writeBool(false) // muted
-        create.writeBool(false) // adjust_latency
+        for _ in 0..<7 { create.writeBool(false) }  // v12 flags
+        create.writeBool(false)  // muted
+        create.writeBool(false)  // adjust_latency
         create.writeProplist([:])
-        create.writeBool(true) // volume_set
-        create.writeBool(false) // early_requests
-        create.writeBool(false) // muted_set
-        create.writeBool(false) // dont_inhibit_auto_suspend
-        create.writeBool(false) // fail_on_suspend
-        create.writeBool(false) // relative_volume
-        create.writeBool(false) // passthrough
+        create.writeBool(true)  // volume_set
+        create.writeBool(false)  // early_requests
+        create.writeBool(false)  // muted_set
+        create.writeBool(false)  // dont_inhibit_auto_suspend
+        create.writeBool(false)  // fail_on_suspend
+        create.writeBool(false)  // relative_volume
+        create.writeBool(false)  // passthrough
         create.writeU8(1)
         create.writeFormatInfo(.pcm)
         try sendFrame(PulseAudioFrame(channel: PulseAudioFrame.commandChannel, payload: create.data), to: fd)
@@ -285,13 +291,13 @@ final class PulseAudioBridgeTests: XCTestCase {
         let sinkInputIndex = try reader.readU32()
         let missing = try reader.readU32()
         XCTAssertGreaterThan(missing, 0)
-        _ = try reader.readU32() // maxlength
-        _ = try reader.readU32() // tlength
-        _ = try reader.readU32() // prebuf
-        _ = try reader.readU32() // minreq
+        _ = try reader.readU32()  // maxlength
+        _ = try reader.readU32()  // tlength
+        _ = try reader.readU32()  // prebuf
+        _ = try reader.readU32()  // minreq
         XCTAssertEqual(try reader.readSampleSpec(), spec)
         _ = try reader.readChannelMap()
-        _ = try reader.readU32() // sink index
+        _ = try reader.readU32()  // sink index
         XCTAssertEqual(try reader.readString(), "macha_output.USB_DAC")
 
         // Server sends STARTED event for uncorked stream
@@ -369,27 +375,27 @@ final class PulseAudioBridgeTests: XCTestCase {
         record.writeU32(9)
         record.writeSampleSpec(spec)
         record.writeChannelMap(.defaultMap(channels: 2))
-        record.writeU32(0xFFFF_FFFF) // default source
+        record.writeU32(0xFFFF_FFFF)  // default source
         record.writeString(nil)
-        record.writeU32(0xFFFF_FFFF) // maxlength
-        record.writeBool(false) // corked
-        record.writeU32(0xFFFF_FFFF) // fragsize
-        for _ in 0..<7 { record.writeBool(false) } // v12 flags
-        record.writeBool(false) // peak_detect
-        record.writeBool(false) // adjust_latency
+        record.writeU32(0xFFFF_FFFF)  // maxlength
+        record.writeBool(false)  // corked
+        record.writeU32(0xFFFF_FFFF)  // fragsize
+        for _ in 0..<7 { record.writeBool(false) }  // v12 flags
+        record.writeBool(false)  // peak_detect
+        record.writeBool(false)  // adjust_latency
         record.writeProplist([:])
-        record.writeU32(0xFFFF_FFFF) // direct_on_input
-        record.writeBool(false) // early_requests
-        record.writeBool(false) // dont_inhibit_auto_suspend
-        record.writeBool(false) // fail_on_suspend
+        record.writeU32(0xFFFF_FFFF)  // direct_on_input
+        record.writeBool(false)  // early_requests
+        record.writeBool(false)  // dont_inhibit_auto_suspend
+        record.writeBool(false)  // fail_on_suspend
         record.writeU8(1)
         record.writeFormatInfo(.pcm)
         record.writeCVolume(.normal(channels: 2))
-        record.writeBool(false) // muted
-        record.writeBool(false) // volume_set
-        record.writeBool(false) // muted_set
-        record.writeBool(false) // relative_volume
-        record.writeBool(false) // passthrough
+        record.writeBool(false)  // muted
+        record.writeBool(false)  // volume_set
+        record.writeBool(false)  // muted_set
+        record.writeBool(false)  // relative_volume
+        record.writeBool(false)  // passthrough
         try sendFrame(PulseAudioFrame(channel: PulseAudioFrame.commandChannel, payload: record.data), to: fd)
 
         let recordReply = try receiveFrame(from: fd, buffer: &readBuffer)
@@ -397,12 +403,12 @@ final class PulseAudioBridgeTests: XCTestCase {
         XCTAssertEqual(try reader.readU32(), PulseAudioCommand.reply.rawValue)
         XCTAssertEqual(try reader.readU32(), 9)
         let recordChannel = try reader.readU32()
-        _ = try reader.readU32() // source_output_index
-        _ = try reader.readU32() // maxlength
-        _ = try reader.readU32() // fragsize
+        _ = try reader.readU32()  // source_output_index
+        _ = try reader.readU32()  // maxlength
+        _ = try reader.readU32()  // fragsize
         XCTAssertEqual(try reader.readSampleSpec(), spec)
         _ = try reader.readChannelMap()
-        _ = try reader.readU32() // source_index
+        _ = try reader.readU32()  // source_index
         XCTAssertEqual(try reader.readString(), "macha_input.BuiltInMic")
 
         let recordStarted = try receiveFrame(from: fd, buffer: &readBuffer)
@@ -439,7 +445,9 @@ final class PulseAudioBridgeTests: XCTestCase {
 
         let socketURL = dir.appendingPathComponent("pulse.sock")
         let snapshot = HostAudioDeviceSnapshot(devices: [
-            HostAudioDeviceInfo(uid: "BuiltInMic", name: "MacBook Pro Microphone", hasInput: true, hasOutput: false, isDefaultInput: true)
+            HostAudioDeviceInfo(
+                uid: "BuiltInMic", name: "MacBook Pro Microphone", hasInput: true, hasOutput: false,
+                isDefaultInput: true)
         ])
         let bridge = PulseAudioBridge(
             socketURL: socketURL,
@@ -667,7 +675,9 @@ final class PulseAudioBridgeTests: XCTestCase {
             var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let ready = poll(&pfd, 1, 2000)
             if ready <= 0 {
-                throw NSError(domain: "PulseAudioBridgeTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for PulseAudio frame"])
+                throw NSError(
+                    domain: "PulseAudioBridgeTests", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for PulseAudio frame"])
             }
             let n = Darwin.read(fd, &chunk, chunk.count)
             if n <= 0 {

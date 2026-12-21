@@ -32,31 +32,37 @@ actor SupervisorStatusEndpoint {
         let addonsRepositories: [SupervisorAppsEndpoint.Summary.Repository]
         let features: [String]
 
-        init(supervisorVersion: String,
-             supervisorVersionLatest: String? = nil, supervisorUpdateAvailable: Bool? = nil,
-             coreVersion: String,
-             coreVersionLatest: String? = nil, coreUpdateAvailable: Bool? = nil,
-             image: String,
-             guestAddress: String, gateway: String, subnet: String,
-             hostname: String, operatingSystem: String,
-             osVersionLatest: String? = nil, osUpdateAvailable: Bool? = nil,
-             board: String? = nil,
-             architecture: String,
-             port: Int, ssl: Bool, diskFree: Double, diskTotal: Double,
-             diskUsed: Double, healthy: Bool, internetAvailable: Bool,
-             addons: [SupervisorAppsEndpoint.Summary.Addon] = [],
-             addonsRepositories: [SupervisorAppsEndpoint.Summary.Repository] = [],
-             features: [String] = []) {
+        init(
+            supervisorVersion: String,
+            supervisorVersionLatest: String? = nil, supervisorUpdateAvailable: Bool? = nil,
+            coreVersion: String,
+            coreVersionLatest: String? = nil, coreUpdateAvailable: Bool? = nil,
+            image: String,
+            guestAddress: String, gateway: String, subnet: String,
+            hostname: String, operatingSystem: String,
+            osVersionLatest: String? = nil, osUpdateAvailable: Bool? = nil,
+            board: String? = nil,
+            architecture: String,
+            port: Int, ssl: Bool, diskFree: Double, diskTotal: Double,
+            diskUsed: Double, healthy: Bool, internetAvailable: Bool,
+            addons: [SupervisorAppsEndpoint.Summary.Addon] = [],
+            addonsRepositories: [SupervisorAppsEndpoint.Summary.Repository] = [],
+            features: [String] = []
+        ) {
             self.supervisorVersion = supervisorVersion
             self.supervisorVersionLatest = supervisorVersionLatest
-            self.supervisorUpdateAvailable = supervisorUpdateAvailable ?? (supervisorVersionLatest.map {
-                MachaVersion.isNewer($0, than: supervisorVersion)
-            } ?? false)
+            self.supervisorUpdateAvailable =
+                supervisorUpdateAvailable
+                ?? (supervisorVersionLatest.map {
+                    MachaVersion.isNewer($0, than: supervisorVersion)
+                } ?? false)
             self.coreVersion = coreVersion
             self.coreVersionLatest = coreVersionLatest
-            self.coreUpdateAvailable = coreUpdateAvailable ?? (coreVersionLatest.map {
-                CoreVersion.isNewer($0, than: coreVersion)
-            } ?? false)
+            self.coreUpdateAvailable =
+                coreUpdateAvailable
+                ?? (coreVersionLatest.map {
+                    CoreVersion.isNewer($0, than: coreVersion)
+                } ?? false)
             self.image = image
             self.guestAddress = guestAddress
             self.gateway = gateway
@@ -64,9 +70,11 @@ actor SupervisorStatusEndpoint {
             self.hostname = hostname
             self.operatingSystem = operatingSystem
             self.osVersionLatest = osVersionLatest
-            self.osUpdateAvailable = osUpdateAvailable ?? (osVersionLatest.map {
-                MacOSVersion.isNewer($0, than: operatingSystem)
-            } ?? false)
+            self.osUpdateAvailable =
+                osUpdateAvailable
+                ?? (osVersionLatest.map {
+                    MacOSVersion.isNewer($0, than: operatingSystem)
+                } ?? false)
             self.board = board
             self.architecture = architecture
             self.port = port
@@ -118,16 +126,19 @@ actor SupervisorStatusEndpoint {
     private var featureFlags: [String: Bool] = SupervisorStatusEndpoint.defaultFeatureFlags
     private var waitBoot: Int = 5
 
-    init(timezone: String,
-         now: @escaping @Sendable () -> Date = { Date() },
-         usesNTP: @escaping @Sendable () -> Bool = { true },
-         isTimeSynchronized: @escaping @Sendable () -> Bool = { true },
-         readSupervisorStats: @escaping @Sendable () -> SupervisorAppStats = SupervisorStatusEndpoint.currentProcessStats,
-         reconcileRepositories: (@Sendable ([String]) async throws -> Void)? = nil,
-         refreshUpdates: (@Sendable () async throws -> Void)? = nil,
-         repairSupervisor: (@Sendable () async throws -> Void)? = nil,
-         updateSupervisor: (@Sendable (String?) async throws -> Void)? = nil,
-         readFacts: @escaping ReadFacts) {
+    init(
+        timezone: String,
+        now: @escaping @Sendable () -> Date = { Date() },
+        usesNTP: @escaping @Sendable () -> Bool = { true },
+        isTimeSynchronized: @escaping @Sendable () -> Bool = { true },
+        readSupervisorStats: @escaping @Sendable () -> SupervisorAppStats = SupervisorStatusEndpoint
+            .currentProcessStats,
+        reconcileRepositories: (@Sendable ([String]) async throws -> Void)? = nil,
+        refreshUpdates: (@Sendable () async throws -> Void)? = nil,
+        repairSupervisor: (@Sendable () async throws -> Void)? = nil,
+        updateSupervisor: (@Sendable (String?) async throws -> Void)? = nil,
+        readFacts: @escaping ReadFacts
+    ) {
         self.timezone = timezone
         self.directory = nil
         self.now = now
@@ -141,16 +152,19 @@ actor SupervisorStatusEndpoint {
         self.readFacts = readFacts
     }
 
-    init(timezone: String, directory: URL,
-         now: @escaping @Sendable () -> Date = { Date() },
-         usesNTP: @escaping @Sendable () -> Bool = { true },
-         isTimeSynchronized: @escaping @Sendable () -> Bool = { true },
-         readSupervisorStats: @escaping @Sendable () -> SupervisorAppStats = SupervisorStatusEndpoint.currentProcessStats,
-         reconcileRepositories: (@Sendable ([String]) async throws -> Void)? = nil,
-         refreshUpdates: (@Sendable () async throws -> Void)? = nil,
-         repairSupervisor: (@Sendable () async throws -> Void)? = nil,
-         updateSupervisor: (@Sendable (String?) async throws -> Void)? = nil,
-         readFacts: @escaping ReadFacts) throws {
+    init(
+        timezone: String, directory: URL,
+        now: @escaping @Sendable () -> Date = { Date() },
+        usesNTP: @escaping @Sendable () -> Bool = { true },
+        isTimeSynchronized: @escaping @Sendable () -> Bool = { true },
+        readSupervisorStats: @escaping @Sendable () -> SupervisorAppStats = SupervisorStatusEndpoint
+            .currentProcessStats,
+        reconcileRepositories: (@Sendable ([String]) async throws -> Void)? = nil,
+        refreshUpdates: (@Sendable () async throws -> Void)? = nil,
+        repairSupervisor: (@Sendable () async throws -> Void)? = nil,
+        updateSupervisor: (@Sendable (String?) async throws -> Void)? = nil,
+        readFacts: @escaping ReadFacts
+    ) throws {
         let saved = try SupervisorSetup.readOptions(directory: directory)
         self.timezone = saved.timezone ?? timezone
         self.country = saved.country
@@ -257,9 +271,12 @@ actor SupervisorStatusEndpoint {
         try await readFacts()
     }
 
-    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async
+        -> SupervisorHTTPResponse
+    {
         guard let target = URLComponents(string: request.target), target.scheme == nil, target.host == nil,
-              target.percentEncodedPath == target.path else {
+            target.percentEncodedPath == target.path
+        else {
             return .error(400, "Invalid request target")
         }
         if target.path == "/supervisor/update" {
@@ -269,7 +286,8 @@ actor SupervisorStatusEndpoint {
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
             return .error(400, "Supervisor restart is not supported in macHA")
         }
-        if target.path == "/supervisor/reload" || target.path == "/refresh_updates" || target.path == "/reload_updates" {
+        if target.path == "/supervisor/reload" || target.path == "/refresh_updates" || target.path == "/reload_updates"
+        {
             return await handleRefreshAction(request)
         }
         if target.path == "/supervisor/repair" {
@@ -283,7 +301,7 @@ actor SupervisorStatusEndpoint {
         }
         guard request.method == "GET" else { return .error(405, "Method not allowed") }
         let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
-        guard request.range == nil, (request.body.isEmpty || emptyObject), request.upload == nil else {
+        guard request.range == nil, request.body.isEmpty || emptyObject, request.upload == nil else {
             return .error(400, "Invalid Supervisor status request")
         }
         do {
@@ -303,7 +321,7 @@ actor SupervisorStatusEndpoint {
                     "operating_system": facts.operatingSystem, "features": facts.features,
                     "machine": null, "machine_id": null, "arch": facts.architecture,
                     "state": "running", "supported_arch": [facts.architecture],
-                    "supported": true, "channel": channel, "logging": logging, "timezone": timezone
+                    "supported": true, "channel": channel, "logging": logging, "timezone": timezone,
                 ]
             case "/core/info":
                 data = [
@@ -317,7 +335,7 @@ actor SupervisorStatusEndpoint {
                     "audio_input": coreAudioInput as Any? ?? null,
                     "audio_output": coreAudioOutput as Any? ?? null,
                     "backups_exclude_database": coreBackupsExcludeDatabase,
-                    "duplicate_log_file": coreDuplicateLogFile
+                    "duplicate_log_file": coreDuplicateLogFile,
                 ]
             case "/supervisor/info":
                 var info: [String: Any] = [
@@ -329,7 +347,7 @@ actor SupervisorStatusEndpoint {
                     "healthy": facts.healthy, "ip_address": facts.gateway, "timezone": timezone,
                     "logging": logging, "debug": debug, "debug_block": debugBlock, "diagnostics": false,
                     "auto_update": autoUpdate, "country": country as Any? ?? null,
-                    "detect_blocking_io": detectBlockingIO, "feature_flags": featureFlags
+                    "detect_blocking_io": detectBlockingIO, "feature_flags": featureFlags,
                 ]
                 if version == .v1 {
                     info["wait_boot"] = waitBoot
@@ -345,7 +363,7 @@ actor SupervisorStatusEndpoint {
                         "name": "macHA",
                         "icon": null,
                         "panel_path": "/update-available/supervisor",
-                        "version_latest": facts.supervisorVersionLatest as Any? ?? null
+                        "version_latest": facts.supervisorVersionLatest as Any? ?? null,
                     ])
                 }
                 if facts.coreUpdateAvailable {
@@ -354,7 +372,7 @@ actor SupervisorStatusEndpoint {
                         "name": "Home Assistant Core",
                         "icon": null,
                         "panel_path": "/update-available/core",
-                        "version_latest": facts.coreVersionLatest as Any? ?? null
+                        "version_latest": facts.coreVersionLatest as Any? ?? null,
                     ])
                 }
                 if facts.osUpdateAvailable {
@@ -363,21 +381,22 @@ actor SupervisorStatusEndpoint {
                         "name": "macOS",
                         "icon": null,
                         "panel_path": "/update-available/os",
-                        "version_latest": facts.osVersionLatest as Any? ?? null
+                        "version_latest": facts.osVersionLatest as Any? ?? null,
                     ])
                 }
                 let updateType = version == .v2 ? "app" : "addon"
-                updates.append(contentsOf: facts.addons
-                    .filter(\.updateAvailable)
-                    .map { addon in
-                        [
-                            "update_type": updateType,
-                            "name": addon.name,
-                            "icon": addon.icon ? "/addons/\(addon.slug)/icon" : null,
-                            "panel_path": "/hassio/addon/\(addon.slug)",
-                            "version_latest": addon.versionLatest as Any? ?? null
-                        ]
-                    })
+                updates.append(
+                    contentsOf: facts.addons
+                        .filter(\.updateAvailable)
+                        .map { addon in
+                            [
+                                "update_type": updateType,
+                                "name": addon.name,
+                                "icon": addon.icon ? "/addons/\(addon.slug)/icon" : null,
+                                "panel_path": "/hassio/addon/\(addon.slug)",
+                                "version_latest": addon.versionLatest as Any? ?? null,
+                            ]
+                        })
                 data = ["available_updates": updates]
             case "/os/info":
                 data = [
@@ -386,7 +405,7 @@ actor SupervisorStatusEndpoint {
                     "version_pending": null,
                     "update_available": facts.osUpdateAvailable,
                     "board": facts.board as Any? ?? null, "boot": null, "data_disk": null,
-                    "boot_slots": [String: String]()
+                    "boot_slots": [String: String](),
                 ]
             case "/host/info":
                 data = [
@@ -400,14 +419,16 @@ actor SupervisorStatusEndpoint {
                     "dt_synchronized": isTimeSynchronized(),
                     "use_ntp": usesNTP(),
                     "startup_time": null, "boot_timestamp": null, "broadcast_llmnr": null,
-                    "broadcast_mdns": null
+                    "broadcast_mdns": null,
                 ]
             case "/network/info":
                 data = [
                     "interfaces": [[String: String]](),
-                    "docker": ["interface": "vmnet", "address": facts.subnet,
-                               "gateway": facts.gateway, "dns": facts.gateway],
-                    "host_internet": null, "supervisor_internet": facts.internetAvailable
+                    "docker": [
+                        "interface": "vmnet", "address": facts.subnet,
+                        "gateway": facts.gateway, "dns": facts.gateway,
+                    ],
+                    "host_internet": null, "supervisor_internet": facts.internetAvailable,
                 ]
             case "/mounts":
                 data = ["mounts": [String](), "default_backup_mount": null]
@@ -431,7 +452,8 @@ actor SupervisorStatusEndpoint {
         var requestedVersion: String?
         if !request.body.isEmpty {
             guard let object = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
-                  object.keys.allSatisfy({ $0 == "version" }) else {
+                object.keys.allSatisfy({ $0 == "version" })
+            else {
                 return .error(400, "Invalid Supervisor update request")
             }
             if let rawVersion = object["version"], !(rawVersion is NSNull) {
@@ -450,7 +472,7 @@ actor SupervisorStatusEndpoint {
         } catch let error as MachaUpdateError {
             switch error {
             case .notAppBundle, .appTranslocated, .destinationNotWritable,
-                 .noUpdateAvailable, .versionMismatch, .updateInProgress:
+                .noUpdateAvailable, .versionMismatch, .updateInProgress:
                 return .error(400, error.localizedDescription)
             default:
                 return .error(500, error.localizedDescription)
@@ -458,7 +480,8 @@ actor SupervisorStatusEndpoint {
         } catch let error as SupervisorLifecycleError {
             return .error(400, error.localizedDescription)
         } catch {
-            UnifiedLogging.supervisor.error("unable to update Supervisor: \(error.localizedDescription, privacy: .public)")
+            UnifiedLogging.supervisor.error(
+                "unable to update Supervisor: \(error.localizedDescription, privacy: .public)")
             return .error(500, error.localizedDescription)
         }
     }
@@ -498,12 +521,13 @@ actor SupervisorStatusEndpoint {
         let allowedKeys: Set<String> = [
             "timezone", "country", "diagnostics", "channel", "logging",
             "debug", "debug_block", "auto_update", "detect_blocking_io",
-            "feature_flags", "addons_repositories", "wait_boot"
+            "feature_flags", "addons_repositories", "wait_boot",
         ]
         guard request.range == nil, request.upload == nil,
-              let value = try? JSONSerialization.jsonObject(with: request.body),
-              let options = value as? [String: Any],
-              options.keys.allSatisfy({ allowedKeys.contains($0) }) else {
+            let value = try? JSONSerialization.jsonObject(with: request.body),
+            let options = value as? [String: Any],
+            options.keys.allSatisfy({ allowedKeys.contains($0) })
+        else {
             return .error(400, "Unsupported Supervisor options")
         }
         if let diagnostics = options["diagnostics"] {
@@ -523,7 +547,8 @@ actor SupervisorStatusEndpoint {
             if value is NSNull {
                 newCountry = nil
             } else if let code = value as? String, code.utf8.count == 2,
-                      code.utf8.allSatisfy({ (65...90).contains($0) }) {
+                code.utf8.allSatisfy({ (65...90).contains($0) })
+            {
                 newCountry = code
             } else {
                 return .error(400, "Invalid country")
@@ -578,7 +603,8 @@ actor SupervisorStatusEndpoint {
         var newWaitBoot = waitBoot
         if let value = options["wait_boot"] {
             guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                  number.doubleValue == Double(number.intValue), number.intValue >= 1 else {
+                number.doubleValue == Double(number.intValue), number.intValue >= 1
+            else {
                 return .error(400, "Invalid wait_boot option")
             }
             newWaitBoot = number.intValue
@@ -636,12 +662,13 @@ actor SupervisorStatusEndpoint {
         let allowedKeys: Set<String> = [
             "boot", "image", "port", "ssl", "watchdog",
             "audio_input", "audio_output", "backups_exclude_database",
-            "duplicate_log_file", "refresh_token"
+            "duplicate_log_file", "refresh_token",
         ]
         guard request.range == nil, request.upload == nil,
-              let value = try? JSONSerialization.jsonObject(with: request.body),
-              let options = value as? [String: Any],
-              options.keys.allSatisfy({ allowedKeys.contains($0) }) else {
+            let value = try? JSONSerialization.jsonObject(with: request.body),
+            let options = value as? [String: Any],
+            options.keys.allSatisfy({ allowedKeys.contains($0) })
+        else {
             return .error(400, "Unsupported Core options")
         }
         var newBoot = coreBoot
@@ -662,7 +689,8 @@ actor SupervisorStatusEndpoint {
         var newPort = corePort
         if let port = options["port"] {
             guard let value = port as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
-                  value.doubleValue == Double(value.intValue), (1...65535).contains(value.intValue) else {
+                value.doubleValue == Double(value.intValue), (1...65535).contains(value.intValue)
+            else {
                 return .error(400, "Invalid Core port")
             }
             newPort = value.intValue
@@ -771,12 +799,14 @@ actor SupervisorStatusEndpoint {
         }
         memoryUsage = basicResult == KERN_SUCCESS ? basicInfo.resident_size : 0
         let memoryLimit = ProcessInfo.processInfo.physicalMemory
-        let memoryPercent = memoryLimit > 0
+        let memoryPercent =
+            memoryLimit > 0
             ? ((Double(memoryUsage) / Double(memoryLimit)) * 10_000.0).rounded() / 100.0
             : 0.0
 
         var timesInfo = task_thread_times_info()
-        var timesCount = mach_msg_type_number_t(MemoryLayout<task_thread_times_info>.size / MemoryLayout<natural_t>.size)
+        var timesCount = mach_msg_type_number_t(
+            MemoryLayout<task_thread_times_info>.size / MemoryLayout<natural_t>.size)
         let cpuUsage: UInt64
         let timesResult = withUnsafeMutablePointer(to: &timesInfo) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(timesCount)) {
@@ -784,9 +814,11 @@ actor SupervisorStatusEndpoint {
             }
         }
         if timesResult == KERN_SUCCESS {
-            let userNs = UInt64(timesInfo.user_time.seconds) * 1_000_000_000
+            let userNs =
+                UInt64(timesInfo.user_time.seconds) * 1_000_000_000
                 + UInt64(timesInfo.user_time.microseconds) * 1_000
-            let sysNs = UInt64(timesInfo.system_time.seconds) * 1_000_000_000
+            let sysNs =
+                UInt64(timesInfo.system_time.seconds) * 1_000_000_000
                 + UInt64(timesInfo.system_time.microseconds) * 1_000
             cpuUsage = userNs + sysNs
         } else {
@@ -859,7 +891,8 @@ actor SupervisorStatusEndpoint {
     }
 
     private static func success(_ data: [String: Any]) throws -> SupervisorHTTPResponse {
-        SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                               body: try JSONSerialization.data(withJSONObject: ["result": "ok", "data": data]))
+        SupervisorHTTPResponse(
+            status: 200, contentType: "application/json",
+            body: try JSONSerialization.data(withJSONObject: ["result": "ok", "data": data]))
     }
 }

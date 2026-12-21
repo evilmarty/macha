@@ -54,13 +54,14 @@ public struct MachaVersion: Comparable, Equatable, Hashable, Sendable, CustomStr
         guard !trimmed.isEmpty, trimmed.utf8.count <= 64 else { return nil }
         let pattern = #"^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(dev|alpha|beta|rc)(?:\.?([0-9]+))?)?$"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
-              let majorRange = Range(match.range(at: 1), in: trimmed),
-              let minorRange = Range(match.range(at: 2), in: trimmed),
-              let patchRange = Range(match.range(at: 3), in: trimmed),
-              let major = UInt64(trimmed[majorRange]),
-              let minor = UInt64(trimmed[minorRange]),
-              let patch = UInt64(trimmed[patchRange]) else {
+            let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+            let majorRange = Range(match.range(at: 1), in: trimmed),
+            let minorRange = Range(match.range(at: 2), in: trimmed),
+            let patchRange = Range(match.range(at: 3), in: trimmed),
+            let major = UInt64(trimmed[majorRange]),
+            let minor = UInt64(trimmed[minorRange]),
+            let patch = UInt64(trimmed[patchRange])
+        else {
             return nil
         }
         let prerelease: Prerelease?
@@ -116,7 +117,8 @@ public struct MachaVersion: Comparable, Equatable, Hashable, Sendable, CustomStr
 
     public static func isNewer(_ candidate: String, than current: String) -> Bool {
         guard let candidateVersion = MachaVersion(candidate),
-              let currentVersion = MachaVersion(current) else {
+            let currentVersion = MachaVersion(current)
+        else {
             return false
         }
         return candidateVersion > currentVersion
@@ -124,7 +126,8 @@ public struct MachaVersion: Comparable, Equatable, Hashable, Sendable, CustomStr
 
     public static func currentAppVersion(bundle: Bundle = .main, fallback: String = fallbackVersionString) -> String {
         guard let raw = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-              let parsed = MachaVersion(raw) else {
+            let parsed = MachaVersion(raw)
+        else {
             return fallback
         }
         return parsed.rawValue
@@ -234,7 +237,8 @@ actor MachaUpdateChecker {
         guard trimmed.lowercased().hasPrefix("sha256:") else { return nil }
         let hex = String(trimmed.dropFirst("sha256:".count)).lowercased()
         guard hex.utf8.count == 64,
-              hex.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }) else {
+            hex.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) })
+        else {
             return nil
         }
         return hex
@@ -290,7 +294,8 @@ actor MachaUpdateChecker {
         if isPrerelease && !allowPrerelease { return nil }
 
         guard let tagName = object["tag_name"] as? String,
-              let parsedVersion = MachaVersion(tagName) else {
+            let parsedVersion = MachaVersion(tagName)
+        else {
             throw MachaUpdateCheckerError.invalidPayload
         }
         if parsedVersion.isPrerelease && !allowPrerelease {
@@ -302,10 +307,11 @@ actor MachaUpdateChecker {
             throw MachaUpdateCheckerError.missingAsset(expectedAsset)
         }
         guard let matchingAsset = assets.first(where: { ($0["name"] as? String) == expectedAsset }),
-              let rawDownloadURL = matchingAsset["browser_download_url"] as? String,
-              let downloadURL = URL(string: rawDownloadURL),
-              downloadURL.scheme?.lowercased() == "https",
-              downloadURL.host != nil else {
+            let rawDownloadURL = matchingAsset["browser_download_url"] as? String,
+            let downloadURL = URL(string: rawDownloadURL),
+            downloadURL.scheme?.lowercased() == "https",
+            downloadURL.host != nil
+        else {
             throw MachaUpdateCheckerError.missingAsset(expectedAsset)
         }
 

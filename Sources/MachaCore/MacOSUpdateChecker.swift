@@ -36,7 +36,8 @@ struct MacOSVersion: Comparable, Equatable, Hashable, Sendable, CustomStringConv
         let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 2 || parts.count == 3 else { return nil }
         guard let major = Int(parts[0]), major >= 0,
-              let minor = Int(parts[1]), minor >= 0 else {
+            let minor = Int(parts[1]), minor >= 0
+        else {
             return nil
         }
         let patch: Int
@@ -59,7 +60,8 @@ struct MacOSVersion: Comparable, Equatable, Hashable, Sendable, CustomStringConv
 
     static func isNewer(_ candidate: String, than current: String) -> Bool {
         guard let candidateVersion = MacOSVersion(candidate),
-              let currentVersion = MacOSVersion(current) else {
+            let currentVersion = MacOSVersion(current)
+        else {
             return false
         }
         return candidateVersion > currentVersion

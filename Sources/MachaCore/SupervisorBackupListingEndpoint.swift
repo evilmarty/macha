@@ -3,11 +3,14 @@ import Foundation
 struct SupervisorBackupListingEndpoint: Sendable {
     let storage: SupervisorBackupStorage
 
-    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async
+        -> SupervisorHTTPResponse
+    {
         guard request.method == "GET" else { return .error(405, "Method not allowed") }
         guard request.range == nil, request.body.isEmpty, request.upload == nil,
-              let url = URLComponents(string: request.target), url.query == nil,
-              url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target), url.query == nil,
+            url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid backup request")
         }
         let slug: String?
@@ -26,7 +29,8 @@ struct SupervisorBackupListingEndpoint: Sendable {
             slug = String(parts[2])
             isInfoList = false
             guard slug?.utf8.count == 8,
-                  slug?.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) == true else {
+                slug?.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) == true
+            else {
                 return .error(404, "Backup not found")
             }
         }
@@ -70,7 +74,8 @@ struct SupervisorBackupListingEndpoint: Sendable {
 
         func build(version: SupervisorAPIVersion) -> Representation {
             let appsKey = version == .v2 ? "apps" : "addons"
-            let mountLocations = locations
+            let mountLocations =
+                locations
                 .compactMap { location -> String? in
                     if case .mount(let name) = location { return name }
                     return nil
@@ -92,7 +97,7 @@ struct SupervisorBackupListingEndpoint: Sendable {
                 "size_bytes": primarySize,
                 "location": Self.apiLocation(primaryLocation),
                 "locations": orderedLocations,
-                "location_attributes": locationAttributes
+                "location_attributes": locationAttributes,
             ]
             var details = common
             details["supervisor_version"] = "macha"
@@ -101,7 +106,7 @@ struct SupervisorBackupListingEndpoint: Sendable {
                 var entry: [String: Any] = [
                     "slug": addon.slug,
                     "name": addon.name,
-                    "version": addon.version
+                    "version": addon.version,
                 ]
                 if let size = addon.size {
                     entry["size"] = size
@@ -110,13 +115,14 @@ struct SupervisorBackupListingEndpoint: Sendable {
             }
             details["repositories"] = metadata.repositories
             details["folders"] = metadata.folders
-            details["homeassistant_exclude_database"] = metadata.homeassistant.map { $0.excludeDatabase as Any } ?? NSNull()
+            details["homeassistant_exclude_database"] =
+                metadata.homeassistant.map { $0.excludeDatabase as Any } ?? NSNull()
             details["extra"] = rawDocument["extra"] ?? NSNull()
             var summary = common
             summary["content"] = [
                 "homeassistant": metadata.homeassistant != nil,
                 appsKey: metadata.addons.map(\.slug),
-                "folders": metadata.folders
+                "folders": metadata.folders,
             ]
             return Representation(primaryLocation: primaryLocation, details: details, summary: summary)
         }
@@ -130,8 +136,10 @@ struct SupervisorBackupListingEndpoint: Sendable {
         }
     }
 
-    private static func representations(_ entries: [SupervisorBackupStorage.MetadataEntry],
-                                        version: SupervisorAPIVersion) throws -> [String: Representation] {
+    private static func representations(
+        _ entries: [SupervisorBackupStorage.MetadataEntry],
+        version: SupervisorAPIVersion
+    ) throws -> [String: Representation] {
         var builders: [String: Builder] = [:]
         for entry in entries {
             let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: entry.document)
@@ -168,7 +176,8 @@ struct SupervisorBackupListingEndpoint: Sendable {
     }
 
     private static func json(_ object: [String: Any]) throws -> SupervisorHTTPResponse {
-        SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                               body: try JSONSerialization.data(withJSONObject: object))
+        SupervisorHTTPResponse(
+            status: 200, contentType: "application/json",
+            body: try JSONSerialization.data(withJSONObject: object))
     }
 }

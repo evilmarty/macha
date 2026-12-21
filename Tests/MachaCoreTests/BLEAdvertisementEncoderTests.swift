@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class BLEAdvertisementEncoderTests: XCTestCase {
@@ -80,14 +81,14 @@ final class BLEAdvertisementEncoderTests: XCTestCase {
     func testParseAndFormatMACAddress() {
         XCTAssertEqual(
             BLEAdvertisementEncoder.parseMACAddress(from: Data([0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF])),
-            0xAABBCCDDEEFF
+            0xAABB_CCDD_EEFF
         )
         XCTAssertEqual(
             BLEAdvertisementEncoder.parseMACAddress(from: "aa:bb:cc:dd:ee:ff"),
-            0xAABBCCDDEEFF
+            0xAABB_CCDD_EEFF
         )
         XCTAssertEqual(
-            BLEAdvertisementEncoder.formatMACAddress(0xAABBCCDDEEFF),
+            BLEAdvertisementEncoder.formatMACAddress(0xAABB_CCDD_EEFF),
             "AA:BB:CC:DD:EE:FF"
         )
         XCTAssertNil(BLEAdvertisementEncoder.parseMACAddress(from: Data([0x01, 0x02])))

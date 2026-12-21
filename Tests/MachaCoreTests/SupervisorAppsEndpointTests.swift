@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 private actor EndpointAppGuest: SupervisorAppGuest {
@@ -42,7 +43,10 @@ private actor PanelNotifications {
     private var failNext = false
     func failOnce() { failNext = true }
     func add(_ slug: String, _ enabled: Bool) throws {
-        if failNext { failNext = false; throw SupervisorPanelNotificationError() }
+        if failNext {
+            failNext = false
+            throw SupervisorPanelNotificationError()
+        }
         values.append("\(slug):\(enabled)")
     }
     func all() -> [String] { values }
@@ -55,20 +59,23 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let fixture = directory.appendingPathComponent("fixture")
         let source = fixture.appendingPathComponent("editor")
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
-                                                withIntermediateDirectories: true)
-        try Data("""
-        name: Editor
-        slug: editor
-        version: "1"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        ingress: true
-        panel_icon: mdi:wrench
-        panel_admin: false
-        schema:
-          key: str?
-        """.utf8).write(to: source.appendingPathComponent("config.yaml"))
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git"),
+            withIntermediateDirectories: true)
+        try Data(
+            """
+            name: Editor
+            slug: editor
+            version: "1"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            ingress: true
+            panel_icon: mdi:wrench
+            panel_admin: false
+            schema:
+              key: str?
+            """.utf8
+        ).write(to: source.appendingPathComponent("config.yaml"))
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
             if arguments.first == "clone", let destination = arguments.last {
                 try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
@@ -78,8 +85,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -90,22 +98,25 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let notifications = PanelNotifications()
         try await runtime.activate()
         await ingress.attach(runtime)
-        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs, ingress: ingress,
-                              notifyPanel: { slug, enabled in try await notifications.add(slug, enabled) })
+        await endpoint.attach(
+            runtime: runtime, jobs: appJobs, logs: logs, ingress: ingress,
+            notifyPanel: { slug, enabled in try await notifications.add(slug, enabled) })
         let install = await endpoint.response(to: request("/store/addons/core_editor/install", method: "POST"))
         XCTAssertEqual(install.status, 200)
         await notifications.failOnce()
-        let failedPush = await endpoint.response(to: request(
-            "/addons/core_editor/options", method: "POST",
-            body: #"{"ingress_panel":true,"options":{"key":"value"}}"#
-        ))
+        let failedPush = await endpoint.response(
+            to: request(
+                "/addons/core_editor/options", method: "POST",
+                body: #"{"ingress_panel":true,"options":{"key":"value"}}"#
+            ))
         XCTAssertEqual(failedPush.status, 502)
         let afterFailure = try await registry.get("core_editor")
         XCTAssertEqual(afterFailure?.ingress?.panel, true)
-        let enable = await endpoint.response(to: request(
-            "/addons/core_editor/options", method: "POST",
-            body: #"{"ingress_panel":true,"options":{"key":"value"}}"#
-        ))
+        let enable = await endpoint.response(
+            to: request(
+                "/addons/core_editor/options", method: "POST",
+                body: #"{"ingress_panel":true,"options":{"key":"value"}}"#
+            ))
         XCTAssertEqual(enable.status, 200)
         let detail = await endpoint.response(to: request("/addons/core_editor/info"))
         let details = try XCTUnwrap(try data(detail)["data"] as? [String: Any])
@@ -114,28 +125,34 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(saved?.ingress?.panel, true)
         XCTAssertEqual(saved?.ingress?.title, "Editor")
         XCTAssertEqual(saved?.ingress?.icon, "mdi:wrench")
-        XCTAssertEqual(try PropertyListDecoder().decode(SupervisorAppRecord.self,
-                                                        from: PropertyListEncoder().encode(XCTUnwrap(saved))),
-                       saved)
-        XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(saved?.options)) as? [String: String],
-                       ["key": "value"])
-        let invalid = await endpoint.response(to: request(
-            "/addons/core_editor/options", method: "POST", body: #"{"ingress_panel":"true"}"#
-        ))
+        XCTAssertEqual(
+            try PropertyListDecoder().decode(
+                SupervisorAppRecord.self,
+                from: PropertyListEncoder().encode(XCTUnwrap(saved))),
+            saved)
+        XCTAssertEqual(
+            try JSONSerialization.jsonObject(with: XCTUnwrap(saved?.options)) as? [String: String],
+            ["key": "value"])
+        let invalid = await endpoint.response(
+            to: request(
+                "/addons/core_editor/options", method: "POST", body: #"{"ingress_panel":"true"}"#
+            ))
         XCTAssertEqual(invalid.status, 400)
-        try Data("""
-        name: Editor
-        slug: editor
-        version: "2"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        ingress: true
-        panel_title: Updated editor
-        panel_icon: mdi:pencil
-        panel_admin: false
-        schema:
-          key: str?
-        """.utf8).write(to: directory.appendingPathComponent("catalog/repositories/core/editor/config.yaml"))
+        try Data(
+            """
+            name: Editor
+            slug: editor
+            version: "2"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            ingress: true
+            panel_title: Updated editor
+            panel_icon: mdi:pencil
+            panel_admin: false
+            schema:
+              key: str?
+            """.utf8
+        ).write(to: directory.appendingPathComponent("catalog/repositories/core/editor/config.yaml"))
         let update = await endpoint.response(to: request("/store/addons/core_editor/update", method: "POST"))
         XCTAssertEqual(update.status, 200)
         let updated = try await registry.get("core_editor")
@@ -143,22 +160,28 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(updated?.ingress?.title, "Updated editor")
         XCTAssertEqual(updated?.ingress?.icon, "mdi:pencil")
         XCTAssertEqual(updated?.options, saved?.options)
-        let disable = await endpoint.response(to: request(
-            "/addons/core_editor/options", method: "POST", body: #"{"ingress_panel":false}"#
-        ))
+        let disable = await endpoint.response(
+            to: request(
+                "/addons/core_editor/options", method: "POST", body: #"{"ingress_panel":false}"#
+            ))
         XCTAssertEqual(disable.status, 200)
         let disabled = try await registry.get("core_editor")
         XCTAssertEqual(disabled?.ingress?.panel, false)
         XCTAssertEqual(disabled?.options, saved?.options)
-        let enableAgain = await endpoint.response(to: request(
-            "/addons/core_editor/options", method: "POST", body: #"{"ingress_panel":true}"#
-        ))
+        let enableAgain = await endpoint.response(
+            to: request(
+                "/addons/core_editor/options", method: "POST", body: #"{"ingress_panel":true}"#
+            ))
         XCTAssertEqual(enableAgain.status, 200)
         let uninstall = await endpoint.response(to: request("/addons/core_editor/uninstall", method: "POST"))
         XCTAssertEqual(uninstall.status, 200)
         let sent = await notifications.all()
-        XCTAssertEqual(sent, ["core_editor:true", "core_editor:false", "core_editor:true",
-                              "core_editor:false", "core_editor:true", "core_editor:false"])
+        XCTAssertEqual(
+            sent,
+            [
+                "core_editor:true", "core_editor:false", "core_editor:true",
+                "core_editor:false", "core_editor:true", "core_editor:false",
+            ])
         try await runtime.suspend()
     }
 
@@ -168,27 +191,32 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let fixture = directory.appendingPathComponent("fixture")
         let source = fixture.appendingPathComponent("example")
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
-                                                withIntermediateDirectories: true)
-        try Data("""
-        name: Example
-        slug: example
-        version: "1"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        schema:
-          key: str?
-        """.utf8).write(to: source.appendingPathComponent("config.yaml"))
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git"),
+            withIntermediateDirectories: true)
+        try Data(
+            """
+            name: Example
+            slug: example
+            version: "1"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            schema:
+              key: str?
+            """.utf8
+        ).write(to: source.appendingPathComponent("config.yaml"))
         let unsupported = fixture.appendingPathComponent("unsupported")
         try FileManager.default.createDirectory(at: unsupported, withIntermediateDirectories: false)
-        try Data("""
-        name: Unsupported
-        slug: unsupported
-        version: "1"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        hassio_role: sensitive-example
-        """.utf8).write(to: unsupported.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Unsupported
+            slug: unsupported
+            version: "1"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            hassio_role: sensitive-example
+            """.utf8
+        ).write(to: unsupported.appendingPathComponent("config.yaml"))
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
             if arguments.first == "clone", let destination = arguments.last {
                 try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
@@ -198,8 +226,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("app-logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let supervisorLog = try SupervisorLog(directory: directory.appendingPathComponent("supervisor-log"))
@@ -208,10 +237,11 @@ final class SupervisorAppsEndpointTests: XCTestCase {
             resolve: { _ in "sha256:" + String(repeating: "a", count: 64) }, report: { _ in }
         )
         try await runtime.activate()
-        await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs, report: { message in
-            do { try supervisorLog.record(message) }
-            catch { XCTFail("Unable to record app metadata rejection") }
-        })
+        await endpoint.attach(
+            runtime: runtime, jobs: appJobs, logs: logs,
+            report: { message in
+                do { try supervisorLog.record(message) } catch { XCTFail("Unable to record app metadata rejection") }
+            })
 
         let rejected = await endpoint.response(to: request("/store/addons/core_unsupported/install", method: "POST"))
         XCTAssertEqual(rejected.status, 400)
@@ -227,46 +257,54 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(installed.first?["slug"] as? String, "core_example")
         XCTAssertEqual(installed.first?["state"] as? String, "stopped")
         XCTAssertEqual(installed.first?["detached"] as? Bool, false)
-        let validate = await endpoint.response(to: request(
-            "/addons/core_example/options/validate", method: "POST", body: #"{"key":"preview"}"#
-        ))
+        let validate = await endpoint.response(
+            to: request(
+                "/addons/core_example/options/validate", method: "POST", body: #"{"key":"preview"}"#
+            ))
         XCTAssertEqual(validate.status, 200)
         let validation = try XCTUnwrap(try data(validate)["data"] as? [String: Any])
         XCTAssertEqual(validation["valid"] as? Bool, true)
         XCTAssertEqual(validation["message"] as? String, "")
         XCTAssertEqual(validation["pwned"] as? Bool, false)
-        let invalidValidation = await endpoint.response(to: request(
-            "/addons/core_example/options/validate", method: "POST", body: #"{"key":42}"#
-        ))
+        let invalidValidation = await endpoint.response(
+            to: request(
+                "/addons/core_example/options/validate", method: "POST", body: #"{"key":42}"#
+            ))
         XCTAssertEqual(invalidValidation.status, 200)
         let invalidResult = try XCTUnwrap(try data(invalidValidation)["data"] as? [String: Any])
         XCTAssertEqual(invalidResult["valid"] as? Bool, false)
         XCTAssertEqual(invalidResult["message"] as? String, "Invalid app option: key.")
         XCTAssertEqual(invalidResult["pwned"] as? Bool, false)
-        let emptyValidation = await endpoint.response(to: request(
-            "/addons/core_example/options/validate", method: "POST", body: "{}"
-        ))
+        let emptyValidation = await endpoint.response(
+            to: request(
+                "/addons/core_example/options/validate", method: "POST", body: "{}"
+            ))
         XCTAssertEqual(emptyValidation.status, 200)
         XCTAssertEqual((try data(emptyValidation)["data"] as? [String: Any])?["valid"] as? Bool, true)
-        let malformedValidation = await endpoint.response(to: request(
-            "/addons/core_example/options/validate", method: "POST", body: "[]"
-        ))
+        let malformedValidation = await endpoint.response(
+            to: request(
+                "/addons/core_example/options/validate", method: "POST", body: "[]"
+            ))
         XCTAssertEqual(malformedValidation.status, 400)
-        let missingValidation = await endpoint.response(to: request(
-            "/addons/core_missing/options/validate", method: "POST", body: "{}"
-        ))
+        let missingValidation = await endpoint.response(
+            to: request(
+                "/addons/core_missing/options/validate", method: "POST", body: "{}"
+            ))
         XCTAssertEqual(missingValidation.status, 404)
         let beforeOptions = try await registry.get("core_example")
-        XCTAssertEqual(try JSONSerialization.jsonObject(with: try XCTUnwrap(beforeOptions?.options)) as? [String: String], [:])
+        XCTAssertEqual(
+            try JSONSerialization.jsonObject(with: try XCTUnwrap(beforeOptions?.options)) as? [String: String], [:])
         let start = await endpoint.response(to: request("/addons/core_example/start", method: "POST"))
         XCTAssertEqual(start.status, 200)
-        let options = await endpoint.response(to: request(
-            "/addons/core_example/options", method: "POST", body: #"{"options":{"key":"value"}}"#
-        ))
+        let options = await endpoint.response(
+            to: request(
+                "/addons/core_example/options", method: "POST", body: #"{"options":{"key":"value"}}"#
+            ))
         XCTAssertEqual(options.status, 200)
-        let invalidOptions = await endpoint.response(to: request(
-            "/addons/core_example/options", method: "POST", body: #"{"options":{"key":42}}"#
-        ))
+        let invalidOptions = await endpoint.response(
+            to: request(
+                "/addons/core_example/options", method: "POST", body: #"{"options":{"key":42}}"#
+            ))
         XCTAssertEqual(invalidOptions.status, 400)
         let detail = await endpoint.response(to: request("/addons/core_example/info"))
         let details = try XCTUnwrap(try data(detail)["data"] as? [String: Any])
@@ -283,47 +321,55 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(schema.first?["name"] as? String, "key")
         let unchanged = await endpoint.response(to: request("/store/addons/core_example/update", method: "POST"))
         XCTAssertEqual(unchanged.status, 409)
-        try Data("""
-        name: Example
-        slug: example
-        version: "2"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        schema:
-          key: int?
-        """.utf8).write(to: directory.appendingPathComponent("catalog/repositories/core/example/config.yaml"))
-        let currentOptions = await endpoint.response(to: request(
-            "/addons/core_example/options", method: "POST", body: #"{"options":{"key":"value"}}"#
-        ))
+        try Data(
+            """
+            name: Example
+            slug: example
+            version: "2"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            schema:
+              key: int?
+            """.utf8
+        ).write(to: directory.appendingPathComponent("catalog/repositories/core/example/config.yaml"))
+        let currentOptions = await endpoint.response(
+            to: request(
+                "/addons/core_example/options", method: "POST", body: #"{"options":{"key":"value"}}"#
+            ))
         XCTAssertEqual(currentOptions.status, 200)
-        let currentValidation = await endpoint.response(to: request(
-            "/addons/core_example/options/validate", method: "POST", body: "{}"
-        ))
+        let currentValidation = await endpoint.response(
+            to: request(
+                "/addons/core_example/options/validate", method: "POST", body: "{}"
+            ))
         XCTAssertEqual(currentValidation.status, 200)
         XCTAssertEqual((try data(currentValidation)["data"] as? [String: Any])?["valid"] as? Bool, true)
-        let changedSchemaValidation = await endpoint.response(to: request(
-            "/addons/core_example/options/validate", method: "POST", body: #"{"key":42}"#
-        ))
+        let changedSchemaValidation = await endpoint.response(
+            to: request(
+                "/addons/core_example/options/validate", method: "POST", body: #"{"key":42}"#
+            ))
         XCTAssertEqual(changedSchemaValidation.status, 200)
         XCTAssertEqual((try data(changedSchemaValidation)["data"] as? [String: Any])?["valid"] as? Bool, false)
         let incompatible = await endpoint.response(to: request("/store/addons/core_example/update", method: "POST"))
         XCTAssertEqual(incompatible.status, 400)
-        try Data("""
-        name: Example
-        slug: example
-        version: "2"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        schema:
-          key: str?
-        """.utf8).write(to: directory.appendingPathComponent("catalog/repositories/core/example/config.yaml"))
+        try Data(
+            """
+            name: Example
+            slug: example
+            version: "2"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            schema:
+              key: str?
+            """.utf8
+        ).write(to: directory.appendingPathComponent("catalog/repositories/core/example/config.yaml"))
         let update = await endpoint.response(to: request("/store/addons/core_example/update", method: "POST"))
         XCTAssertEqual(update.status, 200)
         let updated = try await registry.get("core_example")
         XCTAssertEqual(updated?.version, "2")
         XCTAssertEqual(updated?.state, .running)
-        XCTAssertEqual(try JSONSerialization.jsonObject(with: try XCTUnwrap(updated?.options)) as? [String: String],
-                       ["key": "value"])
+        XCTAssertEqual(
+            try JSONSerialization.jsonObject(with: try XCTUnwrap(updated?.options)) as? [String: String],
+            ["key": "value"])
         let store = try await logs.store(for: "core_example")
         try store.write(Data("app output\n".utf8))
         let output = await endpoint.response(to: request("/addons/core_example/logs"))
@@ -343,21 +389,24 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         guard case .data(let latestBytes) = latest.body else { return XCTFail("Expected latest log data") }
         XCTAssertEqual(String(decoding: latestBytes, as: UTF8.self), "app output\nnew output\n")
         let cursor = try XCTUnwrap(follow.headers["x-first-cursor"])
-        let ranged = await endpoint.response(to: SupervisorHTTPRequest(
-            method: "GET", target: "/addons/core_example/logs", range: "entries=\(cursor):1:1", body: Data()
-        ))
+        let ranged = await endpoint.response(
+            to: SupervisorHTTPRequest(
+                method: "GET", target: "/addons/core_example/logs", range: "entries=\(cursor):1:1", body: Data()
+            ))
         XCTAssertEqual(ranged.status, 200)
         guard case .data(let rangedBytes) = ranged.body else { return XCTFail("Expected paged log data") }
         XCTAssertEqual(String(decoding: rangedBytes, as: UTF8.self), "new output\n")
         let badQuery = await endpoint.response(to: request("/addons/core_example/logs?invalid=1"))
         XCTAssertEqual(badQuery.status, 400)
-        let uninstall = await endpoint.response(to: request(
-            "/addons/core_example/uninstall", method: "POST", body: #"{"remove_config":true}"#
-        ))
+        let uninstall = await endpoint.response(
+            to: request(
+                "/addons/core_example/uninstall", method: "POST", body: #"{"remove_config":true}"#
+            ))
         XCTAssertEqual(uninstall.status, 200)
         let removed = try await registry.get("core_example")
         XCTAssertNil(removed)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("data/core_example").path))
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent("data/core_example").path))
         try await runtime.suspend()
     }
 
@@ -382,10 +431,11 @@ final class SupervisorAppsEndpointTests: XCTestCase {
     func testRepositoryAdditionRejectsLocalAndUnsupportedSchemes() async throws {
         let endpoint = try makeEndpoint()
         for repository in ["file:///tmp/apps", "https://user:password@example.com/apps"] {
-            let response = await endpoint.response(to: request(
-                "/store/repositories", method: "POST",
-                body: #"{"repository":"\#(repository)"}"#
-            ))
+            let response = await endpoint.response(
+                to: request(
+                    "/store/repositories", method: "POST",
+                    body: #"{"repository":"\#(repository)"}"#
+                ))
             XCTAssertEqual(response.status, 400)
         }
     }
@@ -393,14 +443,16 @@ final class SupervisorAppsEndpointTests: XCTestCase {
     func testRepositoryDeletionAcceptsEmptyJSONFromHomeAssistant() async throws {
         let endpoint = try makeEndpoint()
         for body in ["", "{}"] {
-            let response = await endpoint.response(to: request(
-                "/store/repositories/12345678", method: "DELETE", body: body
-            ))
+            let response = await endpoint.response(
+                to: request(
+                    "/store/repositories/12345678", method: "DELETE", body: body
+                ))
             XCTAssertEqual(response.status, 404)
         }
-        let invalid = await endpoint.response(to: request(
-            "/store/repositories/12345678", method: "DELETE", body: #"{"unexpected":true}"#
-        ))
+        let invalid = await endpoint.response(
+            to: request(
+                "/store/repositories/12345678", method: "DELETE", body: #"{"unexpected":true}"#
+            ))
         XCTAssertEqual(invalid.status, 400)
     }
 
@@ -408,8 +460,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let fixture = directory.appendingPathComponent("fixture")
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git"),
+            withIntermediateDirectories: true)
         try Data("name: Example\nurl: https://example.com/apps\nmaintainer: Example\n".utf8)
             .write(to: fixture.appendingPathComponent("repository.yaml"))
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("apps")) { arguments in
@@ -423,17 +476,19 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let listed = await endpoint.response(to: request("/store/repositories"))
         let repositories = try XCTUnwrap(try data(listed)["data"] as? [[String: Any]])
         XCTAssertTrue(repositories.contains { $0["source"] as? String == first })
-        let added = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/second"}"#
-        ))
+        let added = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/second"}"#
+            ))
         XCTAssertEqual(added.status, 200)
         try await endpoint.reconcileRepositories([second])
         let after = await endpoint.response(to: request("/store/repositories"))
         let remaining = try XCTUnwrap(try data(after)["data"] as? [[String: Any]])
         XCTAssertFalse(remaining.contains { $0["source"] as? String == first })
         XCTAssertTrue(remaining.contains { $0["source"] as? String == second })
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: directory.appendingPathComponent("apps/repositories.plist").path))
+        XCTAssertTrue(
+            FileManager.default.fileExists(
+                atPath: directory.appendingPathComponent("apps/repositories.plist").path))
     }
 
     func testRouterDispatchesAppRoutesToCatalog() async throws {
@@ -443,8 +498,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let jobsDirectory = directory.appendingPathComponent("jobs")
         let backupsDirectory = directory.appendingPathComponent("backups")
         for path in [logsDirectory, jobsDirectory, backupsDirectory] {
-            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true,
-                                                   attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: path, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
         }
         let router = SupervisorRouter(
             logs: SupervisorLogEndpoint(log: try SupervisorLog(directory: logsDirectory)),
@@ -464,14 +520,16 @@ final class SupervisorAppsEndpointTests: XCTestCase {
     func testReadsYAMLAppConfiguration() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".yaml")
         defer { try? FileManager.default.removeItem(at: file) }
-        try Data("""
-        name: Example
-        slug: example
-        version: "1.2.3"
-        arch:
-          - aarch64
-        image: ghcr.io/example/app
-        """.utf8).write(to: file)
+        try Data(
+            """
+            name: Example
+            slug: example
+            version: "1.2.3"
+            arch:
+              - aarch64
+            image: ghcr.io/example/app
+            """.utf8
+        ).write(to: file)
 
         let config = try XCTUnwrap(SupervisorAppsEndpoint.readMapping(file))
         XCTAssertEqual(config["name"] as? String, "Example")
@@ -483,21 +541,26 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let fixture = directory.appendingPathComponent("fixture")
-        for (folder, slug) in [("silabs-multiprotocol", "silabs_multiprotocol"),
-                               ("speech_to_phrase", "speech-to-phrase")] {
+        for (folder, slug) in [
+            ("silabs-multiprotocol", "silabs_multiprotocol"),
+            ("speech_to_phrase", "speech-to-phrase"),
+        ] {
             let app = fixture.appendingPathComponent(folder)
             try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-            try Data("""
-            name: Example
-            slug: \(slug)
-            description: Example app
-            version: "1.0"
-            arch: [aarch64]
-            image: ghcr.io/example/app
-            """.utf8).write(to: app.appendingPathComponent("config.yaml"))
+            try Data(
+                """
+                name: Example
+                slug: \(slug)
+                description: Example app
+                version: "1.0"
+                arch: [aarch64]
+                image: ghcr.io/example/app
+                """.utf8
+            ).write(to: app.appendingPathComponent("config.yaml"))
         }
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git"),
+            withIntermediateDirectories: true)
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("apps")) { arguments in
             if arguments.first == "clone", let destination = arguments.last {
                 try FileManager.default.copyItem(at: fixture, to: URL(fileURLWithPath: destination))
@@ -508,8 +571,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let outer = try data(store)
         let contents = try XCTUnwrap(outer["data"] as? [String: Any])
         let apps = try XCTUnwrap(contents["addons"] as? [[String: Any]])
-        XCTAssertEqual(apps.compactMap { $0["slug"] as? String }.sorted(),
-                       ["core_silabs_multiprotocol", "core_speech-to-phrase"])
+        XCTAssertEqual(
+            apps.compactMap { $0["slug"] as? String }.sorted(),
+            ["core_silabs_multiprotocol", "core_speech-to-phrase"])
 
         let reload = await endpoint.response(to: request("/store/reload", method: "POST"))
         XCTAssertEqual(reload.status, 200)
@@ -538,13 +602,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let endpoint = try SupervisorAppsEndpoint(directory: directory) { arguments in
             if arguments.first == "clone", let destination = arguments.last {
-                try FileManager.default.createDirectory(at: URL(fileURLWithPath: destination),
-                                                        withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(
+                    at: URL(fileURLWithPath: destination),
+                    withIntermediateDirectories: true)
             }
         }
-        let response = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/apps"}"#
-        ))
+        let response = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/apps"}"#
+            ))
         XCTAssertEqual(response.status, 500)
     }
 
@@ -554,17 +620,20 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let fixture = directory.appendingPathComponent("fixture")
         let app = fixture.appendingPathComponent("example")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
-                                                withIntermediateDirectories: true)
-        try Data("""
-        name: Example
-        slug: example
-        description: Example app
-        version: "1.0"
-        arch: [aarch64]
-        options:
-          enabled: true
-        """.utf8).write(to: app.appendingPathComponent("config.yaml"))
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git"),
+            withIntermediateDirectories: true)
+        try Data(
+            """
+            name: Example
+            slug: example
+            description: Example app
+            version: "1.0"
+            arch: [aarch64]
+            options:
+              enabled: true
+            """.utf8
+        ).write(to: app.appendingPathComponent("config.yaml"))
         let icon = Data([137, 80, 78, 71, 13, 10, 26, 10])
         let logo = Data([137, 80, 78, 71, 13, 10, 26, 10, 1])
         try icon.write(to: app.appendingPathComponent("icon.png"))
@@ -590,7 +659,7 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         for (resource, expected, contentType) in [
             ("icon", icon, "image/png"), ("logo", logo, "image/png"),
             ("documentation", Data("App documentation".utf8), "text/plain"),
-            ("changelog", Data("App changelog".utf8), "text/plain")
+            ("changelog", Data("App changelog".utf8), "text/plain"),
         ] {
             let response = await endpoint.response(to: request("/addons/core_example/\(resource)"))
             XCTAssertEqual(response.status, 200)
@@ -608,8 +677,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let fixture = directory.appendingPathComponent("fixture")
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git"),
+            withIntermediateDirectories: true)
         try Data("name: Zigbee2MQTT\nurl: https://github.com/Zigbee2MQTT/hassio-zigbee2mqtt\nmaintainer: Z2M\n".utf8)
             .write(to: fixture.appendingPathComponent("repository.yaml"))
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("apps")) { arguments in
@@ -618,9 +688,10 @@ final class SupervisorAppsEndpointTests: XCTestCase {
             }
         }
         let mixedCaseURL = "https://github.com/Zigbee2MQTT/hassio-zigbee2mqtt"
-        let added = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"\#(mixedCaseURL)"}"#
-        ))
+        let added = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"\#(mixedCaseURL)"}"#
+            ))
         XCTAssertEqual(added.status, 200)
         let addedData = try XCTUnwrap(try data(added)["data"] as? [String: Any])
         XCTAssertTrue(addedData.isEmpty)
@@ -632,9 +703,10 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(repo["slug"] as? String, "45df7312")
 
         // Adding the same URL in lowercase must be rejected as duplicate.
-        let duplicate = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"\#(mixedCaseURL.lowercased())"}"#
-        ))
+        let duplicate = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"\#(mixedCaseURL.lowercased())"}"#
+            ))
         XCTAssertEqual(duplicate.status, 400)
     }
 
@@ -644,21 +716,24 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let fixture = directory.appendingPathComponent("fixture")
         let source = fixture.appendingPathComponent("editor")
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git"),
+            withIntermediateDirectories: true)
         try Data("name: Custom\nurl: https://example.com/custom\nmaintainer: Example\n".utf8)
             .write(to: fixture.appendingPathComponent("repository.yaml"))
-        try Data("""
-        name: Editor
-        slug: editor
-        version: "1"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        ingress: true
-        ingress_entry: /ui
-        ports:
-          "8080/tcp": 8081
-        """.utf8).write(to: source.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Editor
+            slug: editor
+            version: "1"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            ingress: true
+            ingress_entry: /ui
+            ports:
+              "8080/tcp": 8081
+            """.utf8
+        ).write(to: source.appendingPathComponent("config.yaml"))
 
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
             if arguments.first == "clone", let destination = arguments.last {
@@ -669,8 +744,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -683,9 +759,10 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs, ingress: ingress)
 
         let repoURL = "https://example.com/custom"
-        let addRepo = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"\#(repoURL)"}"#
-        ))
+        let addRepo = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"\#(repoURL)"}"#
+            ))
         XCTAssertEqual(addRepo.status, 200)
         let reposResponse = await endpoint.response(to: request("/store/repositories"))
         let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
@@ -766,36 +843,43 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         for dir in [withSchema, noSchema, falseSchema] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
-                                                withIntermediateDirectories: true)
-        try Data("""
-        name: With Schema
-        slug: with_schema
-        version: "1"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        options:
-          key: default_value
-        schema:
-          key: str?
-        """.utf8).write(to: withSchema.appendingPathComponent("config.yaml"))
-        try Data("""
-        name: No Schema
-        slug: no_schema
-        version: "1"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        options:
-          mode: auto
-        """.utf8).write(to: noSchema.appendingPathComponent("config.yaml"))
-        try Data("""
-        name: False Schema
-        slug: false_schema
-        version: "1"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        schema: false
-        """.utf8).write(to: falseSchema.appendingPathComponent("config.yaml"))
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git"),
+            withIntermediateDirectories: true)
+        try Data(
+            """
+            name: With Schema
+            slug: with_schema
+            version: "1"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            options:
+              key: default_value
+            schema:
+              key: str?
+            """.utf8
+        ).write(to: withSchema.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: No Schema
+            slug: no_schema
+            version: "1"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            options:
+              mode: auto
+            """.utf8
+        ).write(to: noSchema.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: False Schema
+            slug: false_schema
+            version: "1"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            schema: false
+            """.utf8
+        ).write(to: falseSchema.appendingPathComponent("config.yaml"))
 
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
             if arguments.first == "clone", let destination = arguments.last {
@@ -806,8 +890,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -823,44 +908,51 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         }
 
         // Unknown keys are stripped on POST /options and accepted on /options/validate
-        let validateUnknown = await endpoint.response(to: request(
-            "/addons/core_with_schema/options/validate", method: "POST",
-            body: #"{"key":"updated","extra":"ignored"}"#
-        ))
+        let validateUnknown = await endpoint.response(
+            to: request(
+                "/addons/core_with_schema/options/validate", method: "POST",
+                body: #"{"key":"updated","extra":"ignored"}"#
+            ))
         XCTAssertEqual(validateUnknown.status, 200)
         let validatedUnknownData = try XCTUnwrap(try data(validateUnknown)["data"] as? [String: Any])
         XCTAssertEqual(validatedUnknownData["valid"] as? Bool, true)
         XCTAssertEqual(validatedUnknownData["pwned"] as? Bool, false)
 
-        let setWithUnknown = await endpoint.response(to: request(
-            "/addons/core_with_schema/options", method: "POST",
-            body: #"{"options":{"key":"updated","extra":"ignored"}}"#
-        ))
+        let setWithUnknown = await endpoint.response(
+            to: request(
+                "/addons/core_with_schema/options", method: "POST",
+                body: #"{"options":{"key":"updated","extra":"ignored"}}"#
+            ))
         XCTAssertEqual(setWithUnknown.status, 200)
         let savedRecord = try await registry.get("core_with_schema")
         let savedWithSchema = try XCTUnwrap(savedRecord)
-        XCTAssertEqual(try JSONSerialization.jsonObject(with: savedWithSchema.options) as? [String: String],
-                       ["key": "updated"])
+        XCTAssertEqual(
+            try JSONSerialization.jsonObject(with: savedWithSchema.options) as? [String: String],
+            ["key": "updated"])
 
         // options: null resets to config.yaml defaults
-        let reset = await endpoint.response(to: request(
-            "/addons/core_with_schema/options", method: "POST", body: #"{"options":null}"#
-        ))
+        let reset = await endpoint.response(
+            to: request(
+                "/addons/core_with_schema/options", method: "POST", body: #"{"options":null}"#
+            ))
         XCTAssertEqual(reset.status, 200)
         let resetRecord = try await registry.get("core_with_schema")
         let afterReset = try XCTUnwrap(resetRecord)
-        XCTAssertEqual(try JSONSerialization.jsonObject(with: afterReset.options) as? [String: String],
-                       ["key": "default_value"])
+        XCTAssertEqual(
+            try JSONSerialization.jsonObject(with: afterReset.options) as? [String: String],
+            ["key": "default_value"])
 
         // Apps without schema or with schema: false accept options and validate as valid
         for slug in ["core_no_schema", "core_false_schema"] {
-            let setOpt = await endpoint.response(to: request(
-                "/addons/\(slug)/options", method: "POST", body: #"{"options":{"anything":123}}"#
-            ))
+            let setOpt = await endpoint.response(
+                to: request(
+                    "/addons/\(slug)/options", method: "POST", body: #"{"options":{"anything":123}}"#
+                ))
             XCTAssertEqual(setOpt.status, 200, slug)
-            let valOpt = await endpoint.response(to: request(
-                "/addons/\(slug)/options/validate", method: "POST", body: #"{"anything":123}"#
-            ))
+            let valOpt = await endpoint.response(
+                to: request(
+                    "/addons/\(slug)/options/validate", method: "POST", body: #"{"anything":123}"#
+                ))
             XCTAssertEqual(valOpt.status, 200, slug)
             let valData = try XCTUnwrap(try data(valOpt)["data"] as? [String: Any])
             XCTAssertEqual(valData["valid"] as? Bool, true)
@@ -878,17 +970,20 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let brokenApp = fixture.appendingPathComponent("broken")
         try FileManager.default.createDirectory(at: validApp, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: brokenApp, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git"),
+            withIntermediateDirectories: true)
         try Data("name: Custom\nurl: https://example.com/custom\nmaintainer: Example\n".utf8)
             .write(to: fixture.appendingPathComponent("repository.yaml"))
-        try Data("""
-        name: Valid
-        slug: valid
-        version: "1"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        """.utf8).write(to: validApp.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Valid
+            slug: valid
+            version: "1"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            """.utf8
+        ).write(to: validApp.appendingPathComponent("config.yaml"))
         try Data(":::invalid yaml:::\n\t[unclosed".utf8)
             .write(to: brokenApp.appendingPathComponent("config.yaml"))
 
@@ -901,8 +996,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -913,9 +1009,10 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
 
         let repoURL = "https://example.com/custom"
-        let addRepo = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"\#(repoURL)"}"#
-        ))
+        let addRepo = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"\#(repoURL)"}"#
+            ))
         XCTAssertEqual(addRepo.status, 200)
         let reposResponse = await endpoint.response(to: request("/store/repositories"))
         let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
@@ -935,17 +1032,19 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         }
 
         // Install app from custom repo -> DELETE repository must be rejected with 400
-        let installResponse = await endpoint.response(to: request(
-            "/store/addons/\(repoSlug)_valid/install", method: "POST"
-        ))
+        let installResponse = await endpoint.response(
+            to: request(
+                "/store/addons/\(repoSlug)_valid/install", method: "POST"
+            ))
         XCTAssertEqual(installResponse.status, 200)
         let refused = await endpoint.response(to: request("/store/repositories/\(repoSlug)", method: "DELETE"))
         XCTAssertEqual(refused.status, 400)
 
         // Uninstall app -> DELETE repository now succeeds
-        let uninstallResponse = await endpoint.response(to: request(
-            "/addons/\(repoSlug)_valid/uninstall", method: "POST"
-        ))
+        let uninstallResponse = await endpoint.response(
+            to: request(
+                "/addons/\(repoSlug)_valid/uninstall", method: "POST"
+            ))
         XCTAssertEqual(uninstallResponse.status, 200)
         let removed = await endpoint.response(to: request("/store/repositories/\(repoSlug)", method: "DELETE"))
         XCTAssertEqual(removed.status, 200)
@@ -963,13 +1062,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
             at: catalogDirectory.appendingPathComponent("repositories/core/.git", isDirectory: true),
             withIntermediateDirectories: true
         )
-        try Data("""
-        name: Example
-        slug: example
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        """.utf8).write(to: appDirectory.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Example
+            slug: example
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            """.utf8
+        ).write(to: appDirectory.appendingPathComponent("config.yaml"))
 
         let testBootID = "abcdef0123456789abcdef0123456789"
         let endpoint = try SupervisorAppsEndpoint(directory: catalogDirectory, bootID: testBootID) { _ in }
@@ -977,8 +1078,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let liveStats = SupervisorAppStats(
@@ -1010,25 +1112,29 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(stoppedData["cpu_percent"] as? Double, 0.0)
 
         // Security endpoint
-        let invalidSecurity = await endpoint.response(to: request(
-            "/addons/core_example/security", method: "POST", body: #"{"protected":"yes"}"#
-        ))
+        let invalidSecurity = await endpoint.response(
+            to: request(
+                "/addons/core_example/security", method: "POST", body: #"{"protected":"yes"}"#
+            ))
         XCTAssertEqual(invalidSecurity.status, 400)
-        let setSecurity = await endpoint.response(to: request(
-            "/addons/core_example/security", method: "POST", body: #"{"protected":false}"#
-        ))
+        let setSecurity = await endpoint.response(
+            to: request(
+                "/addons/core_example/security", method: "POST", body: #"{"protected":false}"#
+            ))
         XCTAssertEqual(setSecurity.status, 200)
 
         // Sys options endpoint
-        let invalidSys = await endpoint.response(to: request(
-            "/addons/core_example/sys_options", method: "POST",
-            body: #"{"system_managed":false,"system_managed_config_entry":"entry-1"}"#
-        ))
+        let invalidSys = await endpoint.response(
+            to: request(
+                "/addons/core_example/sys_options", method: "POST",
+                body: #"{"system_managed":false,"system_managed_config_entry":"entry-1"}"#
+            ))
         XCTAssertEqual(invalidSys.status, 400)
-        let setSys = await endpoint.response(to: request(
-            "/addons/core_example/sys_options", method: "POST",
-            body: #"{"system_managed":true,"system_managed_config_entry":"entry-1"}"#
-        ))
+        let setSys = await endpoint.response(
+            to: request(
+                "/addons/core_example/sys_options", method: "POST",
+                body: #"{"system_managed":true,"system_managed_config_entry":"entry-1"}"#
+            ))
         XCTAssertEqual(setSys.status, 200)
 
         // Verify reflected in /addons/{slug}/info
@@ -1052,13 +1158,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(runningData["blk_write"] as? Int, 4096)
 
         // Rebuild app (foreground & background)
-        let rebuildSync = await endpoint.response(to: request(
-            "/addons/core_example/rebuild", method: "POST", body: #"{"force":true}"#
-        ))
+        let rebuildSync = await endpoint.response(
+            to: request(
+                "/addons/core_example/rebuild", method: "POST", body: #"{"force":true}"#
+            ))
         XCTAssertEqual(rebuildSync.status, 200)
-        let rebuildBg = await endpoint.response(to: request(
-            "/addons/core_example/rebuild", method: "POST", body: #"{"background":true}"#
-        ))
+        let rebuildBg = await endpoint.response(
+            to: request(
+                "/addons/core_example/rebuild", method: "POST", body: #"{"background":true}"#
+            ))
         XCTAssertEqual(rebuildBg.status, 200)
         let rebuildData = try XCTUnwrap(try data(rebuildBg)["data"] as? [String: Any])
         let jobID = try XCTUnwrap(rebuildData["job_id"] as? String)
@@ -1092,17 +1200,20 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let fixture = directory.appendingPathComponent("fixture", isDirectory: true)
         let appDir = fixture.appendingPathComponent("example", isDirectory: true)
         try FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git", isDirectory: true),
+            withIntermediateDirectories: true)
         try Data("name: Custom Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
         let configURL = appDir.appendingPathComponent("config.yaml")
-        try Data("""
-        name: Example
-        slug: example
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        """.utf8).write(to: configURL)
+        try Data(
+            """
+            name: Example
+            slug: example
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            """.utf8
+        ).write(to: configURL)
 
         let gitCalls = GitCallRecorder()
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
@@ -1115,8 +1226,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -1127,13 +1239,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
 
         // Add custom repo
-        let addRepo = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/repo"}"#
-        ))
+        let addRepo = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/repo"}"#
+            ))
         XCTAssertEqual(addRepo.status, 200)
         let reposResponse = await endpoint.response(to: request("/store/repositories"))
         let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
-        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/repo" }?["slug"] as? String)
+        let repoSlug = try XCTUnwrap(
+            repos.first { $0["source"] as? String == "https://example.com/repo" }?["slug"] as? String)
 
         // POST /addons/reload triggers git pull/clone
         let reload = await endpoint.response(to: request("/addons/reload", method: "POST"))
@@ -1153,31 +1267,37 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(cloneCountAfter, cloneCountBefore + 1)
 
         // Versioned install: wrong version -> 404, right version -> 200
-        let wrongInstall = await endpoint.response(to: request(
-            "/store/addons/\(repoSlug)_example/install/9.9.9", method: "POST"
-        ))
+        let wrongInstall = await endpoint.response(
+            to: request(
+                "/store/addons/\(repoSlug)_example/install/9.9.9", method: "POST"
+            ))
         XCTAssertEqual(wrongInstall.status, 404)
-        let rightInstall = await endpoint.response(to: request(
-            "/store/addons/\(repoSlug)_example/install/1.0.0", method: "POST"
-        ))
+        let rightInstall = await endpoint.response(
+            to: request(
+                "/store/addons/\(repoSlug)_example/install/1.0.0", method: "POST"
+            ))
         XCTAssertEqual(rightInstall.status, 200)
 
         // Bump version in cloned repo and test versioned update
         let installedConfig = directory.appendingPathComponent("catalog/repositories/\(repoSlug)/example/config.yaml")
-        try Data("""
-        name: Example
-        slug: example
-        version: "2.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/app
-        """.utf8).write(to: installedConfig)
-        let wrongUpdate = await endpoint.response(to: request(
-            "/store/addons/\(repoSlug)_example/update/1.5.0", method: "POST"
-        ))
+        try Data(
+            """
+            name: Example
+            slug: example
+            version: "2.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/app
+            """.utf8
+        ).write(to: installedConfig)
+        let wrongUpdate = await endpoint.response(
+            to: request(
+                "/store/addons/\(repoSlug)_example/update/1.5.0", method: "POST"
+            ))
         XCTAssertEqual(wrongUpdate.status, 404)
-        let rightUpdate = await endpoint.response(to: request(
-            "/store/addons/\(repoSlug)_example/update/2.0.0", method: "POST"
-        ))
+        let rightUpdate = await endpoint.response(
+            to: request(
+                "/store/addons/\(repoSlug)_example/update/2.0.0", method: "POST"
+            ))
         XCTAssertEqual(rightUpdate.status, 200)
         let updatedRecord = try await registry.get("\(repoSlug)_example")
         XCTAssertEqual(updatedRecord?.version, "2.0.0")
@@ -1193,26 +1313,31 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let manualAppDir = fixture.appendingPathComponent("manualapp", isDirectory: true)
         try FileManager.default.createDirectory(at: autoAppDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: manualAppDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git", isDirectory: true),
+            withIntermediateDirectories: true)
         try Data("name: Custom Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
-        try Data("""
-        name: Auto App
-        slug: autoapp
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/autoapp
-        boot: auto
-        watchdog: http://[HOST]:[PORT:8099]/health
-        """.utf8).write(to: autoAppDir.appendingPathComponent("config.yaml"))
-        try Data("""
-        name: Manual Only App
-        slug: manualapp
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/manualapp
-        boot: manual_only
-        """.utf8).write(to: manualAppDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Auto App
+            slug: autoapp
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/autoapp
+            boot: auto
+            watchdog: http://[HOST]:[PORT:8099]/health
+            """.utf8
+        ).write(to: autoAppDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Manual Only App
+            slug: manualapp
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/manualapp
+            boot: manual_only
+            """.utf8
+        ).write(to: manualAppDir.appendingPathComponent("config.yaml"))
 
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
             if arguments.first == "clone", let destination = arguments.last {
@@ -1223,8 +1348,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -1234,13 +1360,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         try await runtime.activate()
         await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
 
-        let addRepo = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/lifecycle"}"#
-        ))
+        let addRepo = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/lifecycle"}"#
+            ))
         XCTAssertEqual(addRepo.status, 200)
         let reposResponse = await endpoint.response(to: request("/store/repositories"))
         let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
-        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/lifecycle" }?["slug"] as? String)
+        let repoSlug = try XCTUnwrap(
+            repos.first { $0["source"] as? String == "https://example.com/lifecycle" }?["slug"] as? String)
         let autoSlug = "\(repoSlug)_autoapp"
         let manualSlug = "\(repoSlug)_manualapp"
 
@@ -1250,10 +1378,11 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(installManual.status, 200)
 
         // Configure boot, auto_update, watchdog via POST /addons/{slug}/options
-        let setOpts = await endpoint.response(to: request(
-            "/addons/\(autoSlug)/options", method: "POST",
-            body: #"{"boot":"manual","auto_update":true,"watchdog":true}"#
-        ))
+        let setOpts = await endpoint.response(
+            to: request(
+                "/addons/\(autoSlug)/options", method: "POST",
+                body: #"{"boot":"manual","auto_update":true,"watchdog":true}"#
+            ))
         XCTAssertEqual(setOpts.status, 200)
         let autoInfoResponse = await endpoint.response(to: request("/addons/\(autoSlug)/info"))
         let autoInfo = try XCTUnwrap(try data(autoInfoResponse)["data"] as? [String: Any])
@@ -1263,31 +1392,36 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(autoInfo["watchdog"] as? Bool, true)
 
         // manual_only app rejects boot: "auto"
-        let badBoot = await endpoint.response(to: request(
-            "/addons/\(manualSlug)/options", method: "POST",
-            body: #"{"boot":"auto"}"#
-        ))
+        let badBoot = await endpoint.response(
+            to: request(
+                "/addons/\(manualSlug)/options", method: "POST",
+                body: #"{"boot":"auto"}"#
+            ))
         XCTAssertEqual(badBoot.status, 400)
 
         // Bump both apps to 2.0.0 in the local repo and trigger POST /store/reload
         let repoRoot = directory.appendingPathComponent("catalog/repositories/\(repoSlug)")
-        try Data("""
-        name: Auto App
-        slug: autoapp
-        version: "2.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/autoapp
-        boot: auto
-        watchdog: http://[HOST]:[PORT:8099]/health
-        """.utf8).write(to: repoRoot.appendingPathComponent("autoapp/config.yaml"))
-        try Data("""
-        name: Manual Only App
-        slug: manualapp
-        version: "2.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/manualapp
-        boot: manual_only
-        """.utf8).write(to: repoRoot.appendingPathComponent("manualapp/config.yaml"))
+        try Data(
+            """
+            name: Auto App
+            slug: autoapp
+            version: "2.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/autoapp
+            boot: auto
+            watchdog: http://[HOST]:[PORT:8099]/health
+            """.utf8
+        ).write(to: repoRoot.appendingPathComponent("autoapp/config.yaml"))
+        try Data(
+            """
+            name: Manual Only App
+            slug: manualapp
+            version: "2.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/manualapp
+            boot: manual_only
+            """.utf8
+        ).write(to: repoRoot.appendingPathComponent("manualapp/config.yaml"))
 
         let reload = await endpoint.response(to: request("/store/reload", method: "POST"))
         XCTAssertEqual(reload.status, 200)
@@ -1307,20 +1441,23 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let fixture = directory.appendingPathComponent("fixture", isDirectory: true)
         let appDir = fixture.appendingPathComponent("netapp", isDirectory: true)
         try FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git", isDirectory: true),
+            withIntermediateDirectories: true)
         try Data("name: Custom Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
-        try Data("""
-        name: Net App
-        slug: netapp
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/netapp
-        ports:
-          "53/tcp": 5353
-          "53/udp": 5353
-          "8080/tcp": null
-        """.utf8).write(to: appDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Net App
+            slug: netapp
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/netapp
+            ports:
+              "53/tcp": 5353
+              "53/udp": 5353
+              "8080/tcp": null
+            """.utf8
+        ).write(to: appDir.appendingPathComponent("config.yaml"))
 
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
             if arguments.first == "clone", let destination = arguments.last {
@@ -1331,8 +1468,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -1342,13 +1480,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         try await runtime.activate()
         await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
 
-        let addRepo = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/net"}"#
-        ))
+        let addRepo = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/net"}"#
+            ))
         XCTAssertEqual(addRepo.status, 200)
         let reposResponse = await endpoint.response(to: request("/store/repositories"))
         let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
-        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/net" }?["slug"] as? String)
+        let repoSlug = try XCTUnwrap(
+            repos.first { $0["source"] as? String == "https://example.com/net" }?["slug"] as? String)
         let slug = "\(repoSlug)_netapp"
 
         let install = await endpoint.response(to: request("/addons/\(slug)/install", method: "POST"))
@@ -1362,10 +1502,11 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertTrue(initialNetwork["8080/tcp"] is NSNull)
 
         // Remap 8080/tcp -> 9090 and unmap 53/tcp -> null
-        let remap = await endpoint.response(to: request(
-            "/addons/\(slug)/options", method: "POST",
-            body: #"{"network":{"8080/tcp":9090,"53/tcp":null}}"#
-        ))
+        let remap = await endpoint.response(
+            to: request(
+                "/addons/\(slug)/options", method: "POST",
+                body: #"{"network":{"8080/tcp":9090,"53/tcp":null}}"#
+            ))
         XCTAssertEqual(remap.status, 200)
         let remappedInfoResp = await endpoint.response(to: request("/addons/\(slug)/info"))
         let remappedInfo = try XCTUnwrap(try data(remappedInfoResp)["data"] as? [String: Any])
@@ -1375,24 +1516,27 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(remappedNetwork["8080/tcp"] as? Int, 9090)
 
         // Unknown port key rejected
-        let unknownPort = await endpoint.response(to: request(
-            "/addons/\(slug)/options", method: "POST",
-            body: #"{"network":{"9999/tcp":9999}}"#
-        ))
+        let unknownPort = await endpoint.response(
+            to: request(
+                "/addons/\(slug)/options", method: "POST",
+                body: #"{"network":{"9999/tcp":9999}}"#
+            ))
         XCTAssertEqual(unknownPort.status, 400)
 
         // Host port collision on same transport rejected
-        let collision = await endpoint.response(to: request(
-            "/addons/\(slug)/options", method: "POST",
-            body: #"{"network":{"53/tcp":9090}}"#
-        ))
+        let collision = await endpoint.response(
+            to: request(
+                "/addons/\(slug)/options", method: "POST",
+                body: #"{"network":{"53/tcp":9090}}"#
+            ))
         XCTAssertEqual(collision.status, 400)
 
         // Reset network to defaults via null
-        let reset = await endpoint.response(to: request(
-            "/addons/\(slug)/options", method: "POST",
-            body: #"{"network":null}"#
-        ))
+        let reset = await endpoint.response(
+            to: request(
+                "/addons/\(slug)/options", method: "POST",
+                body: #"{"network":null}"#
+            ))
         XCTAssertEqual(reset.status, 200)
         let resetInfoResp = await endpoint.response(to: request("/addons/\(slug)/info"))
         let resetInfo = try XCTUnwrap(try data(resetInfoResp)["data"] as? [String: Any])
@@ -1412,24 +1556,29 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let plainAppDir = fixture.appendingPathComponent("plainapp", isDirectory: true)
         try FileManager.default.createDirectory(at: audioAppDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: plainAppDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git", isDirectory: true),
+            withIntermediateDirectories: true)
         try Data("name: Audio Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
-        try Data("""
-        name: Voice App
-        slug: voiceapp
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/voiceapp
-        audio: true
-        """.utf8).write(to: audioAppDir.appendingPathComponent("config.yaml"))
-        try Data("""
-        name: Plain App
-        slug: plainapp
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/plainapp
-        """.utf8).write(to: plainAppDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Voice App
+            slug: voiceapp
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/voiceapp
+            audio: true
+            """.utf8
+        ).write(to: audioAppDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Plain App
+            slug: plainapp
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/plainapp
+            """.utf8
+        ).write(to: plainAppDir.appendingPathComponent("config.yaml"))
 
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
             if arguments.first == "clone", let destination = arguments.last {
@@ -1440,8 +1589,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -1451,13 +1601,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         try await runtime.activate()
         await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
 
-        let addRepo = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/audio"}"#
-        ))
+        let addRepo = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/audio"}"#
+            ))
         XCTAssertEqual(addRepo.status, 200)
         let reposResponse = await endpoint.response(to: request("/store/repositories"))
         let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
-        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/audio" }?["slug"] as? String)
+        let repoSlug = try XCTUnwrap(
+            repos.first { $0["source"] as? String == "https://example.com/audio" }?["slug"] as? String)
         let voiceSlug = "\(repoSlug)_voiceapp"
         let plainSlug = "\(repoSlug)_plainapp"
 
@@ -1467,10 +1619,12 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(installPlain.status, 200)
 
         // Set audio_input and audio_output on audio-capable app
-        let setAudio = await endpoint.response(to: request(
-            "/addons/\(voiceSlug)/options", method: "POST",
-            body: #"{"audio_input":"macha_input.BuiltInMicrophoneDevice","audio_output":"macha_output.BuiltInSpeakerDevice"}"#
-        ))
+        let setAudio = await endpoint.response(
+            to: request(
+                "/addons/\(voiceSlug)/options", method: "POST",
+                body:
+                    #"{"audio_input":"macha_input.BuiltInMicrophoneDevice","audio_output":"macha_output.BuiltInSpeakerDevice"}"#
+            ))
         XCTAssertEqual(setAudio.status, 200)
         let voiceInfoResp = await endpoint.response(to: request("/addons/\(voiceSlug)/info"))
         let voiceInfo = try XCTUnwrap(try data(voiceInfoResp)["data"] as? [String: Any])
@@ -1479,10 +1633,11 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(voiceInfo["audio_output"] as? String, "macha_output.BuiltInSpeakerDevice")
 
         // Clear audio_input via null while preserving audio_output
-        let clearInput = await endpoint.response(to: request(
-            "/addons/\(voiceSlug)/options", method: "POST",
-            body: #"{"audio_input":null}"#
-        ))
+        let clearInput = await endpoint.response(
+            to: request(
+                "/addons/\(voiceSlug)/options", method: "POST",
+                body: #"{"audio_input":null}"#
+            ))
         XCTAssertEqual(clearInput.status, 200)
         let clearedInfoResp = await endpoint.response(to: request("/addons/\(voiceSlug)/info"))
         let clearedInfo = try XCTUnwrap(try data(clearedInfoResp)["data"] as? [String: Any])
@@ -1490,16 +1645,18 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(clearedInfo["audio_output"] as? String, "macha_output.BuiltInSpeakerDevice")
 
         // Reject invalid audio profile and non-audio app
-        let invalidProfile = await endpoint.response(to: request(
-            "/addons/\(voiceSlug)/options", method: "POST",
-            body: #"{"audio_output":"invalid space"}"#
-        ))
+        let invalidProfile = await endpoint.response(
+            to: request(
+                "/addons/\(voiceSlug)/options", method: "POST",
+                body: #"{"audio_output":"invalid space"}"#
+            ))
         XCTAssertEqual(invalidProfile.status, 400)
 
-        let unsupportedApp = await endpoint.response(to: request(
-            "/addons/\(plainSlug)/options", method: "POST",
-            body: #"{"audio_output":"macha_output.BuiltInSpeakerDevice"}"#
-        ))
+        let unsupportedApp = await endpoint.response(
+            to: request(
+                "/addons/\(plainSlug)/options", method: "POST",
+                body: #"{"audio_output":"macha_output.BuiltInSpeakerDevice"}"#
+            ))
         XCTAssertEqual(unsupportedApp.status, 400)
 
         try await runtime.suspend()
@@ -1511,10 +1668,12 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let sharedDir = directory.appendingPathComponent("shared", isDirectory: true)
         let configDir = sharedDir.appendingPathComponent("config", isDirectory: true)
         let sslDir = sharedDir.appendingPathComponent("ssl", isDirectory: true)
-        try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: sslDir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: configDir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: sslDir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sharedDir.path)
         try Data("mqtt_pass: breached-pass\nclean_pass: super-unique-pass\n".utf8)
             .write(to: configDir.appendingPathComponent("secrets.yaml"))
@@ -1526,28 +1685,32 @@ final class SupervisorAppsEndpointTests: XCTestCase {
             attributes: [.posixPermissions: 0o700]
         )
         try Data("name: Options Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
-        try Data("""
-        name: Options App
-        version: "1.0.0"
-        slug: optapp
-        description: Options test app
-        arch:
-          - aarch64
-        image: ghcr.io/example/optapp
-        options:
-          device_path: /dev/ttyUSB0
-          password: initial
-        schema:
-          device_path: device(subsystem=tty)
-          password: password
-        """.utf8).write(to: fixture.appendingPathComponent("optapp/config.yaml"))
-        try Data("""
-        configuration:
-          device_path:
-            name: Serial Device
-          password:
-            name: Password
-        """.utf8).write(to: fixture.appendingPathComponent("optapp/translations/en.yaml"))
+        try Data(
+            """
+            name: Options App
+            version: "1.0.0"
+            slug: optapp
+            description: Options test app
+            arch:
+              - aarch64
+            image: ghcr.io/example/optapp
+            options:
+              device_path: /dev/ttyUSB0
+              password: initial
+            schema:
+              device_path: device(subsystem=tty)
+              password: password
+            """.utf8
+        ).write(to: fixture.appendingPathComponent("optapp/config.yaml"))
+        try Data(
+            """
+            configuration:
+              device_path:
+                name: Serial Device
+              password:
+                name: Password
+            """.utf8
+        ).write(to: fixture.appendingPathComponent("optapp/translations/en.yaml"))
         try Data(#"{"configuration":{"password":{"name":"Passwort"}}}"#.utf8)
             .write(to: fixture.appendingPathComponent("optapp/translations/de.json"))
 
@@ -1560,8 +1723,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -1582,13 +1746,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
             }
         )
 
-        let addRepo = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/opt"}"#
-        ))
+        let addRepo = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/opt"}"#
+            ))
         XCTAssertEqual(addRepo.status, 200)
         let reposResponse = await endpoint.response(to: request("/store/repositories"))
         let repos = try XCTUnwrap(try data(reposResponse)["data"] as? [[String: Any]])
-        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/opt" }?["slug"] as? String)
+        let repoSlug = try XCTUnwrap(
+            repos.first { $0["source"] as? String == "https://example.com/opt" }?["slug"] as? String)
         let slug = "\(repoSlug)_optapp"
 
         // Uninstalled info exposes translations
@@ -1609,10 +1775,11 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual((enConfig["device_path"] as? [String: Any])?["name"] as? String, "Serial Device")
 
         // Save !secret option; /info preserves !secret, selfOptions resolves it
-        let saveSecret = await endpoint.response(to: request(
-            "/addons/\(slug)/options", method: "POST",
-            body: #"{"options":{"device_path":"/dev/ttyACM0","password":"!secret mqtt_pass"}}"#
-        ))
+        let saveSecret = await endpoint.response(
+            to: request(
+                "/addons/\(slug)/options", method: "POST",
+                body: #"{"options":{"device_path":"/dev/ttyACM0","password":"!secret mqtt_pass"}}"#
+            ))
         XCTAssertEqual(saveSecret.status, 200)
 
         let afterSaveResp = await endpoint.response(to: request("/addons/\(slug)/info"))
@@ -1633,26 +1800,29 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(pwnedData["pwned"] as? Bool, true)
 
         // Clean secret reports pwned: false
-        let cleanResp = await endpoint.response(to: request(
-            "/addons/\(slug)/options/validate", method: "POST",
-            body: #"{"device_path":"/dev/ttyACM0","password":"!secret clean_pass"}"#
-        ))
+        let cleanResp = await endpoint.response(
+            to: request(
+                "/addons/\(slug)/options/validate", method: "POST",
+                body: #"{"device_path":"/dev/ttyACM0","password":"!secret clean_pass"}"#
+            ))
         let cleanData = try XCTUnwrap(try data(cleanResp)["data"] as? [String: Any])
         XCTAssertEqual(cleanData["valid"] as? Bool, true)
         XCTAssertEqual(cleanData["pwned"] as? Bool, false)
 
         // Missing secret reports valid: false
-        let missingResp = await endpoint.response(to: request(
-            "/addons/\(slug)/options/validate", method: "POST",
-            body: #"{"device_path":"/dev/ttyACM0","password":"!secret does_not_exist"}"#
-        ))
+        let missingResp = await endpoint.response(
+            to: request(
+                "/addons/\(slug)/options/validate", method: "POST",
+                body: #"{"device_path":"/dev/ttyACM0","password":"!secret does_not_exist"}"#
+            ))
         let missingData = try XCTUnwrap(try data(missingResp)["data"] as? [String: Any])
         XCTAssertEqual(missingData["valid"] as? Bool, false)
 
         // Disabling pwned in security endpoint skips pwned detection
-        let disablePwned = await security.response(to: request(
-            "/security/options", method: "POST", body: #"{"pwned":false}"#
-        ))
+        let disablePwned = await security.response(
+            to: request(
+                "/security/options", method: "POST", body: #"{"pwned":false}"#
+            ))
         XCTAssertEqual(disablePwned.status, 200)
         let disabledResp = await endpoint.response(to: request("/addons/\(slug)/options/validate", method: "POST"))
         let disabledData = try XCTUnwrap(try data(disabledResp)["data"] as? [String: Any])
@@ -1670,28 +1840,33 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let plainAppDir = fixture.appendingPathComponent("plainapp", isDirectory: true)
         try FileManager.default.createDirectory(at: stdinAppDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: plainAppDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git", isDirectory: true),
+            withIntermediateDirectories: true)
         try Data("name: Custom Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
-        try Data("""
-        name: Stdin App
-        slug: stdinapp
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/stdinapp
-        stdin: true
-        tmpfs: true
-        journald: true
-        ulimits:
-          nofile: 4096
-        """.utf8).write(to: stdinAppDir.appendingPathComponent("config.yaml"))
-        try Data("""
-        name: Plain App
-        slug: plainapp
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/plainapp
-        """.utf8).write(to: plainAppDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Stdin App
+            slug: stdinapp
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/stdinapp
+            stdin: true
+            tmpfs: true
+            journald: true
+            ulimits:
+              nofile: 4096
+            """.utf8
+        ).write(to: stdinAppDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Plain App
+            slug: plainapp
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/plainapp
+            """.utf8
+        ).write(to: plainAppDir.appendingPathComponent("config.yaml"))
 
         let guest = EndpointAppGuest()
         let endpoint = try SupervisorAppsEndpoint(directory: directory.appendingPathComponent("catalog")) { arguments in
@@ -1703,8 +1878,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -1714,13 +1890,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         try await runtime.activate()
         await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
 
-        let addRepo = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/caps-repo"}"#
-        ))
+        let addRepo = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/caps-repo"}"#
+            ))
         XCTAssertEqual(addRepo.status, 200)
         let reposResp = await endpoint.response(to: request("/store/repositories"))
         let repos = try XCTUnwrap(try data(reposResp)["data"] as? [[String: Any]])
-        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/caps-repo" }?["slug"] as? String)
+        let repoSlug = try XCTUnwrap(
+            repos.first { $0["source"] as? String == "https://example.com/caps-repo" }?["slug"] as? String)
         let stdinSlug = "\(repoSlug)_stdinapp"
         let plainSlug = "\(repoSlug)_plainapp"
 
@@ -1737,11 +1915,13 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(info["journald"] as? Bool, true)
 
         // Stdin to missing app -> 404
-        let missingResp = await endpoint.response(to: request("/addons/does_not_exist/stdin", method: "POST", body: "hi"))
+        let missingResp = await endpoint.response(
+            to: request("/addons/does_not_exist/stdin", method: "POST", body: "hi"))
         XCTAssertEqual(missingResp.status, 404)
 
         // Stdin to app without stdin enabled -> 400
-        let disabledResp = await endpoint.response(to: request("/addons/\(plainSlug)/stdin", method: "POST", body: "hi"))
+        let disabledResp = await endpoint.response(
+            to: request("/addons/\(plainSlug)/stdin", method: "POST", body: "hi"))
         XCTAssertEqual(disabledResp.status, 400)
 
         // Stdin to stopped app -> 409
@@ -1751,9 +1931,10 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         // Start app and send stdin
         let started = await endpoint.response(to: request("/addons/\(stdinSlug)/start", method: "POST"))
         XCTAssertEqual(started.status, 200)
-        let writeResp = await endpoint.response(to: request(
-            "/addons/\(stdinSlug)/stdin", method: "POST", body: #"{"command":"ping"}"#
-        ))
+        let writeResp = await endpoint.response(
+            to: request(
+                "/addons/\(stdinSlug)/stdin", method: "POST", body: #"{"command":"ping"}"#
+            ))
         XCTAssertEqual(writeResp.status, 200)
         let writes = await guest.stdinWrites
         XCTAssertEqual(writes, [Data("{\"command\":\"ping\"}\n".utf8)])
@@ -1767,20 +1948,25 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let fixture = directory.appendingPathComponent("fixture", isDirectory: true)
         let appDir = fixture.appendingPathComponent("localbuild", isDirectory: true)
         try FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git", isDirectory: true),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git", isDirectory: true),
+            withIntermediateDirectories: true)
         try Data("name: Custom Repo\n".utf8).write(to: fixture.appendingPathComponent("repository.yaml"))
-        try Data("""
-        name: Local Build App
-        slug: localbuild
-        version: "1.0.0"
-        arch: [aarch64]
-        """.utf8).write(to: appDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Local Build App
+            slug: localbuild
+            version: "1.0.0"
+            arch: [aarch64]
+            """.utf8
+        ).write(to: appDir.appendingPathComponent("config.yaml"))
         try Data("FROM alpine:3.20\n".utf8).write(to: appDir.appendingPathComponent("Dockerfile"))
-        try Data("""
-        build_from:
-          aarch64: alpine:3.20
-        """.utf8).write(to: appDir.appendingPathComponent("build.yaml"))
+        try Data(
+            """
+            build_from:
+              aarch64: alpine:3.20
+            """.utf8
+        ).write(to: appDir.appendingPathComponent("build.yaml"))
 
         actor ResolveRecorder {
             private(set) var specs: [(image: String, buildFrom: String?, forceRebuild: Bool)] = []
@@ -1799,8 +1985,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -1810,13 +1997,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         try await runtime.activate()
         await endpoint.attach(runtime: runtime, jobs: appJobs, logs: logs)
 
-        let addRepo = await endpoint.response(to: request(
-            "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/build-repo"}"#
-        ))
+        let addRepo = await endpoint.response(
+            to: request(
+                "/store/repositories", method: "POST", body: #"{"repository":"https://example.com/build-repo"}"#
+            ))
         XCTAssertEqual(addRepo.status, 200)
         let reposResp = await endpoint.response(to: request("/store/repositories"))
         let repos = try XCTUnwrap(try data(reposResp)["data"] as? [[String: Any]])
-        let repoSlug = try XCTUnwrap(repos.first { $0["source"] as? String == "https://example.com/build-repo" }?["slug"] as? String)
+        let repoSlug = try XCTUnwrap(
+            repos.first { $0["source"] as? String == "https://example.com/build-repo" }?["slug"] as? String)
         let slug = "\(repoSlug)_localbuild"
 
         let installed = await endpoint.response(to: request("/addons/\(slug)/install", method: "POST"))
@@ -1855,7 +2044,9 @@ final class SupervisorAppsEndpointTests: XCTestCase {
 
         // Sensitive capabilities and kernel_modules (only -1 once)
         XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, privileged: ["NET_ADMIN"]), 4)
-        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, privileged: ["NET_ADMIN", "SYS_RAWIO"], kernelModules: true), 4)
+        XCTAssertEqual(
+            SupervisorAppsEndpoint.securityRating(
+                hasExposedPorts: true, privileged: ["NET_ADMIN", "SYS_RAWIO"], kernelModules: true), 4)
         XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, kernelModules: true), 4)
         XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, privileged: ["CHOWN"]), 5)
 
@@ -1867,11 +2058,15 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hostNetwork: true), 4)
         XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, hostPID: true), 3)
         XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, hostUTS: true), 5)
-        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, privileged: ["SYS_ADMIN"], hostUTS: true), 3)
+        XCTAssertEqual(
+            SupervisorAppsEndpoint.securityRating(hasExposedPorts: true, privileged: ["SYS_ADMIN"], hostUTS: true), 3)
 
         // Docker API / full access override to 1, and lower clamp to 1
-        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(apparmor: "profile", ingress: true, signed: true, dockerAPI: true), 1)
-        XCTAssertEqual(SupervisorAppsEndpoint.securityRating(apparmor: "profile", ingress: true, signed: true, fullAccess: true), 1)
+        XCTAssertEqual(
+            SupervisorAppsEndpoint.securityRating(apparmor: "profile", ingress: true, signed: true, dockerAPI: true), 1)
+        XCTAssertEqual(
+            SupervisorAppsEndpoint.securityRating(apparmor: "profile", ingress: true, signed: true, fullAccess: true), 1
+        )
         XCTAssertEqual(
             SupervisorAppsEndpoint.securityRating(
                 apparmor: "disable", hostNetwork: true, privileged: ["SYS_ADMIN"],
@@ -1886,70 +2081,80 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let catalogDirectory = directory.appendingPathComponent("catalog")
         let repoRoot = catalogDirectory.appendingPathComponent("repositories/core", isDirectory: true)
-        try FileManager.default.createDirectory(at: repoRoot.appendingPathComponent(".git", isDirectory: true),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: repoRoot.appendingPathComponent(".git", isDirectory: true),
+            withIntermediateDirectories: true)
 
         // 1. File editor: ingress: true -> 7
         let editorDir = repoRoot.appendingPathComponent("configurator", isDirectory: true)
         try FileManager.default.createDirectory(at: editorDir, withIntermediateDirectories: true)
-        try Data("""
-        name: File editor
-        slug: configurator
-        version: "5.8.0"
-        arch: [aarch64]
-        image: ghcr.io/home-assistant/aarch64-addon-configurator
-        ingress: true
-        """.utf8).write(to: editorDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: File editor
+            slug: configurator
+            version: "5.8.0"
+            arch: [aarch64]
+            image: ghcr.io/home-assistant/aarch64-addon-configurator
+            ingress: true
+            """.utf8
+        ).write(to: editorDir.appendingPathComponent("config.yaml"))
 
         // 2. App with custom apparmor.txt and only null ports -> 5 + 1 + 2 = 8
         let profileDir = repoRoot.appendingPathComponent("profiled", isDirectory: true)
         try FileManager.default.createDirectory(at: profileDir, withIntermediateDirectories: true)
-        try Data("""
-        name: Profiled App
-        slug: profiled
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/profiled
-        ports:
-          8080/tcp: null
-        """.utf8).write(to: profileDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Profiled App
+            slug: profiled
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/profiled
+            ports:
+              8080/tcp: null
+            """.utf8
+        ).write(to: profileDir.appendingPathComponent("config.yaml"))
         try Data("#include <tunables/global>\n".utf8).write(to: profileDir.appendingPathComponent("apparmor.txt"))
 
         // 3. App with apparmor: false, exposed port, manager role -> 5 - 1 - 1 = 3
         let lowDir = repoRoot.appendingPathComponent("exposed", isDirectory: true)
         try FileManager.default.createDirectory(at: lowDir, withIntermediateDirectories: true)
-        try Data("""
-        name: Exposed App
-        slug: exposed
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/exposed
-        apparmor: false
-        hassio_role: manager
-        ports:
-          8080/tcp: 8080
-        """.utf8).write(to: lowDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Exposed App
+            slug: exposed
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/exposed
+            apparmor: false
+            hassio_role: manager
+            ports:
+              8080/tcp: 8080
+            """.utf8
+        ).write(to: lowDir.appendingPathComponent("config.yaml"))
 
         // 4. App with docker_api: true -> 1
         let dockerDir = repoRoot.appendingPathComponent("dockerapp", isDirectory: true)
         try FileManager.default.createDirectory(at: dockerDir, withIntermediateDirectories: true)
-        try Data("""
-        name: Docker App
-        slug: dockerapp
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/dockerapp
-        ingress: true
-        docker_api: true
-        """.utf8).write(to: dockerDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Docker App
+            slug: dockerapp
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/dockerapp
+            ingress: true
+            docker_api: true
+            """.utf8
+        ).write(to: dockerDir.appendingPathComponent("config.yaml"))
 
         let endpoint = try SupervisorAppsEndpoint(directory: catalogDirectory) { _ in }
         let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -1994,7 +2199,8 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         XCTAssertEqual(detachedInfo["rating"] as? Int, 7)
 
         // Install exposed app, detach it; record has exposed port + manager role (default apparmor) -> 5 - 1 = 4
-        let installedExposed = await endpoint.response(to: request("/store/addons/core_exposed/install", method: "POST"))
+        let installedExposed = await endpoint.response(
+            to: request("/store/addons/core_exposed/install", method: "POST"))
         XCTAssertEqual(installedExposed.status, 200)
         try FileManager.default.removeItem(at: lowDir)
         let detachedExposedResp = await endpoint.response(to: request("/addons/core_exposed/info"))
@@ -2010,41 +2216,47 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let catalogDirectory = directory.appendingPathComponent("catalog")
         let repoRoot = catalogDirectory.appendingPathComponent("repositories/core", isDirectory: true)
-        try FileManager.default.createDirectory(at: repoRoot.appendingPathComponent(".git", isDirectory: true),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: repoRoot.appendingPathComponent(".git", isDirectory: true),
+            withIntermediateDirectories: true)
 
         let excludedDir = repoRoot.appendingPathComponent("excluded", isDirectory: true)
         try FileManager.default.createDirectory(at: excludedDir, withIntermediateDirectories: true)
-        try Data("""
-        name: Exclusion Only App
-        slug: excluded
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/excluded
-        machine:
-          - "!raspberrypi3"
-          - "!armv7"
-        """.utf8).write(to: excludedDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Exclusion Only App
+            slug: excluded
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/excluded
+            machine:
+              - "!raspberrypi3"
+              - "!armv7"
+            """.utf8
+        ).write(to: excludedDir.appendingPathComponent("config.yaml"))
 
         let rpiDir = repoRoot.appendingPathComponent("rpionly", isDirectory: true)
         try FileManager.default.createDirectory(at: rpiDir, withIntermediateDirectories: true)
-        try Data("""
-        name: Raspberry Pi App
-        slug: rpionly
-        version: "1.0.0"
-        arch: [aarch64]
-        image: ghcr.io/example/rpionly
-        machine:
-          - raspberrypi4-64
-        """.utf8).write(to: rpiDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Raspberry Pi App
+            slug: rpionly
+            version: "1.0.0"
+            arch: [aarch64]
+            image: ghcr.io/example/rpionly
+            machine:
+              - raspberrypi4-64
+            """.utf8
+        ).write(to: rpiDir.appendingPathComponent("config.yaml"))
 
         let endpoint = try SupervisorAppsEndpoint(directory: catalogDirectory) { _ in }
         let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
         let appData = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let logs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let runtime = SupervisorAppRuntime(
@@ -2077,7 +2289,8 @@ final class SupervisorAppsEndpointTests: XCTestCase {
         let rpiInstall = await endpoint.response(to: request("/store/addons/core_rpionly/install", method: "POST"))
         XCTAssertEqual(rpiInstall.status, 400)
 
-        let excludedInstall = await endpoint.response(to: request("/store/addons/core_excluded/install", method: "POST"))
+        let excludedInstall = await endpoint.response(
+            to: request("/store/addons/core_excluded/install", method: "POST"))
         XCTAssertEqual(excludedInstall.status, 200)
 
         try await runtime.suspend()
@@ -2095,7 +2308,8 @@ final class SupervisorAppsEndpointTests: XCTestCase {
 
     private func data(_ response: SupervisorHTTPResponse) throws -> [String: Any] {
         guard case .data(let body) = response.body,
-              let value = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+            let value = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+        else {
             throw CocoaError(.fileReadCorruptFile)
         }
         return value

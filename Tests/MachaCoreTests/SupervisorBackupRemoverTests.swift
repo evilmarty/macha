@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
@@ -61,15 +62,17 @@ final class SupervisorBackupRemoverTests: XCTestCase {
 
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return directory
     }
 
     private func child(_ name: String, in directory: URL) throws -> URL {
         let result = directory.appendingPathComponent(name)
-        try FileManager.default.createDirectory(at: result, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: result, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return result
     }
 }

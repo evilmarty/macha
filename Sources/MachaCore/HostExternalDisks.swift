@@ -92,10 +92,12 @@ enum MacOSExternalDiskDiscovery {
             .volumeTotalCapacityKey,
             .volumeUUIDStringKey,
         ]
-        guard let volumeURLs = FileManager.default.mountedVolumeURLs(
-            includingResourceValuesForKeys: resourceKeys,
-            options: [.skipHiddenVolumes]
-        ) else {
+        guard
+            let volumeURLs = FileManager.default.mountedVolumeURLs(
+                includingResourceValuesForKeys: resourceKeys,
+                options: [.skipHiddenVolumes]
+            )
+        else {
             return []
         }
         guard let session = DASessionCreate(kCFAllocatorDefault) else {
@@ -123,13 +125,15 @@ enum MacOSExternalDiskDiscovery {
             if standardized.path == "/" { continue }
 
             guard let values = try? standardized.resourceValues(forKeys: Set(resourceKeys)),
-                  values.volumeIsLocal == true,
-                  values.volumeIsInternal == false else {
+                values.volumeIsLocal == true,
+                values.volumeIsInternal == false
+            else {
                 continue
             }
 
             guard let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, standardized as CFURL),
-                  let description = DADiskCopyDescription(disk) as? [String: Any] else {
+                let description = DADiskCopyDescription(disk) as? [String: Any]
+            else {
                 continue
             }
 
@@ -151,17 +155,20 @@ enum MacOSExternalDiskDiscovery {
             let devicePath = "/dev/\(bsdName)"
 
             guard let rawUUID = volumeUUID(from: description) ?? values.volumeUUIDString,
-                  !rawUUID.isEmpty else {
+                !rawUUID.isEmpty
+            else {
                 continue
             }
             let uuid = rawUUID.lowercased()
 
-            let label = nonEmptyString(description[kDADiskDescriptionVolumeNameKey as String])
+            let label =
+                nonEmptyString(description[kDADiskDescriptionVolumeNameKey as String])
                 ?? values.volumeName
                 ?? standardized.lastPathComponent
             let filesystem = (nonEmptyString(description[kDADiskDescriptionVolumeKindKey as String]) ?? "unknown")
                 .lowercased()
-            let partitionSize = int64Value(description[kDADiskDescriptionMediaSizeKey as String])
+            let partitionSize =
+                int64Value(description[kDADiskDescriptionMediaSizeKey as String])
                 ?? values.volumeTotalCapacity.map(Int64.init)
                 ?? 0
             let mediaWritable = description[kDADiskDescriptionMediaWritableKey as String] as? Bool
@@ -173,7 +180,8 @@ enum MacOSExternalDiskDiscovery {
             if parents[wholeDevPath] == nil {
                 let wholeDescription: [String: Any]
                 if let wholeDisk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, wholeBSDName),
-                   let desc = DADiskCopyDescription(wholeDisk) as? [String: Any] {
+                    let desc = DADiskCopyDescription(wholeDisk) as? [String: Any]
+                {
                     wholeDescription = desc
                 } else {
                     wholeDescription = description
@@ -190,7 +198,8 @@ enum MacOSExternalDiskDiscovery {
                 let serial = trimmedString(
                     wholeDescription[kDADiskDescriptionDeviceRevisionKey as String]
                 )
-                let wholeSize = int64Value(wholeDescription[kDADiskDescriptionMediaSizeKey as String])
+                let wholeSize =
+                    int64Value(wholeDescription[kDADiskDescriptionMediaSizeKey as String])
                     ?? partitionSize
                 let bus = normalizedConnectionBus(
                     trimmedString(
@@ -198,15 +207,18 @@ enum MacOSExternalDiskDiscovery {
                             ?? description[kDADiskDescriptionDeviceProtocolKey as String]
                     )
                 )
-                let removable = (wholeDescription[kDADiskDescriptionMediaRemovableKey as String] as? Bool)
+                let removable =
+                    (wholeDescription[kDADiskDescriptionMediaRemovableKey as String] as? Bool)
                     ?? (description[kDADiskDescriptionMediaRemovableKey as String] as? Bool)
                     ?? true
-                let ejectable = (wholeDescription[kDADiskDescriptionMediaEjectableKey as String] as? Bool)
+                let ejectable =
+                    (wholeDescription[kDADiskDescriptionMediaEjectableKey as String] as? Bool)
                     ?? (description[kDADiskDescriptionMediaEjectableKey as String] as? Bool)
                     ?? removable
                 let displayName = [vendor, model].filter { !$0.isEmpty }.joined(separator: " ")
                 let diskName = displayName.isEmpty ? wholeDevPath : displayName
-                let diskID = nonEmptyString(wholeDescription[kDADiskDescriptionMediaUUIDKey as String])
+                let diskID =
+                    nonEmptyString(wholeDescription[kDADiskDescriptionMediaUUIDKey as String])
                     ?? wholeDevPath
 
                 parents[wholeDevPath] = ParentMeta(
@@ -238,8 +250,9 @@ enum MacOSExternalDiskDiscovery {
 
         return parents.keys.sorted().compactMap { key -> HostDisk? in
             guard let parent = parents[key],
-                  let partitions = partitionsByParent[key],
-                  !partitions.isEmpty else {
+                let partitions = partitionsByParent[key],
+                !partitions.isEmpty
+            else {
                 return nil
             }
             let sortedPartitions = partitions.sorted { $0.device < $1.device }

@@ -83,7 +83,9 @@ enum PulseAudioSampleFormat: UInt8, Equatable, Sendable {
     case s32be = 8
     case s24le = 9
     case s24be = 10
+    // swift-format-ignore: AlwaysUseLowerCamelCase
     case s24_32le = 11
+    // swift-format-ignore: AlwaysUseLowerCamelCase
     case s24_32be = 12
 
     var bytesPerSample: Int {
@@ -122,9 +124,9 @@ struct PulseAudioChannelMap: Equatable, Sendable {
     static func defaultMap(channels: UInt8) -> PulseAudioChannelMap {
         switch channels {
         case 1:
-            return PulseAudioChannelMap(positions: [0]) // PA_CHANNEL_POSITION_MONO
+            return PulseAudioChannelMap(positions: [0])  // PA_CHANNEL_POSITION_MONO
         case 2:
-            return PulseAudioChannelMap(positions: [1, 2]) // FRONT_LEFT, FRONT_RIGHT
+            return PulseAudioChannelMap(positions: [1, 2])  // FRONT_LEFT, FRONT_RIGHT
         default:
             let count = max(1, min(Int(channels), 32))
             return PulseAudioChannelMap(positions: (0..<count).map { UInt8(min($0 + 1, 255)) })
@@ -239,23 +241,23 @@ struct PulseAudioFrame: Equatable, Sendable {
 }
 
 enum PulseAudioTag {
-    static let string: UInt8 = 0x74       // 't'
-    static let stringNull: UInt8 = 0x4E   // 'N'
-    static let u32: UInt8 = 0x4C          // 'L'
-    static let u8: UInt8 = 0x42           // 'B'
-    static let u64: UInt8 = 0x52          // 'R'
-    static let s64: UInt8 = 0x72          // 'r'
-    static let sampleSpec: UInt8 = 0x61   // 'a'
-    static let arbitrary: UInt8 = 0x78    // 'x'
-    static let boolTrue: UInt8 = 0x31     // '1'
-    static let boolFalse: UInt8 = 0x30    // '0'
-    static let timeval: UInt8 = 0x54      // 'T'
-    static let usec: UInt8 = 0x55         // 'U'
-    static let channelMap: UInt8 = 0x6D   // 'm'
-    static let cvolume: UInt8 = 0x76      // 'v'
-    static let proplist: UInt8 = 0x50     // 'P'
-    static let volume: UInt8 = 0x56       // 'V'
-    static let formatInfo: UInt8 = 0x66   // 'f'
+    static let string: UInt8 = 0x74  // 't'
+    static let stringNull: UInt8 = 0x4E  // 'N'
+    static let u32: UInt8 = 0x4C  // 'L'
+    static let u8: UInt8 = 0x42  // 'B'
+    static let u64: UInt8 = 0x52  // 'R'
+    static let s64: UInt8 = 0x72  // 'r'
+    static let sampleSpec: UInt8 = 0x61  // 'a'
+    static let arbitrary: UInt8 = 0x78  // 'x'
+    static let boolTrue: UInt8 = 0x31  // '1'
+    static let boolFalse: UInt8 = 0x30  // '0'
+    static let timeval: UInt8 = 0x54  // 'T'
+    static let usec: UInt8 = 0x55  // 'U'
+    static let channelMap: UInt8 = 0x6D  // 'm'
+    static let cvolume: UInt8 = 0x76  // 'v'
+    static let proplist: UInt8 = 0x50  // 'P'
+    static let volume: UInt8 = 0x56  // 'V'
+    static let formatInfo: UInt8 = 0x66  // 'f'
 }
 
 struct PulseAudioTagWriter: Sendable {
@@ -508,7 +510,7 @@ struct PulseAudioTagReader: Sendable {
         try expectTag(PulseAudioTag.proplist)
         var result: [String: Data] = [:]
         while let key = try readString() {
-            _ = try readU32() // declared length
+            _ = try readU32()  // declared length
             let value = try readArbitrary()
             result[key] = value
         }
@@ -569,7 +571,8 @@ enum PulseAudioPCMConverter {
             input.withUnsafeBytes { src in
                 out.withUnsafeMutableBytes { dst in
                     for i in 0..<sampleCount {
-                        let sample = Int16(bitPattern: src.loadUnaligned(fromByteOffset: i * 2, as: UInt16.self).littleEndian)
+                        let sample = Int16(
+                            bitPattern: src.loadUnaligned(fromByteOffset: i * 2, as: UInt16.self).littleEndian)
                         let value = Float(sample) * scale
                         dst.storeBytes(of: value.bitPattern.littleEndian, toByteOffset: i * 4, as: UInt32.self)
                     }
@@ -585,7 +588,8 @@ enum PulseAudioPCMConverter {
             input.withUnsafeBytes { src in
                 out.withUnsafeMutableBytes { dst in
                     for i in 0..<sampleCount {
-                        let sample = Int16(bitPattern: src.loadUnaligned(fromByteOffset: i * 2, as: UInt16.self).bigEndian)
+                        let sample = Int16(
+                            bitPattern: src.loadUnaligned(fromByteOffset: i * 2, as: UInt16.self).bigEndian)
                         let value = Float(sample) * scale
                         dst.storeBytes(of: value.bitPattern.littleEndian, toByteOffset: i * 4, as: UInt32.self)
                     }
@@ -601,7 +605,8 @@ enum PulseAudioPCMConverter {
             input.withUnsafeBytes { src in
                 out.withUnsafeMutableBytes { dst in
                     for i in 0..<sampleCount {
-                        let sample = Int32(bitPattern: src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian)
+                        let sample = Int32(
+                            bitPattern: src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian)
                         let value = Float(sample) * scale
                         dst.storeBytes(of: value.bitPattern.littleEndian, toByteOffset: i * 4, as: UInt32.self)
                     }
@@ -617,7 +622,8 @@ enum PulseAudioPCMConverter {
             input.withUnsafeBytes { src in
                 out.withUnsafeMutableBytes { dst in
                     for i in 0..<sampleCount {
-                        let sample = Int32(bitPattern: src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).bigEndian)
+                        let sample = Int32(
+                            bitPattern: src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).bigEndian)
                         let value = Float(sample) * scale
                         dst.storeBytes(of: value.bitPattern.littleEndian, toByteOffset: i * 4, as: UInt32.self)
                     }
@@ -813,7 +819,7 @@ enum PulseAudioPCMConverter {
                     for i in 0..<sampleCount {
                         let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
                         let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))
-                        let scaled = clamped >= 1.0 ? Int32(8388607) : Int32(clamped * 8388608.0)
+                        let scaled = clamped >= 1.0 ? Int32(8_388_607) : Int32(clamped * 8388608.0)
                         dst[i * 3] = UInt8(truncatingIfNeeded: scaled)
                         dst[i * 3 + 1] = UInt8(truncatingIfNeeded: scaled >> 8)
                         dst[i * 3 + 2] = UInt8(truncatingIfNeeded: scaled >> 16)
@@ -829,7 +835,7 @@ enum PulseAudioPCMConverter {
                     for i in 0..<sampleCount {
                         let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
                         let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))
-                        let scaled = clamped >= 1.0 ? Int32(8388607) : Int32(clamped * 8388608.0)
+                        let scaled = clamped >= 1.0 ? Int32(8_388_607) : Int32(clamped * 8388608.0)
                         dst[i * 3] = UInt8(truncatingIfNeeded: scaled >> 16)
                         dst[i * 3 + 1] = UInt8(truncatingIfNeeded: scaled >> 8)
                         dst[i * 3 + 2] = UInt8(truncatingIfNeeded: scaled)
@@ -845,7 +851,7 @@ enum PulseAudioPCMConverter {
                     for i in 0..<sampleCount {
                         let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
                         let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))
-                        let scaled = clamped >= 1.0 ? Int32(8388607) : Int32(clamped * 8388608.0)
+                        let scaled = clamped >= 1.0 ? Int32(8_388_607) : Int32(clamped * 8388608.0)
                         let packed = UInt32(bitPattern: scaled) & 0x00FF_FFFF
                         dst.storeBytes(of: packed.littleEndian, toByteOffset: i * 4, as: UInt32.self)
                     }
@@ -860,7 +866,7 @@ enum PulseAudioPCMConverter {
                     for i in 0..<sampleCount {
                         let bits = src.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self).littleEndian
                         let clamped = max(-1.0, min(1.0, Double(Float(bitPattern: bits))))
-                        let scaled = clamped >= 1.0 ? Int32(8388607) : Int32(clamped * 8388608.0)
+                        let scaled = clamped >= 1.0 ? Int32(8_388_607) : Int32(clamped * 8388608.0)
                         let packed = UInt32(bitPattern: scaled) & 0x00FF_FFFF
                         dst.storeBytes(of: packed.bigEndian, toByteOffset: i * 4, as: UInt32.self)
                     }
@@ -874,18 +880,18 @@ enum PulseAudioPCMConverter {
     }
 }
 
-private extension Data {
-    mutating func appendBigEndian(_ value: UInt32) {
+extension Data {
+    fileprivate mutating func appendBigEndian(_ value: UInt32) {
         var big = value.bigEndian
         Swift.withUnsafeBytes(of: &big) { append(contentsOf: $0) }
     }
 
-    mutating func appendBigEndian(_ value: UInt64) {
+    fileprivate mutating func appendBigEndian(_ value: UInt64) {
         var big = value.bigEndian
         Swift.withUnsafeBytes(of: &big) { append(contentsOf: $0) }
     }
 
-    func readBigEndianUInt32(at index: Int) -> UInt32 {
+    fileprivate func readBigEndianUInt32(at index: Int) -> UInt32 {
         let b0 = UInt32(self[index]) << 24
         let b1 = UInt32(self[index + 1]) << 16
         let b2 = UInt32(self[index + 2]) << 8

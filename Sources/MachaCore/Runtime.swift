@@ -44,17 +44,17 @@ public protocol SupervisorRuntime: Sendable {
     func updateMacha(version: String?) async throws
 }
 
-public extension SupervisorRuntime {
-    func installedApps() async -> [InstalledApp] { [] }
-    func startApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
-    func stopApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
-    func restartApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
-    func updateApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
-    func updateCore() async throws { throw SupervisorAppRuntimeError.unavailable }
-    func checkForMachaUpdate() async throws -> MachaUpdateCheckResult {
+extension SupervisorRuntime {
+    public func installedApps() async -> [InstalledApp] { [] }
+    public func startApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
+    public func stopApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
+    public func restartApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
+    public func updateApp(_ slug: String) async throws { throw SupervisorAppRuntimeError.unavailable }
+    public func updateCore() async throws { throw SupervisorAppRuntimeError.unavailable }
+    public func checkForMachaUpdate() async throws -> MachaUpdateCheckResult {
         MachaUpdateCheckResult(currentVersion: MachaVersion.currentAppVersion(), latestRelease: nil)
     }
-    func updateMacha(version: String? = nil) async throws { throw MachaUpdateError.notAppBundle }
+    public func updateMacha(version: String? = nil) async throws { throw MachaUpdateError.notAppBundle }
 }
 
 public enum SupervisorLifecycleError: LocalizedError {
@@ -88,7 +88,8 @@ enum RuntimeError: LocalizedError {
         case .imageConfiguration: "The Core image does not contain a process configuration."
         case .missingInterface: "The guest network interface could not be created."
         case .exitedDuringStartup: "Core exited while starting. Open Logs for details."
-        case .readinessTimedOut(let detail): "Core did not respond within three minutes: \(detail) Open Logs for details."
+        case .readinessTimedOut(let detail):
+            "Core did not respond within three minutes: \(detail) Open Logs for details."
         case .startup(let message): message
         case .cleanup(let message): message
         }
@@ -120,13 +121,16 @@ private actor DownloadProgressTracker {
 }
 
 private final class LocalRedirectPolicy: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest,
-                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
         guard let original = task.originalRequest?.url, let destination = request.url,
-              destination.scheme == original.scheme, destination.host == original.host,
-              destination.port == original.port else {
+            destination.scheme == original.scheme, destination.host == original.host,
+            destination.port == original.port
+        else {
             completionHandler(nil)
             return
         }
@@ -192,12 +196,15 @@ public actor MachaRuntime: SupervisorRuntime {
     }
 
     public init(directory: URL, preferences: MachaPreferences) throws {
-        try self.init(directory: directory, supervisedActivation: Self.supervisorEnabled, hostPortOverride: nil,
-                      preferences: preferences)
+        try self.init(
+            directory: directory, supervisedActivation: Self.supervisorEnabled, hostPortOverride: nil,
+            preferences: preferences)
     }
 
-    init(directory: URL, supervisedActivation: Bool, hostPortOverride: UInt16?,
-         preferences: MachaPreferences? = nil) throws {
+    init(
+        directory: URL, supervisedActivation: Bool, hostPortOverride: UInt16?,
+        preferences: MachaPreferences? = nil
+    ) throws {
         guard hostPortOverride != 0 else { throw RuntimeError.startup("The test listener port must be nonzero.") }
         self.directory = directory
         self.supervisedActivation = supervisedActivation
@@ -207,8 +214,9 @@ public actor MachaRuntime: SupervisorRuntime {
         self.allowHostPowerControl = preferences?.allowHostPowerControl ?? false
         self.bluetoothProxyEnabled = preferences?.bluetoothProxyEnabled ?? false
         self.serialPortConfigurations = preferences?.serialPortConfigurations ?? []
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent("macha.lock").path, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
@@ -216,27 +224,33 @@ public actor MachaRuntime: SupervisorRuntime {
             throw RuntimeError.anotherInstance
         }
         do {
-            logs = try LogStore(directory: directory.appendingPathComponent("logs"),
-                                maxBytes: preferences?.logMaxBytes ?? 1_048_576,
-                                generations: preferences?.logGenerations ?? 3, coreLogProvider: {
-                directory.appendingPathComponent("config/home-assistant.log")
-            })
+            logs = try LogStore(
+                directory: directory.appendingPathComponent("logs"),
+                maxBytes: preferences?.logMaxBytes ?? 1_048_576,
+                generations: preferences?.logGenerations ?? 3,
+                coreLogProvider: {
+                    directory.appendingPathComponent("config/home-assistant.log")
+                })
             coreLog = try SupervisorLog(store: logs)
-            let supervisorLog = try SupervisorLog(directory: directory.appendingPathComponent("logs"),
-                                                  maxBytes: preferences?.logMaxBytes ?? 1_048_576,
-                                                  generations: preferences?.logGenerations ?? 3)
+            let supervisorLog = try SupervisorLog(
+                directory: directory.appendingPathComponent("logs"),
+                maxBytes: preferences?.logMaxBytes ?? 1_048_576,
+                generations: preferences?.logGenerations ?? 3)
             self.supervisorLog = supervisorLog
             coreUpdateChecker = CoreUpdateChecker(report: { message in
-                do { try supervisorLog.record(message) }
-                catch { UnifiedLogging.supervisor.error("unable to write Core update warning") }
+                do { try supervisorLog.record(message) } catch {
+                    UnifiedLogging.supervisor.error("unable to write Core update warning")
+                }
             })
             macOSUpdateChecker = MacOSUpdateChecker(report: { message in
-                do { try supervisorLog.record(message) }
-                catch { UnifiedLogging.supervisor.error("unable to write macOS update warning") }
+                do { try supervisorLog.record(message) } catch {
+                    UnifiedLogging.supervisor.error("unable to write macOS update warning")
+                }
             })
             machaUpdateChecker = MachaUpdateChecker(report: { message in
-                do { try supervisorLog.record(message) }
-                catch { UnifiedLogging.supervisor.error("unable to write macHA update warning") }
+                do { try supervisorLog.record(message) } catch {
+                    UnifiedLogging.supervisor.error("unable to write macHA update warning")
+                }
             })
             machaUpdater = MachaUpdater()
             lockFD = fd
@@ -265,7 +279,6 @@ public actor MachaRuntime: SupervisorRuntime {
         allowHostPowerControl = allow
     }
 
-
     public func updateSerialPortConfigurations(_ configurations: [SerialPortConfiguration]) {
         serialPortConfigurations = configurations.sorted { $0.devicePath < $1.devicePath }
     }
@@ -284,7 +297,9 @@ public actor MachaRuntime: SupervisorRuntime {
 
     // The restore coordinator calls this only after the restore guest has
     // stopped and the candidate has been committed.
-    func startRestoredCore(job: SupervisorJob, report: @escaping @Sendable (RuntimeEvent) -> Void) async throws -> [String] {
+    func startRestoredCore(job: SupervisorJob, report: @escaping @Sendable (RuntimeEvent) -> Void) async throws
+        -> [String]
+    {
         try await startSupervised(report: report, decision: .ready, completingRestore: job)
     }
 
@@ -318,14 +333,16 @@ public actor MachaRuntime: SupervisorRuntime {
                 let jobsDirectory = directory.appendingPathComponent("jobs", isDirectory: true)
                 let backupDirectory = directory.appendingPathComponent("backups", isDirectory: true)
                 for path in [runs, jobsDirectory, backupDirectory] {
-                    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true,
-                                                            attributes: [.posixPermissions: 0o700])
+                    try FileManager.default.createDirectory(
+                        at: path, withIntermediateDirectories: true,
+                        attributes: [.posixPermissions: 0o700])
                 }
                 let jobs = try SupervisorJobs(
                     directory: jobsDirectory,
                     report: { message in
-                        do { try self.supervisorLog.record(message) }
-                        catch { UnifiedLogging.supervisor.error("unable to write Supervisor job log") }
+                        do { try self.supervisorLog.record(message) } catch {
+                            UnifiedLogging.supervisor.error("unable to write Supervisor job log")
+                        }
                     },
                     onProgressChange: { [weak self] job in
                         Task { await self?.reportJobProgress(job) }
@@ -345,7 +362,8 @@ public actor MachaRuntime: SupervisorRuntime {
                 let legacyImage: Image?
                 let legacyImageVersion: String?
                 if !hasSupportedSavedVersion,
-                   let existing = try await store.getOrNil(reference: legacyReference) {
+                    let existing = try await store.getOrNil(reference: legacyReference)
+                {
                     legacyImage = existing
                     let labels = try? await existing.config(for: .current).config?.labels
                     legacyImageVersion = Self.coreVersion(fromLabels: labels)
@@ -353,7 +371,8 @@ public actor MachaRuntime: SupervisorRuntime {
                     legacyImage = nil
                     legacyImageVersion = nil
                 }
-                let configuredVersion = !hasSupportedSavedVersion
+                let configuredVersion =
+                    !hasSupportedSavedVersion
                     ? Self.readConfiguredCoreVersion(in: directory)
                     : nil
                 let resolution = await Self.resolveStartupCore(
@@ -382,11 +401,13 @@ public actor MachaRuntime: SupervisorRuntime {
                 }
                 let imageDigest = try await image.descriptor(for: .current).digest
                 if savedOptions.coreVersion != installedCoreVersion || savedOptions.coreImageDigest != imageDigest {
-                    try? SupervisorSetup.saveCoreImage(version: installedCoreVersion, digest: imageDigest,
-                                                       directory: directory)
+                    try? SupervisorSetup.saveCoreImage(
+                        version: installedCoreVersion, digest: imageDigest,
+                        directory: directory)
                 }
-                let snapshots = try SnapshotManager(path: directory.appendingPathComponent("snapshots"),
-                                                    capacityInBytes: 16 * 1024 * 1024 * 1024)
+                let snapshots = try SnapshotManager(
+                    path: directory.appendingPathComponent("snapshots"),
+                    capacityInBytes: 16 * 1024 * 1024 * 1024)
                 _ = try await snapshots.unpack(image)
                 try Task.checkCancellation()
                 let apps = try SupervisorAppsEndpoint(
@@ -409,14 +430,16 @@ public actor MachaRuntime: SupervisorRuntime {
                     updateSupervisor: { [weak self] requestedVersion in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
                         try await self.performSupervisorUpdateFromAPI(version: requestedVersion)
+                    },
+                    readFacts: { [weak self] in
+                        guard let self else { throw RuntimeError.exitedDuringStartup }
+                        let activeImage = await self.supervisorSession?.image ?? image
+                        return try await self.supervisorFacts(image: activeImage, apps: apps)
                     }
-                ) { [weak self] in
-                    guard let self else { throw RuntimeError.exitedDuringStartup }
-                    let activeImage = await self.supervisorSession?.image ?? image
-                    return try await self.supervisorFacts(image: activeImage, apps: apps)
-                }
+                )
                 let session = try await SupervisorRuntimeSession.start(
-                    directory: directory, jobs: jobs, storage: storage, log: supervisorLog, coreLog: coreLog, status: status,
+                    directory: directory, jobs: jobs, storage: storage, log: supervisorLog, coreLog: coreLog,
+                    status: status,
                     apps: apps, logMaxBytes: preferences?.logMaxBytes ?? 1_048_576,
                     logGenerations: preferences?.logGenerations ?? 3,
                     sharedFolderOrigins: { [weak self] in
@@ -437,8 +460,9 @@ public actor MachaRuntime: SupervisorRuntime {
                         return try await self.currentCore()
                     },
                     store: store, image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                    limits: .init(archiveBytes: 32 * 1024 * 1024 * 1024,
-                                  expandedBytes: 64 * 1024 * 1024 * 1024, entries: 1_000_000),
+                    limits: .init(
+                        archiveBytes: 32 * 1024 * 1024 * 1024,
+                        expandedBytes: 64 * 1024 * 1024 * 1024, entries: 1_000_000),
                     output: coreLog, errors: coreLog,
                     notify: { [weak self] job in
                         guard let self else { throw RuntimeError.exitedDuringStartup }
@@ -545,15 +569,18 @@ public actor MachaRuntime: SupervisorRuntime {
                     await self?.unexpectedExit(generation, message: "Core exited with status \(status.exitCode).")
                 } catch {
                     guard !Task.isCancelled else { return }
-                    await self?.unexpectedExit(generation, message: "Core monitoring failed: \(error.localizedDescription)")
+                    await self?.unexpectedExit(
+                        generation, message: "Core monitoring failed: \(error.localizedDescription)")
                 }
             }
             report(.progress("Waiting for Core to respond"))
             let port = try await waitForActivePort(guest: guest, generation: generation)
-            let endpoints = try await endpointSelection(addresses: addresses, vmGateway: gateway,
-                                                        port: port, generation: generation)
-            try await startForwarder(port: port, guest: guest, addresses: endpoints.listenerAddresses,
-                                     generation: generation)
+            let endpoints = try await endpointSelection(
+                addresses: addresses, vmGateway: gateway,
+                port: port, generation: generation)
+            try await startForwarder(
+                port: port, guest: guest, addresses: endpoints.listenerAddresses,
+                generation: generation)
             try await waitForHTTP(port: port, generation: generation)
             try checkStartup(generation)
             await session.resolution.clearCoreRestartRequired()
@@ -576,8 +603,9 @@ public actor MachaRuntime: SupervisorRuntime {
                 try await session.jobs.endLifecycleChange(permit)
             }
             portWatcher = Task { [weak self] in
-                await self?.monitorPort(port, guest: guest, addresses: addresses,
-                                        vmGateway: gateway, generation: generation)
+                await self?.monitorPort(
+                    port, guest: guest, addresses: addresses,
+                    vmGateway: gateway, generation: generation)
             }
             notificationWatcher = Task { [weak self] in
                 await self?.retrySupervisorNotifications(session, generation: generation)
@@ -605,7 +633,8 @@ public actor MachaRuntime: SupervisorRuntime {
                     guestBoot = nil
                 }
             } catch {
-                throw RuntimeError.cleanup("\(original.localizedDescription) Cleanup also failed: \(error.localizedDescription)")
+                throw RuntimeError.cleanup(
+                    "\(original.localizedDescription) Cleanup also failed: \(error.localizedDescription)")
             }
             if original is CancellationError || Task.isCancelled { throw CancellationError() }
             throw original
@@ -623,26 +652,29 @@ public actor MachaRuntime: SupervisorRuntime {
         let rootPath = runs.appendingPathComponent("\(UUID().uuidString).ext4")
         do {
             var mounts: [GuestMountSpecification] = [
-                .share(source: try SupervisorConfigurationLayout.configuration(directory: directory).path,
-                       destination: "/config")
+                .share(
+                    source: try SupervisorConfigurationLayout.configuration(directory: directory).path,
+                    destination: "/config")
             ]
             for folder in [SupervisorAppMapping.Folder.ssl, .share, .media] {
                 let source = try SupervisorSharedFolders.prepare(folder, in: directory, origins: sharedFolderOrigins)
                 mounts.append(.share(source: source.path, destination: "/\(folder.rawValue)"))
-                let mountUsage: SupervisorMount.Usage? = switch folder {
-                case .media: .media
-                case .share: .share
-                default: nil
-                }
+                let mountUsage: SupervisorMount.Usage? =
+                    switch folder {
+                    case .media: .media
+                    case .share: .share
+                    default: nil
+                    }
                 if let mountUsage {
                     let activeMounts = await session.mounts.activeSharedMounts(for: mountUsage)
                     for sharedMount in activeMounts {
                         try SupervisorSharedFolders.prepareNestedMountpoint(name: sharedMount.name, in: source)
-                        mounts.append(.share(
-                            source: sharedMount.url.path,
-                            destination: "/\(folder.rawValue)/\(sharedMount.name)",
-                            readOnly: sharedMount.readOnly
-                        ))
+                        mounts.append(
+                            .share(
+                                source: sharedMount.url.path,
+                                destination: "/\(folder.rawValue)/\(sharedMount.name)",
+                                readOnly: sharedMount.readOnly
+                            ))
                     }
                 }
             }
@@ -686,8 +718,9 @@ public actor MachaRuntime: SupervisorRuntime {
                     reservedAppDevices: reservedAppDevices,
                     registry: session.serialPortRegistry,
                     report: { [supervisorLog] message in
-                        do { try supervisorLog.record(message) }
-                        catch { UnifiedLogging.supervisor.error("unable to write Core serial port warning") }
+                        do { try supervisorLog.record(message) } catch {
+                            UnifiedLogging.supervisor.error("unable to write Core serial port warning")
+                        }
                     }
                 )
             }
@@ -720,7 +753,7 @@ public actor MachaRuntime: SupervisorRuntime {
                         source: URL(fileURLWithPath: SupervisedCoreConfiguration.coreSocket),
                         destination: session.coreSocket,
                         direction: .outOf
-                    )
+                    ),
                 ],
                 serialPorts: coreSerialPorts,
                 network: GuestNetworkSpecification(
@@ -736,8 +769,9 @@ public actor MachaRuntime: SupervisorRuntime {
                 try await guestInstance.stop(graceful: false)
                 throw RuntimeError.imageConfiguration
             }
-            active = ActiveInstance(id: spec.identifier, rootfs: rootPath, container: container,
-                                    network: nil, guest: guestInstance)
+            active = ActiveInstance(
+                id: spec.identifier, rootfs: rootPath, container: container,
+                network: nil, guest: guestInstance)
             active?.created = true
             active?.started = true
             try checkStartup(generation)
@@ -765,9 +799,9 @@ public actor MachaRuntime: SupervisorRuntime {
         } catch {
             await session.serialPortRegistry.releaseAll(for: Self.coreSerialPortOwner)
             let original = error
-            do { try await stopActive(graceful: false) }
-            catch {
-                throw RuntimeError.cleanup("\(original.localizedDescription) Cleanup also failed: \(error.localizedDescription)")
+            do { try await stopActive(graceful: false) } catch {
+                throw RuntimeError.cleanup(
+                    "\(original.localizedDescription) Cleanup also failed: \(error.localizedDescription)")
             }
             throw original
         }
@@ -842,7 +876,6 @@ public actor MachaRuntime: SupervisorRuntime {
         }
     }
 
-
     private func start(
         report: @escaping @Sendable (RuntimeEvent) -> Void, completingRestore job: SupervisorJob?
     ) async throws -> [String] {
@@ -860,8 +893,9 @@ public actor MachaRuntime: SupervisorRuntime {
             let configDir = directory.appendingPathComponent("config")
             let runs = directory.appendingPathComponent("runs")
             for path in [configDir, runs] {
-                try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
+                try FileManager.default.createDirectory(
+                    at: path, withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700])
             }
             try removeStaleRoots(in: runs)
             let store = try ImageStore(path: directory.appendingPathComponent("images"))
@@ -876,8 +910,9 @@ public actor MachaRuntime: SupervisorRuntime {
             guard let imageConfig = try await image.config(for: .current).config else {
                 throw RuntimeError.imageConfiguration
             }
-            let snapshots = try SnapshotManager(path: directory.appendingPathComponent("snapshots"),
-                                                capacityInBytes: 16 * 1024 * 1024 * 1024)
+            let snapshots = try SnapshotManager(
+                path: directory.appendingPathComponent("snapshots"),
+                capacityInBytes: 16 * 1024 * 1024 * 1024)
             _ = try await snapshots.unpack(image)
             try Task.checkCancellation()
             let rootPath = runs.appendingPathComponent("\(generation.uuidString).ext4")
@@ -923,12 +958,14 @@ public actor MachaRuntime: SupervisorRuntime {
             try await guestInstance.start()
             let guest = try await guestInstance.address()
             guard let vmGateway = await (guestInstance as? ContainerGuest)?.gatewayAddress(),
-                  let container = await (guestInstance as? ContainerGuest)?.linuxContainer() else {
+                let container = await (guestInstance as? ContainerGuest)?.linuxContainer()
+            else {
                 throw RuntimeError.missingInterface
             }
             let addresses = try localAddresses()
-            active = ActiveInstance(id: spec.identifier, rootfs: rootPath, container: container,
-                                    network: nil, guest: guestInstance)
+            active = ActiveInstance(
+                id: spec.identifier, rootfs: rootPath, container: container,
+                network: nil, guest: guestInstance)
             report(.progress("Starting Core"))
             active?.created = true
             try checkStartup(generation)
@@ -949,21 +986,25 @@ public actor MachaRuntime: SupervisorRuntime {
                     await self?.unexpectedExit(generation, message: "Core exited with status \(status.exitCode).")
                 } catch {
                     guard !Task.isCancelled else { return }
-                    await self?.unexpectedExit(generation, message: "Core monitoring failed: \(error.localizedDescription)")
+                    await self?.unexpectedExit(
+                        generation, message: "Core monitoring failed: \(error.localizedDescription)")
                 }
             }
 
             report(.progress("Waiting for Core to respond"))
             let port = try await waitForActivePort(guest: guest, generation: generation)
-            let endpoints = try await endpointSelection(addresses: addresses, vmGateway: vmGateway,
-                                                        port: port, generation: generation)
-            try await startForwarder(port: port, guest: guest, addresses: endpoints.listenerAddresses,
-                                     generation: generation)
+            let endpoints = try await endpointSelection(
+                addresses: addresses, vmGateway: vmGateway,
+                port: port, generation: generation)
+            try await startForwarder(
+                port: port, guest: guest, addresses: endpoints.listenerAddresses,
+                generation: generation)
             try await waitForHTTP(port: port, generation: generation)
             try checkStartup(generation)
             portWatcher = Task { [weak self] in
-                await self?.monitorPort(port, guest: guest, addresses: addresses,
-                                        vmGateway: vmGateway, generation: generation)
+                await self?.monitorPort(
+                    port, guest: guest, addresses: addresses,
+                    vmGateway: vmGateway, generation: generation)
             }
             return endpoints.urls
         } catch {
@@ -972,7 +1013,8 @@ public actor MachaRuntime: SupervisorRuntime {
             do {
                 try await stop(graceful: !startupExited)
             } catch {
-                throw RuntimeError.cleanup("\(original.localizedDescription) Cleanup also failed: \(error.localizedDescription)")
+                throw RuntimeError.cleanup(
+                    "\(original.localizedDescription) Cleanup also failed: \(error.localizedDescription)")
             }
             if cancelled { throw CancellationError() }
             throw original
@@ -1003,8 +1045,9 @@ public actor MachaRuntime: SupervisorRuntime {
             guestBoot = nil
             try await session.jobs.endLifecycleChange(permit)
         } catch {
-            do { try await session.jobs.endLifecycleChange(permit) }
-            catch { throw RuntimeError.cleanup("\(error.localizedDescription) Lifecycle permit cleanup failed.") }
+            do { try await session.jobs.endLifecycleChange(permit) } catch {
+                throw RuntimeError.cleanup("\(error.localizedDescription) Lifecycle permit cleanup failed.")
+            }
             throw error
         }
     }
@@ -1062,8 +1105,9 @@ public actor MachaRuntime: SupervisorRuntime {
     ) async throws {
         let instance = original
         var failures: [String] = []
-        do { try await instance.forwarder?.stop() }
-        catch { failures.append("Forwarder cleanup failed: \(error.localizedDescription)") }
+        do { try await instance.forwarder?.stop() } catch {
+            failures.append("Forwarder cleanup failed: \(error.localizedDescription)")
+        }
         instance.discoveryRelay?.unpublishLocalService()
         await instance.bluetoothProxy?.stop()
         await instance.discoveryRelay?.stop()
@@ -1079,25 +1123,31 @@ public actor MachaRuntime: SupervisorRuntime {
                     if requireSuccessfulExit {
                         failures.append("Graceful Core shutdown failed: \(error.localizedDescription)")
                     } else {
-                        UnifiedLogging.supervisor.warning("graceful Core shutdown timed out; forcing stop: \(error.localizedDescription, privacy: .public)")
+                        UnifiedLogging.supervisor.warning(
+                            "graceful Core shutdown timed out; forcing stop: \(error.localizedDescription, privacy: .public)"
+                        )
                     }
                 }
             }
             if let guest = instance.guest {
-                do { try await guest.stop(graceful: false) }
-                catch { failures.append("Guest cleanup failed: \(error.localizedDescription)") }
+                do { try await guest.stop(graceful: false) } catch {
+                    failures.append("Guest cleanup failed: \(error.localizedDescription)")
+                }
             } else {
-                do { try await instance.container.stop() }
-                catch { failures.append("VM cleanup failed: \(error.localizedDescription)") }
+                do { try await instance.container.stop() } catch {
+                    failures.append("VM cleanup failed: \(error.localizedDescription)")
+                }
             }
         }
         if instance.guest == nil, let networkValue = instance.network {
             var network = networkValue
-            do { try network.releaseInterface(instance.id) }
-            catch { failures.append("Network cleanup failed: \(error.localizedDescription)") }
+            do { try network.releaseInterface(instance.id) } catch {
+                failures.append("Network cleanup failed: \(error.localizedDescription)")
+            }
             if failures.isEmpty {
-                do { try FileManager.default.removeItem(at: instance.rootfs) }
-                catch { failures.append("Temporary filesystem cleanup failed: \(error.localizedDescription)") }
+                do { try FileManager.default.removeItem(at: instance.rootfs) } catch {
+                    failures.append("Temporary filesystem cleanup failed: \(error.localizedDescription)")
+                }
             }
         }
         if !failures.isEmpty { throw RuntimeError.cleanup(failures.joined(separator: " ")) }
@@ -1129,10 +1179,10 @@ public actor MachaRuntime: SupervisorRuntime {
         }
     }
 
-
     private func removeStaleRoots(in runs: URL) throws {
         for file in try FileManager.default.contentsOfDirectory(at: runs, includingPropertiesForKeys: nil) {
-            guard file.pathExtension == "ext4", UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil else { continue }
+            guard file.pathExtension == "ext4", UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil
+            else { continue }
             try FileManager.default.removeItem(at: file)
         }
     }

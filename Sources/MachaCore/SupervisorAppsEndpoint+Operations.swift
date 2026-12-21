@@ -2,8 +2,10 @@ import CoreFoundation
 import Foundation
 
 extension SupervisorAppsEndpoint {
-    func operation(_ action: String, slug: String, requestedVersion: String? = nil,
-                           request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+    func operation(
+        _ action: String, slug: String, requestedVersion: String? = nil,
+        request: SupervisorHTTPRequest
+    ) async -> SupervisorHTTPResponse {
         guard let runtime, let appJobs else { return .error(503, "App operation is not available") }
         guard SupervisorAppRecord.validSlug(slug), request.range == nil, request.upload == nil else {
             return .error(400, "Invalid app request")
@@ -24,8 +26,9 @@ extension SupervisorAppsEndpoint {
             switch action {
             case "install", "update":
                 guard Set(body.keys).isSubset(of: action == "update" ? ["background", "backup"] : ["background"]),
-                      let requestedBackground = Self.requestBoolean("background", in: body),
-                      let backup = Self.requestBoolean("backup", in: body) else {
+                    let requestedBackground = Self.requestBoolean("background", in: body),
+                    let backup = Self.requestBoolean("backup", in: body)
+                else {
                     return .error(400, "Unsupported app operation options")
                 }
                 guard action == "install" ? existing == nil : existing != nil else {
@@ -40,7 +43,8 @@ extension SupervisorAppsEndpoint {
                 }
                 if action == "update", let existing, let encodedSchema = definition.optionsSchema {
                     guard let options = try JSONSerialization.jsonObject(with: existing.options) as? [String: Any],
-                          let schema = try JSONSerialization.jsonObject(with: encodedSchema) as? [String: Any] else {
+                        let schema = try JSONSerialization.jsonObject(with: encodedSchema) as? [String: Any]
+                    else {
                         throw SupervisorAppRegistryError.invalidRecord
                     }
                     try SupervisorAppOptions.validate(options, schema: schema)
@@ -57,8 +61,9 @@ extension SupervisorAppsEndpoint {
                 }
                 let previousVersion = existing?.version ?? ""
                 work = {
-                    if action == "install" { try await runtime.prepare(definition) }
-                    else {
+                    if action == "install" {
+                        try await runtime.prepare(definition)
+                    } else {
                         if backup, let backupHandler {
                             try await backupHandler(slug, previousVersion)
                         }
@@ -76,8 +81,9 @@ extension SupervisorAppsEndpoint {
             case "rebuild":
                 guard let existing else { return .error(404, "App not found") }
                 guard Set(body.keys).isSubset(of: ["background", "force"]),
-                      let requestedBackground = Self.requestBoolean("background", in: body),
-                      Self.requestBoolean("force", in: body) != nil else {
+                    let requestedBackground = Self.requestBoolean("background", in: body),
+                    Self.requestBoolean("force", in: body) != nil
+                else {
                     return .error(400, "Unsupported app operation options")
                 }
                 let definition = try await definition(for: slug)
@@ -101,7 +107,8 @@ extension SupervisorAppsEndpoint {
             case "start", "stop", "restart", "uninstall":
                 guard existing != nil else { return .error(404, "App not found") }
                 guard Set(body.keys).isSubset(of: action == "uninstall" ? ["remove_config"] : []),
-                      let removeConfig = Self.requestBoolean("remove_config", in: body) else {
+                    let removeConfig = Self.requestBoolean("remove_config", in: body)
+                else {
                     return .error(400, "Unsupported app operation options")
                 }
                 background = false
@@ -134,10 +141,14 @@ extension SupervisorAppsEndpoint {
             case "options":
                 guard let existing else { return .error(404, "App not found") }
                 guard !body.isEmpty,
-                      Set(body.keys).isSubset(of: ["options", "ingress_panel", "boot", "auto_update", "watchdog", "network", "audio_input", "audio_output"]),
-                      body["ingress_panel"] == nil || Self.requestBoolean("ingress_panel", in: body) != nil,
-                      body["auto_update"] == nil || Self.requestBoolean("auto_update", in: body) != nil,
-                      body["watchdog"] == nil || Self.requestBoolean("watchdog", in: body) != nil else {
+                    Set(body.keys).isSubset(of: [
+                        "options", "ingress_panel", "boot", "auto_update", "watchdog", "network", "audio_input",
+                        "audio_output",
+                    ]),
+                    body["ingress_panel"] == nil || Self.requestBoolean("ingress_panel", in: body) != nil,
+                    body["auto_update"] == nil || Self.requestBoolean("auto_update", in: body) != nil,
+                    body["watchdog"] == nil || Self.requestBoolean("watchdog", in: body) != nil
+                else {
                     return .error(400, "Unsupported app configuration")
                 }
                 let panel = body["ingress_panel"] == nil ? nil : Self.requestBoolean("ingress_panel", in: body)
@@ -190,8 +201,10 @@ extension SupervisorAppsEndpoint {
                     let catalogApp = try await loadApps().first(where: { $0.slug == slug })
                     if rawNetwork is NSNull {
                         if let catalogApp {
-                            updatedPorts = try SupervisorAppDefinition(slug: catalogApp.slug,
-                                                                       configuration: catalogApp.config).ports
+                            updatedPorts = try SupervisorAppDefinition(
+                                slug: catalogApp.slug,
+                                configuration: catalogApp.config
+                            ).ports
                         } else {
                             updatedPorts = []
                         }
@@ -209,9 +222,10 @@ extension SupervisorAppsEndpoint {
                         for (name, rawValue) in mapping {
                             let parts = name.split(separator: "/", omittingEmptySubsequences: false)
                             guard parts.count == 2,
-                                  let guest = UInt16(parts[0]), guest > 0,
-                                  let transport = SupervisorAppPort.Transport(rawValue: String(parts[1])),
-                                  allowedKeys.contains(name) else {
+                                let guest = UInt16(parts[0]), guest > 0,
+                                let transport = SupervisorAppPort.Transport(rawValue: String(parts[1])),
+                                allowedKeys.contains(name)
+                            else {
                                 return .error(400, "Unsupported app network configuration")
                             }
                             if rawValue is NSNull {
@@ -219,8 +233,9 @@ extension SupervisorAppsEndpoint {
                                 continue
                             }
                             guard let number = rawValue as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                                  number.doubleValue.rounded(.towardZero) == number.doubleValue,
-                                  let host = UInt16(exactly: number.int64Value), host > 0 else {
+                                number.doubleValue.rounded(.towardZero) == number.doubleValue,
+                                let host = UInt16(exactly: number.int64Value), host > 0
+                            else {
                                 return .error(400, "Unsupported app network configuration")
                             }
                             if let ingress = existing.ingress, transport == .tcp, guest == ingress.port {
@@ -232,7 +247,8 @@ extension SupervisorAppsEndpoint {
                             $0.key < $1.key
                         }
                         guard candidate.count <= 64,
-                              Set(candidate.map { "\($0.host)/\($0.transport.rawValue)" }).count == candidate.count else {
+                            Set(candidate.map { "\($0.host)/\($0.transport.rawValue)" }).count == candidate.count
+                        else {
                             return .error(400, "Unsupported app network configuration")
                         }
                         updatedPorts = candidate
@@ -276,10 +292,11 @@ extension SupervisorAppsEndpoint {
                 kind = .appOptions
                 background = false
                 work = {
-                    try await runtime.configure(slug, options: data, panel: panel,
-                                                boot: boot, autoUpdate: autoUpdate, watchdog: watchdog,
-                                                ports: updatedPorts,
-                                                audioInput: audioInput, audioOutput: audioOutput)
+                    try await runtime.configure(
+                        slug, options: data, panel: panel,
+                        boot: boot, autoUpdate: autoUpdate, watchdog: watchdog,
+                        ports: updatedPorts,
+                        audioInput: audioInput, audioOutput: audioOutput)
                     if let panel {
                         guard let notifyPanel else { throw SupervisorAppRuntimeError.unavailable }
                         try await notifyPanel(slug, panel)
@@ -352,7 +369,8 @@ extension SupervisorAppsEndpoint {
             return schema
         }
         guard let app = try await loadApps().first(where: { $0.slug == record.slug }),
-              app.config["version"] as? String == record.version else { return nil }
+            app.config["version"] as? String == record.version
+        else { return nil }
         return app.config["schema"] as? [String: Any]
     }
 
@@ -381,9 +399,10 @@ extension SupervisorAppsEndpoint {
 
     func updateSecurity(_ request: SupervisorHTTPRequest, slug: String) async throws -> SupervisorHTTPResponse {
         guard SupervisorAppRecord.validSlug(slug), validPost(request),
-              let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
-              Set(body.keys) == ["protected"],
-              let protected = Self.requestBoolean("protected", in: body) else {
+            let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+            Set(body.keys) == ["protected"],
+            let protected = Self.requestBoolean("protected", in: body)
+        else {
             return .error(400, "Invalid app security request")
         }
         guard let runtime else { return .error(503, "App runtime is unavailable") }
@@ -391,12 +410,15 @@ extension SupervisorAppsEndpoint {
         return try json(["result": "ok", "data": [:] as [String: Any]])
     }
 
-    func updateSystemOptions(_ request: SupervisorHTTPRequest,
-                                     slug: String) async throws -> SupervisorHTTPResponse {
+    func updateSystemOptions(
+        _ request: SupervisorHTTPRequest,
+        slug: String
+    ) async throws -> SupervisorHTTPResponse {
         guard SupervisorAppRecord.validSlug(slug), validPost(request),
-              let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
-              !body.isEmpty,
-              Set(body.keys).isSubset(of: ["system_managed", "system_managed_config_entry"]) else {
+            let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+            !body.isEmpty,
+            Set(body.keys).isSubset(of: ["system_managed", "system_managed_config_entry"])
+        else {
             return .error(400, "Invalid app system options request")
         }
         guard let runtime else { return .error(503, "App runtime is unavailable") }
@@ -417,7 +439,8 @@ extension SupervisorAppsEndpoint {
             if rawEntry is NSNull {
                 configEntry = nil
             } else if let text = rawEntry as? String, !text.isEmpty, text.utf8.count <= 256,
-                      !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+                !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+            {
                 configEntry = text
             } else {
                 return .error(400, "Invalid app system options request")
@@ -473,9 +496,12 @@ extension SupervisorAppsEndpoint {
             return try json(["result": "ok", "data": ["valid": true, "message": "", "pwned": pwned]])
         } catch let error as SupervisorAppOptionsError {
             guard case .unsupported = error else {
-                return try json(["result": "ok", "data": [
-                    "valid": false, "message": error.localizedDescription, "pwned": false
-                ]])
+                return try json([
+                    "result": "ok",
+                    "data": [
+                        "valid": false, "message": error.localizedDescription, "pwned": false,
+                    ],
+                ])
             }
             return .error(400, "The app options schema uses an unsupported type.")
         }
@@ -486,7 +512,6 @@ extension SupervisorAppsEndpoint {
         let secrets = SupervisorAppOptions.loadSecrets(from: sharedDirectory)
         return { secrets[$0] }
     }
-
 
     func updateApp(_ slug: String) async throws {
         guard let runtime, let appJobs else { throw SupervisorAppRuntimeError.unavailable }

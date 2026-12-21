@@ -24,7 +24,8 @@ extension MachaRuntime {
     func emitMachaUpdateAvailability() async {
         let current = MachaVersion.currentAppVersion()
         if let release = await machaUpdateChecker.currentLatestRelease(),
-           MachaVersion.isNewer(release.version, than: current) {
+            MachaVersion.isNewer(release.version, than: current)
+        {
             reportEvent?(.machaUpdateAvailable(release))
         } else {
             reportEvent?(.machaUpdateAvailable(nil))
@@ -92,8 +93,9 @@ extension MachaRuntime {
         let current = MachaVersion.currentAppVersion()
         if let requestedVersion {
             guard let reqParsed = MachaVersion(requestedVersion),
-                  let latestParsed = MachaVersion(release.version),
-                  reqParsed == latestParsed else {
+                let latestParsed = MachaVersion(release.version),
+                reqParsed == latestParsed
+            else {
                 throw MachaUpdateError.versionMismatch(requested: requestedVersion, latest: release.version)
             }
         }
@@ -101,8 +103,9 @@ extension MachaRuntime {
             throw MachaUpdateError.noUpdateAvailable(current)
         }
 
-        do { try supervisorLog.record("Downloading macHA \(release.version) update") }
-        catch { UnifiedLogging.supervisor.error("unable to write macHA update log") }
+        do { try supervisorLog.record("Downloading macHA \(release.version) update") } catch {
+            UnifiedLogging.supervisor.error("unable to write macHA update log")
+        }
 
         let report = reportEvent
         defer { report?(.operationProgress([])) }
@@ -113,16 +116,18 @@ extension MachaRuntime {
     }
 
     private func applyStagedMachaUpdate(_ staged: StagedMachaUpdate) async throws {
-        do { try supervisorLog.record("Installing macHA \(staged.release.version) update and relaunching") }
-        catch { UnifiedLogging.supervisor.error("unable to write macHA update install log") }
+        do { try supervisorLog.record("Installing macHA \(staged.release.version) update and relaunching") } catch {
+            UnifiedLogging.supervisor.error("unable to write macHA update install log")
+        }
         try await stop()
         try MachaUpdater.scheduleInstallAndRelaunch(staged)
         Darwin.exit(0)
     }
 
     private func recordSupervisorUpdateFailure(_ error: Error) {
-        do { try supervisorLog.record("macHA update failed: \(error.localizedDescription)") }
-        catch { UnifiedLogging.supervisor.error("unable to write macHA update failure log") }
+        do { try supervisorLog.record("macHA update failed: \(error.localizedDescription)") } catch {
+            UnifiedLogging.supervisor.error("unable to write macHA update failure log")
+        }
         reportEvent?(.failed(error.localizedDescription))
     }
 
@@ -135,18 +140,19 @@ extension MachaRuntime {
 
     func emitCoreUpdateAvailability() async {
         let latest = await coreUpdateChecker.currentLatestVersion()
-        let available: String? = if let latest, CoreVersion.isNewer(latest, than: installedCoreVersion) {
-            latest
-        } else {
-            nil
-        }
+        let available: String? =
+            if let latest, CoreVersion.isNewer(latest, than: installedCoreVersion) {
+                latest
+            } else {
+                nil
+            }
         reportEvent?(.coreUpdateAvailable(available))
     }
 
-
     func restartRunningCore(safeMode: Bool = false) async throws {
         guard let session = supervisorSession, let report = reportEvent,
-              active != nil, launchID != nil, !isStarting, cleanupTask == nil else {
+            active != nil, launchID != nil, !isStarting, cleanupTask == nil
+        else {
             throw RuntimeError.exitedDuringStartup
         }
         let permit = try await session.jobs.beginLifecycleChange()
@@ -161,15 +167,17 @@ extension MachaRuntime {
             if safeMode {
                 try Self.createSafeModeMarker(in: directory)
             }
-            let endpoints = try await startSupervised(report: report, decision: .ready,
-                                                      completingRestore: nil, existingPermit: permit)
+            let endpoints = try await startSupervised(
+                report: report, decision: .ready,
+                completingRestore: nil, existingPermit: permit)
             try await session.jobs.endLifecycleChange(permit)
             report(.endpoints(endpoints))
         } catch {
             let original = error
             UnifiedLogging.supervisor.error("Core restart failed: \(original.localizedDescription, privacy: .public)")
-            do { try await session.jobs.endLifecycleChange(permit) }
-            catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
+            do { try await session.jobs.endLifecycleChange(permit) } catch {
+                throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.")
+            }
             if stopped { report(.failed("Core restart failed. Open Logs for details.")) }
             throw original
         }
@@ -182,7 +190,8 @@ extension MachaRuntime {
     }
 
     static func readConfiguredCoreVersion(in directory: URL) -> String? {
-        let versionFile = directory
+        let versionFile =
+            directory
             .appendingPathComponent("config", isDirectory: true)
             .appendingPathComponent(".HA_VERSION")
         guard let contents = try? String(contentsOf: versionFile, encoding: .utf8) else {
@@ -221,7 +230,8 @@ extension MachaRuntime {
             )
         }
         if hasExistingLegacyImage {
-            let version = existingLegacyImageVersion
+            let version =
+                existingLegacyImageVersion
                 ?? configuredVersion
                 ?? CoreVersion.minimumSupportedString
             return StartupCoreResolution(
@@ -281,7 +291,8 @@ extension MachaRuntime {
 
     public func updateCore(version requestedVersion: String? = nil, backup: Bool = false) async throws {
         guard let session = supervisorSession, let report = reportEvent,
-              active != nil, launchID != nil, !isStarting, cleanupTask == nil else {
+            active != nil, launchID != nil, !isStarting, cleanupTask == nil
+        else {
             throw RuntimeError.exitedDuringStartup
         }
         try SupervisorRestoreJournal.requireClearForStartup(directory: directory, completingRestore: nil)
@@ -360,7 +371,7 @@ extension MachaRuntime {
                 }
             }
             let failed = try? await session.jobs.fail(job.id, message: original.localizedDescription)
-            if let failed, (!stoppedForSwap || rolledBack) {
+            if let failed, !stoppedForSwap || rolledBack {
                 try? await notifyCore(failed, image: previousImage)
             }
             throw original
@@ -416,7 +427,8 @@ extension MachaRuntime {
     func startStoppedCore() async throws {
         if active != nil { throw SupervisorCoreControlError.alreadyRunning }
         guard let session = supervisorSession, let report = reportEvent,
-              !isStarting, cleanupTask == nil else {
+            !isStarting, cleanupTask == nil
+        else {
             throw RuntimeError.exitedDuringStartup
         }
         let permit = try await session.jobs.beginLifecycleChange()
@@ -424,14 +436,16 @@ extension MachaRuntime {
             if active != nil { throw SupervisorCoreControlError.alreadyRunning }
             try SupervisorRestoreJournal.requireClearForStartup(directory: directory, completingRestore: nil)
             report(.progress("Starting Core"))
-            let endpoints = try await startSupervised(report: report, decision: .ready,
-                                                      completingRestore: nil, existingPermit: permit)
+            let endpoints = try await startSupervised(
+                report: report, decision: .ready,
+                completingRestore: nil, existingPermit: permit)
             try await session.jobs.endLifecycleChange(permit)
             report(.endpoints(endpoints))
         } catch {
             let original = error
-            do { try await session.jobs.endLifecycleChange(permit) }
-            catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
+            do { try await session.jobs.endLifecycleChange(permit) } catch {
+                throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.")
+            }
             throw original
         }
     }
@@ -439,7 +453,8 @@ extension MachaRuntime {
     func stopRunningCore() async throws {
         if active == nil { throw SupervisorCoreControlError.notRunning }
         guard let session = supervisorSession, let report = reportEvent,
-              !isStarting, cleanupTask == nil else {
+            !isStarting, cleanupTask == nil
+        else {
             throw RuntimeError.exitedDuringStartup
         }
         let permit = try await session.jobs.beginLifecycleChange()
@@ -452,8 +467,9 @@ extension MachaRuntime {
             try await session.jobs.endLifecycleChange(permit)
         } catch {
             let original = error
-            do { try await session.jobs.endLifecycleChange(permit) }
-            catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
+            do { try await session.jobs.endLifecycleChange(permit) } catch {
+                throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.")
+            }
             throw original
         }
     }
@@ -466,7 +482,8 @@ extension MachaRuntime {
         if let cpu = raw.cpu {
             if let previous = lastCoreCPUSample, cpu.usageUsec >= previous.usageUsec {
                 let elapsed = previous.timestamp.duration(to: now)
-                let elapsedUsec = Double(elapsed.components.seconds) * 1_000_000.0
+                let elapsedUsec =
+                    Double(elapsed.components.seconds) * 1_000_000.0
                     + Double(elapsed.components.attoseconds) / 1_000_000_000_000.0
                 if elapsedUsec > 0 {
                     let delta = Double(cpu.usageUsec - previous.usageUsec)
@@ -483,7 +500,8 @@ extension MachaRuntime {
         }
         let memoryUsage = raw.memory?.usageBytes ?? 0
         let memoryLimit = raw.memory?.limitBytes ?? 0
-        let memoryPercent: Double = memoryLimit > 0
+        let memoryPercent: Double =
+            memoryLimit > 0
             ? ((Double(memoryUsage) / Double(memoryLimit)) * 100.0 * 100.0).rounded() / 100.0
             : 0.0
         let nonLoopback = (raw.networks ?? []).filter { $0.interface != "lo" }
@@ -511,7 +529,7 @@ extension MachaRuntime {
         guard let session = supervisorSession else { return [] }
         return [
             CoreSocketInfo(path: session.coreSocket.path, type: "unix"),
-            CoreSocketInfo(path: session.socket.path, type: "unix")
+            CoreSocketInfo(path: session.socket.path, type: "unix"),
         ]
     }
 
@@ -529,24 +547,23 @@ extension MachaRuntime {
     }
 
     #if DEBUG
-    func supervisorRouterForTesting() throws -> SupervisorRouter {
-        guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
-        return session.service.router
-    }
-
-    func supervisorCoreSocketForTesting() throws -> URL {
-        guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
-        return session.coreSocket
-    }
-
-    func appRuntimeForTesting() throws -> (SupervisorAppRuntime, String) {
-        guard let session = supervisorSession, let network = supervisorNetwork else {
-            throw RuntimeError.exitedDuringStartup
+        func supervisorRouterForTesting() throws -> SupervisorRouter {
+            guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
+            return session.service.router
         }
-        return (session.appRuntime, network.gateway)
-    }
-    #endif
 
+        func supervisorCoreSocketForTesting() throws -> URL {
+            guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
+            return session.coreSocket
+        }
+
+        func appRuntimeForTesting() throws -> (SupervisorAppRuntime, String) {
+            guard let session = supervisorSession, let network = supervisorNetwork else {
+                throw RuntimeError.exitedDuringStartup
+            }
+            return (session.appRuntime, network.gateway)
+        }
+    #endif
 
     public func startApp(_ slug: String) async throws {
         guard let session = supervisorSession else { throw SupervisorAppRuntimeError.unavailable }

@@ -1,11 +1,15 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorMultipartDecoderTests: XCTestCase {
     func testStreamsSinglePartAcrossEveryChunkSize() throws {
         let payload = Data("before\r\n--syntheticXafter\r\ninside".utf8)
-        let body = Data("--synthetic\r\nContent-Type: application/octet-stream\r\nContent-Disposition: form-data; name=\"section-0\"\r\n\r\n".utf8)
+        let body =
+            Data(
+                "--synthetic\r\nContent-Type: application/octet-stream\r\nContent-Disposition: form-data; name=\"section-0\"\r\n\r\n"
+                    .utf8)
             + payload + Data("\r\n--synthetic--\r\n".utf8)
         for size in 1...body.count {
             var decoder = try SupervisorMultipartDecoder(boundary: "synthetic", maximumArchiveBytes: 1024)
@@ -37,7 +41,7 @@ final class SupervisorMultipartDecoderTests: XCTestCase {
         for header in [
             "Content-Disposition: form-data; filename=\"name=foo\"",
             "Content-Disposition: form-data; name=\"x\"\r\nContent-Transfer-Encoding: base64",
-            "Content-Disposition: form-data; name=\"x\"\r\nContent-Disposition: form-data; name=\"y\""
+            "Content-Disposition: form-data; name=\"x\"\r\nContent-Disposition: form-data; name=\"y\"",
         ] {
             var decoder = try SupervisorMultipartDecoder(boundary: "b", maximumArchiveBytes: 20)
             XCTAssertThrowsError(try decoder.append(Data("--b\r\n\(header)\r\n\r\na\r\n--b--\r\n".utf8)))

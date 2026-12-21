@@ -6,7 +6,8 @@ extension MachaRuntime {
         guard let network = supervisorNetwork else { throw RuntimeError.exitedDuringStartup }
         let filesystem = try FileManager.default.attributesOfFileSystem(forPath: directory.path)
         guard let total = (filesystem[.systemSize] as? NSNumber)?.doubleValue,
-              let free = (filesystem[.systemFreeSize] as? NSNumber)?.doubleValue else {
+            let free = (filesystem[.systemFreeSize] as? NSNumber)?.doubleValue
+        else {
             throw RuntimeError.startup("Unable to read storage capacity.")
         }
         let summary = try await apps.supervisorSummary()
@@ -15,32 +16,35 @@ extension MachaRuntime {
         let latestMachaVersion = await machaUpdateChecker.currentLatestVersion()
         let internet = await coreUpdateChecker.internetAvailable()
         let gib = Double(1024 * 1024 * 1024)
-        return .init(supervisorVersion: MachaVersion.currentAppVersion(),
-                     supervisorVersionLatest: latestMachaVersion,
-                     coreVersion: installedCoreVersion,
-                     coreVersionLatest: latestCoreVersion, image: image.digest,
-                     guestAddress: network.guest, gateway: network.gateway, subnet: network.subnet,
-                     hostname: Host.current().localizedName ?? "macha",
-                     operatingSystem: SupervisorStatusEndpoint.hostOperatingSystemString(),
-                     osVersionLatest: latestOSVersion,
-                     board: SupervisorStatusEndpoint.hostBoardString(),
-                     architecture: "aarch64", port: 8123, ssl: false, diskFree: free / gib,
-                     diskTotal: total / gib, diskUsed: (total - free) / gib,
-                     healthy: cleanupFailure == nil, internetAvailable: internet,
-                     addons: summary.addons, addonsRepositories: summary.repositories,
-                     features: ["mount", "disk"] + (allowHostPowerControl ? ["reboot", "shutdown"] : []))
+        return .init(
+            supervisorVersion: MachaVersion.currentAppVersion(),
+            supervisorVersionLatest: latestMachaVersion,
+            coreVersion: installedCoreVersion,
+            coreVersionLatest: latestCoreVersion, image: image.digest,
+            guestAddress: network.guest, gateway: network.gateway, subnet: network.subnet,
+            hostname: Host.current().localizedName ?? "macha",
+            operatingSystem: SupervisorStatusEndpoint.hostOperatingSystemString(),
+            osVersionLatest: latestOSVersion,
+            board: SupervisorStatusEndpoint.hostBoardString(),
+            architecture: "aarch64", port: 8123, ssl: false, diskFree: free / gib,
+            diskTotal: total / gib, diskUsed: (total - free) / gib,
+            healthy: cleanupFailure == nil, internetAvailable: internet,
+            addons: summary.addons, addonsRepositories: summary.repositories,
+            features: ["mount", "disk"] + (allowHostPowerControl ? ["reboot", "shutdown"] : []))
     }
 
     func performHostPowerAction(_ action: HostPowerAction) async throws {
-        do { try supervisorLog.record("Host \(action.rawValue) requested by Home Assistant") }
-        catch { UnifiedLogging.supervisor.error("unable to write host power log") }
+        do { try supervisorLog.record("Host \(action.rawValue) requested by Home Assistant") } catch {
+            UnifiedLogging.supervisor.error("unable to write host power log")
+        }
         try? await Task.sleep(for: .milliseconds(250))
         do {
             try await stop()
             try SupervisorHostEndpoint.sendLoginWindowPowerEvent(action)
         } catch {
-            do { try supervisorLog.record("Host \(action.rawValue) failed: \(error.localizedDescription)") }
-            catch { UnifiedLogging.supervisor.error("unable to write host power failure log") }
+            do { try supervisorLog.record("Host \(action.rawValue) failed: \(error.localizedDescription)") } catch {
+                UnifiedLogging.supervisor.error("unable to write host power failure log")
+            }
             reportEvent?(.failed(error.localizedDescription))
             throw error
         }
@@ -49,8 +53,9 @@ extension MachaRuntime {
     func notifyCore(_ job: SupervisorJob, image: Image) async throws {
         _ = try currentCore()
         guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
-        _ = try await CoreSupervisorControl.run(socket: session.coreSocket,
-                                                request: SupervisorJobEndpoint.event(for: job))
+        _ = try await CoreSupervisorControl.run(
+            socket: session.coreSocket,
+            request: SupervisorJobEndpoint.event(for: job))
     }
 
     func retrySupervisorNotifications(_ session: SupervisorRuntimeSession, generation: UUID) async {
@@ -61,13 +66,13 @@ extension MachaRuntime {
                 reportedFailure = false
             } catch {
                 if !reportedFailure {
-                    do { try supervisorLog.record("Supervisor job notifications will be retried.") }
-                    catch { UnifiedLogging.supervisor.error("unable to write Supervisor notification warning") }
+                    do { try supervisorLog.record("Supervisor job notifications will be retried.") } catch {
+                        UnifiedLogging.supervisor.error("unable to write Supervisor notification warning")
+                    }
                     reportedFailure = true
                 }
             }
-            do { try await Task.sleep(for: .seconds(5)) }
-            catch { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
         }
     }
 
@@ -79,18 +84,18 @@ extension MachaRuntime {
                     try await session.storage.expireCloudBackups(olderThan: Date().addingTimeInterval(-48 * 60 * 60))
                     try await session.jobs.endLifecycleChange(permit)
                 } catch {
-                    do { try await session.jobs.endLifecycleChange(permit) }
-                    catch { UnifiedLogging.supervisor.error("unable to release backup retention permit") }
+                    do { try await session.jobs.endLifecycleChange(permit) } catch {
+                        UnifiedLogging.supervisor.error("unable to release backup retention permit")
+                    }
                     throw error
                 }
             } catch SupervisorJobError.busy {
                 // Retry when the current operation has finished.
             } catch {
-                do { try supervisorLog.record("Temporary backup cleanup failed: \(error.localizedDescription)") }
-                catch { UnifiedLogging.supervisor.error("unable to write backup retention warning") }
+                do { try supervisorLog.record("Temporary backup cleanup failed: \(error.localizedDescription)") } catch
+                { UnifiedLogging.supervisor.error("unable to write backup retention warning") }
             }
-            do { try await Task.sleep(for: .seconds(3600)) }
-            catch { return }
+            do { try await Task.sleep(for: .seconds(3600)) } catch { return }
         }
     }
 
@@ -102,7 +107,6 @@ extension MachaRuntime {
         try await stopActive(graceful: true)
         launchID = nil
     }
-
 
     func restartForRestore(_ job: SupervisorJob) async throws {
         guard let report = reportEvent else { throw SupervisorJobError.invalidTransition }

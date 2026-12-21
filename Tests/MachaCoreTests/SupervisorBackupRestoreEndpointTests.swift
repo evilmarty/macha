@@ -1,22 +1,25 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
 final class SupervisorBackupRestoreEndpointTests: XCTestCase {
     func testReturnsRestoreJobForSupportedRequest() async throws {
-        let job = SupervisorJob(id: UUID(), kind: .restore, created: Date(), version: 1,
-                                state: .running, reference: nil, error: nil)
+        let job = SupervisorJob(
+            id: UUID(), kind: .restore, created: Date(), version: 1,
+            state: .running, reference: nil, error: nil)
         let endpoint = SupervisorBackupRestoreEndpoint { slug, options in
             XCTAssertEqual(slug, "abcd1234")
             XCTAssertEqual(options.location, .cloud)
             XCTAssertTrue(options.restoreSSL)
             return job
         }
-        let response = await endpoint.response(to: request(
-            "/backups/abcd1234/restore/partial",
-            #"{"background":true,"homeassistant":true,"folders":["ssl"],"location":".cloud_backup"}"#
-        ))
+        let response = await endpoint.response(
+            to: request(
+                "/backups/abcd1234/restore/partial",
+                #"{"background":true,"homeassistant":true,"folders":["ssl"],"location":".cloud_backup"}"#
+            ))
         XCTAssertEqual(response.status, 200)
         guard case .data(let data) = response.body else { return XCTFail("Expected JSON response") }
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -28,18 +31,20 @@ final class SupervisorBackupRestoreEndpointTests: XCTestCase {
     }
 
     func testSynchronousRestoreReturnsCompletedJobID() async throws {
-        let completed = SupervisorJob(id: UUID(), kind: .restore, created: Date(), version: 1,
-                                      state: .succeeded, reference: nil, error: nil)
+        let completed = SupervisorJob(
+            id: UUID(), kind: .restore, created: Date(), version: 1,
+            state: .succeeded, reference: nil, error: nil)
         let endpoint = SupervisorBackupRestoreEndpoint { slug, options in
             XCTAssertEqual(slug, "abcd1234")
             XCTAssertFalse(options.background)
             XCTAssertEqual(options.location, .local)
             return completed
         }
-        let response = await endpoint.response(to: request(
-            "/backups/abcd1234/restore/partial",
-            #"{"background":false,"homeassistant":true,"location":null}"#
-        ))
+        let response = await endpoint.response(
+            to: request(
+                "/backups/abcd1234/restore/partial",
+                #"{"background":false,"homeassistant":true,"location":null}"#
+            ))
         XCTAssertEqual(response.status, 200)
         guard case .data(let data) = response.body else { return XCTFail("Expected JSON response") }
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -49,41 +54,47 @@ final class SupervisorBackupRestoreEndpointTests: XCTestCase {
 
     func testReturnedJobIDIsQueryableViaJobEndpoint() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let restoreEndpoint = SupervisorBackupRestoreEndpoint { _, _ in try await jobs.start(.restore) }
         let jobEndpoint = SupervisorJobEndpoint(jobs: jobs)
-        let restoreResponse = await restoreEndpoint.response(to: request(
-            "/backups/abcd1234/restore/partial", #"{"background":true,"homeassistant":true}"#
-        ))
+        let restoreResponse = await restoreEndpoint.response(
+            to: request(
+                "/backups/abcd1234/restore/partial", #"{"background":true,"homeassistant":true}"#
+            ))
         XCTAssertEqual(restoreResponse.status, 200)
         guard case .data(let data) = restoreResponse.body else { return XCTFail("Expected JSON response") }
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let result = try XCTUnwrap(object["data"] as? [String: Any])
         let jobID = try XCTUnwrap(result["job_id"] as? String)
 
-        let lookup = await jobEndpoint.response(to: SupervisorHTTPRequest(
-            method: "GET", target: "/jobs/\(jobID)", range: nil, body: Data()
-        ))
+        let lookup = await jobEndpoint.response(
+            to: SupervisorHTTPRequest(
+                method: "GET", target: "/jobs/\(jobID)", range: nil, body: Data()
+            ))
         XCTAssertEqual(lookup.status, 200)
     }
 
     func testRejectsInvalidIdentifiersAndUnsupportedScopes() async {
         let endpoint = SupervisorBackupRestoreEndpoint { _, _ in throw POSIXError(.ENOENT) }
-        let missing = await endpoint.response(to: request(
-            "/backups/abcd1234/restore/partial", #"{"background":true,"homeassistant":true}"#
-        ))
+        let missing = await endpoint.response(
+            to: request(
+                "/backups/abcd1234/restore/partial", #"{"background":true,"homeassistant":true}"#
+            ))
         XCTAssertEqual(missing.status, 404)
-        let badSlug = await endpoint.response(to: request(
-            "/backups/../../restore/partial", #"{"background":true,"homeassistant":true}"#
-        ))
+        let badSlug = await endpoint.response(
+            to: request(
+                "/backups/../../restore/partial", #"{"background":true,"homeassistant":true}"#
+            ))
         XCTAssertEqual(badSlug.status, 404)
-        let unsupported = await endpoint.response(to: request(
-            "/backups/abcd1234/restore/partial",
-            #"{"background":true,"homeassistant":true,"folders":["bogus"]}"#
-        ))
+        let unsupported = await endpoint.response(
+            to: request(
+                "/backups/abcd1234/restore/partial",
+                #"{"background":true,"homeassistant":true,"folders":["bogus"]}"#
+            ))
         XCTAssertEqual(unsupported.status, 400)
     }
 
@@ -99,8 +110,9 @@ final class SupervisorBackupRestoreEndpointTests: XCTestCase {
         let capture = Capture()
         let endpoint = SupervisorBackupRestoreEndpoint { slug, options in
             await capture.set(slug, options)
-            return SupervisorJob(id: UUID(), kind: .restore, created: Date(), version: 1,
-                                 state: .succeeded, reference: nil, error: nil)
+            return SupervisorJob(
+                id: UUID(), kind: .restore, created: Date(), version: 1,
+                state: .succeeded, reference: nil, error: nil)
         }
         let response = await endpoint.response(to: request("/backups/abcd1234/restore/full", ""))
         XCTAssertEqual(response.status, 200)

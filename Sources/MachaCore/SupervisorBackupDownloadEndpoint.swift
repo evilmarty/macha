@@ -6,19 +6,24 @@ struct SupervisorBackupDownloadEndpoint: Sendable {
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.method == "GET" else { return .error(405, "Method not allowed") }
         guard let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil,
-              url.percentEncodedPath == url.path else {
+            url.scheme == nil, url.host == nil,
+            url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid request target")
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 4, parts[0].isEmpty, parts[1] == "backups",
-              parts[3] == "download" else {
+            parts[3] == "download"
+        else {
             return .error(404, "Backup not found")
         }
         let items = url.queryItems ?? []
         guard items.count <= 1,
-              items.allSatisfy({ $0.name == "location" && $0.value.flatMap(SupervisorBackupLocation.init(rawValue:)) != nil }),
-              request.range == nil, request.body.isEmpty else {
+            items.allSatisfy({
+                $0.name == "location" && $0.value.flatMap(SupervisorBackupLocation.init(rawValue:)) != nil
+            }),
+            request.range == nil, request.body.isEmpty
+        else {
             return .error(400, "Unsupported download options")
         }
         do {

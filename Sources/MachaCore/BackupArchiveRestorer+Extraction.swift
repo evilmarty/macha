@@ -18,7 +18,7 @@ extension BackupArchiveRestorer {
         "home-assistant_v2.db",
         "home-assistant_v2.db-wal",
         "home-assistant_v2.db-shm",
-        "home-assistant_v2.db-journal"
+        "home-assistant_v2.db-journal",
     ]
 
     static func extractInner(
@@ -39,7 +39,8 @@ extension BackupArchiveRestorer {
             withExtendedLifetime(stream) {}
         }
         guard archive_read_support_format_tar(archive) == 0,
-              archive_read_open(archive, Unmanaged.passUnretained(stream).toOpaque(), nil, restorerArchiveRead, nil) == 0 else {
+            archive_read_open(archive, Unmanaged.passUnretained(stream).toOpaque(), nil, restorerArchiveRead, nil) == 0
+        else {
             throw stream.error ?? Error.invalidArchive("cannot open inner archive")
         }
 
@@ -57,7 +58,8 @@ extension BackupArchiveRestorer {
             stream.readingHeader = false
             if status == 1 { break }
             guard status == 0, let entry, let path = archive_entry_pathname(entry),
-                  let raw = String(validatingCString: path) else {
+                let raw = String(validatingCString: path)
+            else {
                 throw stream.error ?? Error.invalidArchive("invalid inner entry")
             }
             guard entries.count + (rootSeen ? 1 : 0) < maxEntries else {
@@ -65,7 +67,8 @@ extension BackupArchiveRestorer {
             }
             if raw == "." || raw == "./" {
                 guard !rootSeen, archive_entry_filetype(entry) == S_IFDIR,
-                      archive_entry_hardlink(entry) == nil else {
+                    archive_entry_hardlink(entry) == nil
+                else {
                     throw Error.invalidArchive("invalid archive root")
                 }
                 rootSeen = true
@@ -79,8 +82,10 @@ extension BackupArchiveRestorer {
             guard archive_entry_hardlink(entry) == nil else {
                 throw Error.invalidArchive("unsupported hard link")
             }
-            guard component != "homeassistant" || name == "data" || name == "homeassistant.json" ||
-                    name.hasPrefix("data/") else {
+            guard
+                component != "homeassistant" || name == "data" || name == "homeassistant.json"
+                    || name.hasPrefix("data/")
+            else {
                 throw Error.invalidArchive("unsupported content")
             }
 
@@ -99,7 +104,8 @@ extension BackupArchiveRestorer {
             if let relative {
                 let lowered = relative.lowercased()
                 if component == "homeassistant",
-                   lowered == ".ha_restore" || lowered == ".ha_restore_result" {
+                    lowered == ".ha_restore" || lowered == ".ha_restore_result"
+                {
                     throw Error.invalidArchive("reserved restore path")
                 }
                 if skipDatabase && databaseFiles.contains(relative) {
@@ -114,7 +120,8 @@ extension BackupArchiveRestorer {
             }
 
             let perm = archive_entry_perm(entry) & 0o777
-            let mtime: timespec? = archive_entry_mtime_is_set(entry) != 0
+            let mtime: timespec? =
+                archive_entry_mtime_is_set(entry) != 0
                 ? timespec(tv_sec: archive_entry_mtime(entry), tv_nsec: archive_entry_mtime_nsec(entry))
                 : nil
 
@@ -144,9 +151,10 @@ extension BackupArchiveRestorer {
                     }
                     let parentFD = try openParentDirectory(root: destination, components: Array(parts.dropLast()))
                     defer { close(parentFD) }
-                    let fileFD = openat(parentFD, parts.last!,
-                                        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-                                        perm)
+                    let fileFD = openat(
+                        parentFD, parts.last!,
+                        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                        perm)
                     guard fileFD >= 0 else { throw posixError() }
                     defer { close(fileFD) }
                     var remaining = size
@@ -166,13 +174,15 @@ extension BackupArchiveRestorer {
                 total += size
             case S_IFLNK:
                 guard let value = archive_entry_symlink(entry),
-                      let target = String(validatingCString: value),
-                      !target.isEmpty, !target.hasPrefix("/") else {
+                    let target = String(validatingCString: value),
+                    !target.isEmpty, !target.hasPrefix("/")
+                else {
                     throw Error.invalidArchive("unsafe symbolic link")
                 }
                 let resolved = resolve(target, relativeTo: name)
                 guard component != "homeassistant" || resolved.hasPrefix("data/"),
-                      component != "ssl" || (resolved != ".." && !resolved.hasPrefix("../")) else {
+                    component != "ssl" || (resolved != ".." && !resolved.hasPrefix("../"))
+                else {
                     throw Error.invalidArchive("unsafe symbolic link")
                 }
                 entries[name] = "link"
@@ -219,7 +229,8 @@ extension BackupArchiveRestorer {
                 defer { close(childSource) }
                 var actual = stat()
                 guard fstat(childSource, &actual) == 0,
-                      actual.st_dev == info.st_dev, actual.st_ino == info.st_ino else {
+                    actual.st_dev == info.st_dev, actual.st_ino == info.st_ino
+                else {
                     throw Error.invalidDirectory
                 }
                 guard mkdirat(destination, item, 0o700) == 0 else { throw posixError() }
@@ -235,12 +246,14 @@ extension BackupArchiveRestorer {
                 defer { close(input) }
                 var actual = stat()
                 guard fstat(input, &actual) == 0, actual.st_mode & S_IFMT == S_IFREG,
-                      actual.st_dev == info.st_dev, actual.st_ino == info.st_ino else {
+                    actual.st_dev == info.st_dev, actual.st_ino == info.st_ino
+                else {
                     throw Error.invalidDirectory
                 }
                 let perm = actual.st_mode & 0o777
-                let output = openat(destination, item,
-                                    O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, perm)
+                let output = openat(
+                    destination, item,
+                    O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, perm)
                 guard output >= 0 else { throw posixError() }
                 defer { close(output) }
                 var buffer = [UInt8](repeating: 0, count: 64 * 1024)
@@ -317,8 +330,7 @@ extension BackupArchiveRestorer {
         for part in target.split(separator: "/") {
             if part == "." { continue }
             if part == ".." {
-                if let last = parts.last, last != ".." { _ = parts.popLast() }
-                else { parts.append("..") }
+                if let last = parts.last, last != ".." { _ = parts.popLast() } else { parts.append("..") }
             } else {
                 parts.append(String(part))
             }

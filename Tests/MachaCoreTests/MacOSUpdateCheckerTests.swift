@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class MacOSUpdateCheckerTests: XCTestCase {
@@ -20,46 +21,47 @@ final class MacOSUpdateCheckerTests: XCTestCase {
 
     func testParseLatestMacOSVersionFindsHighestMacOSUpdateAndIgnoresNonOSUpdates() {
         let output = """
-        Software Update Tool
+            Software Update Tool
 
-        Finding available software
-        Software Update found the following new or updated software:
-        * Label: Command Line Tools for Xcode-27.0
-            Title: Command Line Tools for Xcode, Version: 27.0, Size: 800000KiB, Recommended: YES,
-        * Label: macOS Tahoe 26.3-25D125
-            Title: macOS Tahoe 26.3, Version: 26.3, Size: 1234567KiB, Recommended: YES, Action: restart,
-        * Label: macOS Tahoe 26.3.1-25D2128
-            Title: macOS Tahoe 26.3.1, Version: 26.3.1, Size: 1234567KiB, Recommended: YES, Action: restart,
-        * Label: Safari19.2-19.2
-            Title: Safari, Version: 19.2, Size: 100000KiB, Recommended: YES,
-        """
+            Finding available software
+            Software Update found the following new or updated software:
+            * Label: Command Line Tools for Xcode-27.0
+                Title: Command Line Tools for Xcode, Version: 27.0, Size: 800000KiB, Recommended: YES,
+            * Label: macOS Tahoe 26.3-25D125
+                Title: macOS Tahoe 26.3, Version: 26.3, Size: 1234567KiB, Recommended: YES, Action: restart,
+            * Label: macOS Tahoe 26.3.1-25D2128
+                Title: macOS Tahoe 26.3.1, Version: 26.3.1, Size: 1234567KiB, Recommended: YES, Action: restart,
+            * Label: Safari19.2-19.2
+                Title: Safari, Version: 19.2, Size: 100000KiB, Recommended: YES,
+            """
 
-        XCTAssertEqual(MacOSUpdateChecker.parseLatestMacOSVersion(from: output), MacOSVersion(major: 26, minor: 3, patch: 1))
+        XCTAssertEqual(
+            MacOSUpdateChecker.parseLatestMacOSVersion(from: output), MacOSVersion(major: 26, minor: 3, patch: 1))
     }
 
     func testParseLatestMacOSVersionReturnsNilWhenNoMacOSUpdatesPresent() {
         let noUpdates = """
-        Software Update Tool
+            Software Update Tool
 
-        Finding available software
-        No new software available.
-        """
+            Finding available software
+            No new software available.
+            """
         XCTAssertNil(MacOSUpdateChecker.parseLatestMacOSVersion(from: noUpdates))
 
         let onlyCLT = """
-        Software Update found the following new or updated software:
-        * Label: Command Line Tools for Xcode-26.3
-            Title: Command Line Tools for Xcode, Version: 26.3, Size: 800000KiB, Recommended: YES,
-        """
+            Software Update found the following new or updated software:
+            * Label: Command Line Tools for Xcode-26.3
+                Title: Command Line Tools for Xcode, Version: 26.3, Size: 800000KiB, Recommended: YES,
+            """
         XCTAssertNil(MacOSUpdateChecker.parseLatestMacOSVersion(from: onlyCLT))
     }
 
     func testRefreshCachesNewerVersionAndFallsBackToInstalledWhenUpToDate() async throws {
         let sample = """
-        Software Update found the following new or updated software:
-        * Label: macOS Tahoe 26.3-25D125
-            Title: macOS Tahoe 26.3, Version: 26.3, Size: 1234567KiB, Recommended: YES, Action: restart,
-        """
+            Software Update found the following new or updated software:
+            * Label: macOS Tahoe 26.3-25D125
+                Title: macOS Tahoe 26.3, Version: 26.3, Size: 1234567KiB, Recommended: YES, Action: restart,
+            """
         let checker = MacOSUpdateChecker(
             run: { args in
                 XCTAssertEqual(args, ["--list", "--no-scan"])
@@ -98,9 +100,9 @@ final class MacOSUpdateCheckerTests: XCTestCase {
                 counter.calls += 1
                 if counter.calls == 1 {
                     return """
-                    * Label: macOS Tahoe 26.3-25D125
-                        Title: macOS Tahoe 26.3, Version: 26.3, Size: 1234567KiB, Recommended: YES, Action: restart,
-                    """
+                        * Label: macOS Tahoe 26.3-25D125
+                            Title: macOS Tahoe 26.3, Version: 26.3, Size: 1234567KiB, Recommended: YES, Action: restart,
+                        """
                 }
                 throw MacOSUpdateCheckerError.timedOut
             },

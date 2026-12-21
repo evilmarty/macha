@@ -63,7 +63,7 @@ struct SupervisorAppStats: Equatable, Sendable {
             "network_rx": networkRx,
             "network_tx": networkTx,
             "blk_read": blkRead,
-            "blk_write": blkWrite
+            "blk_write": blkWrite,
         ]
         if version == .v1 {
             result["cpu_percent"] = cpuPercent
@@ -144,16 +144,18 @@ actor SupervisorAppRuntime {
     private var suspending = false
     private var cleanupFailure: String?
 
-    init(registry: SupervisorAppRegistry, data: SupervisorAppData,
-         launch: @escaping Launch,
-         resolve: @escaping Resolve = { _ in throw SupervisorAppRuntimeError.unavailable },
-         report: @escaping Report,
-         onAppStarted: (@Sendable (String) async -> Void)? = nil,
-         watchdogProbe: @escaping WatchdogProbe = SupervisorAppRuntime.defaultWatchdogProbe,
-         watchdogInterval: Duration = .seconds(30),
-         watchdogRestartDelay: Duration = .seconds(5),
-         watchdogMaxRetries: Int = 3,
-         watchdogFailureThreshold: Int = 3) {
+    init(
+        registry: SupervisorAppRegistry, data: SupervisorAppData,
+        launch: @escaping Launch,
+        resolve: @escaping Resolve = { _ in throw SupervisorAppRuntimeError.unavailable },
+        report: @escaping Report,
+        onAppStarted: (@Sendable (String) async -> Void)? = nil,
+        watchdogProbe: @escaping WatchdogProbe = SupervisorAppRuntime.defaultWatchdogProbe,
+        watchdogInterval: Duration = .seconds(30),
+        watchdogRestartDelay: Duration = .seconds(5),
+        watchdogMaxRetries: Int = 3,
+        watchdogFailureThreshold: Int = 3
+    ) {
         self.registry = registry
         self.data = data
         self.launch = launch
@@ -176,12 +178,12 @@ actor SupervisorAppRuntime {
     func startAutoBootApps() async {
         guard accepting, cleanupFailure == nil else { return }
         let installed: [SupervisorAppRecord]
-        do { installed = try await registry.all() }
-        catch {
+        do { installed = try await registry.all() } catch {
             report("Unable to read installed apps for auto-boot: \(error.localizedDescription)")
             return
         }
-        for record in installed where record.boot == .auto && (record.state == .stopped || record.state == .interrupted) {
+        for record in installed where record.boot == .auto && (record.state == .stopped || record.state == .interrupted)
+        {
             guard accepting, cleanupFailure == nil else { return }
             do {
                 try await start(record.slug)
@@ -250,8 +252,7 @@ actor SupervisorAppRuntime {
             let id = UUID()
             let watcher = Task { [weak self] in
                 let result: Result<Int32, any Error>
-                do { result = .success(try await started.wait()) }
-                catch { result = .failure(error) }
+                do { result = .success(try await started.wait()) } catch { result = .failure(error) }
                 guard !Task.isCancelled else { return }
                 await self?.exited(slug, id: id, result: result)
             }
@@ -266,13 +267,13 @@ actor SupervisorAppRuntime {
         } catch {
             let original = error
             if let guest {
-                do { try await guest.stop(graceful: false) }
-                catch { cleanupFailure = error.localizedDescription }
+                do { try await guest.stop(graceful: false) } catch { cleanupFailure = error.localizedDescription }
             } else if case SupervisorAppRuntimeError.cleanup(let message) = error {
                 cleanupFailure = message
             }
-            do { try await registry.setState(.interrupted, for: slug) }
-            catch { cleanupFailure = error.localizedDescription }
+            do { try await registry.setState(.interrupted, for: slug) } catch {
+                cleanupFailure = error.localizedDescription
+            }
             if let cleanupFailure {
                 throw SupervisorAppRuntimeError.cleanup("\(original.localizedDescription); \(cleanupFailure)")
             }
@@ -280,10 +281,12 @@ actor SupervisorAppRuntime {
         }
     }
 
-    func configure(_ slug: String, options: Data? = nil, panel: Bool? = nil,
-                   boot: SupervisorAppBoot? = nil, autoUpdate: Bool? = nil,
-                   watchdog: Bool? = nil, ports: [SupervisorAppPort]? = nil,
-                   audioInput: String?? = nil, audioOutput: String?? = nil) async throws {
+    func configure(
+        _ slug: String, options: Data? = nil, panel: Bool? = nil,
+        boot: SupervisorAppBoot? = nil, autoUpdate: Bool? = nil,
+        watchdog: Bool? = nil, ports: [SupervisorAppPort]? = nil,
+        audioInput: String?? = nil, audioOutput: String?? = nil
+    ) async throws {
         let label = "App \(Self.logSlug(slug)) configuration"
         report("\(label) requested.")
         var completed = false
@@ -292,14 +295,16 @@ actor SupervisorAppRuntime {
         guard !operations.contains(slug) else { throw SupervisorAppRuntimeError.busy }
         operations.insert(slug)
         defer { finishOperation(slug) }
-        try await registry.configure(slug, options: options, panel: panel,
-                                     boot: boot, autoUpdate: autoUpdate, watchdog: watchdog, ports: ports,
-                                     audioInput: audioInput, audioOutput: audioOutput)
+        try await registry.configure(
+            slug, options: options, panel: panel,
+            boot: boot, autoUpdate: autoUpdate, watchdog: watchdog, ports: ports,
+            audioInput: audioInput, audioOutput: audioOutput)
         if let watchdog {
             if watchdog {
                 if let instance = active[slug], watchdogTasks[slug] == nil,
-                   let record = try await registry.get(slug),
-                   let template = record.watchdogURL {
+                    let record = try await registry.get(slug),
+                    let template = record.watchdogURL
+                {
                     startHealthcheck(slug, instance: instance, template: template, ingressPort: record.ingress?.port)
                 }
             } else {
@@ -360,10 +365,11 @@ actor SupervisorAppRuntime {
             used.formUnion(definition.ports.filter { $0.transport == .tcp }.map(\.guest))
             let preferred = original.ingress?.dynamicPort == true ? original.ingress?.port : nil
             let allocated = SupervisorAppDefinition.allocateIngressPort(excluding: used, preferred: preferred)
-            newIngress = SupervisorAppIngress(port: allocated, entry: ingress.entry, admin: ingress.admin,
-                                              title: ingress.title, icon: ingress.icon,
-                                              stream: ingress.stream ?? false, dynamicPort: true,
-                                              panel: ingress.panel)
+            newIngress = SupervisorAppIngress(
+                port: allocated, entry: ingress.entry, admin: ingress.admin,
+                title: ingress.title, icon: ingress.icon,
+                stream: ingress.stream ?? false, dynamicPort: true,
+                panel: ingress.panel)
         }
         if original.ingress?.panel == true { newIngress?.panel = true }
         let preservedBoot: SupervisorAppBoot = definition.bootConfig == .manualOnly ? .manual : original.boot
@@ -476,8 +482,9 @@ actor SupervisorAppRuntime {
         }
         var failures: [String] = []
         for slug in active.keys.sorted() {
-            do { try await stopActive(slug, graceful: true) }
-            catch { failures.append("\(slug): \(error.localizedDescription)") }
+            do { try await stopActive(slug, graceful: true) } catch {
+                failures.append("\(slug): \(error.localizedDescription)")
+            }
         }
         if let cleanupFailure { failures.append(cleanupFailure) }
         if !failures.isEmpty { throw SupervisorAppRuntimeError.cleanup(failures.joined(separator: "; ")) }
@@ -498,8 +505,7 @@ actor SupervisorAppRuntime {
         guard let instance = active[slug] else { throw SupervisorAppRuntimeError.notRunning }
         instance.watcher.cancel()
         var failures: [String] = []
-        do { try await registry.setState(.stopping, for: slug) }
-        catch { failures.append(error.localizedDescription) }
+        do { try await registry.setState(.stopping, for: slug) } catch { failures.append(error.localizedDescription) }
         do {
             try await instance.guest.stop(graceful: graceful)
             active.removeValue(forKey: slug)
@@ -507,11 +513,13 @@ actor SupervisorAppRuntime {
             failures.append(error.localizedDescription)
         }
         if failures.isEmpty {
-            do { try await registry.setState(.stopped, for: slug) }
-            catch { failures.append(error.localizedDescription) }
+            do { try await registry.setState(.stopped, for: slug) } catch {
+                failures.append(error.localizedDescription)
+            }
         } else {
-            do { try await registry.setState(.interrupted, for: slug) }
-            catch { failures.append(error.localizedDescription) }
+            do { try await registry.setState(.interrupted, for: slug) } catch {
+                failures.append(error.localizedDescription)
+            }
         }
         if !failures.isEmpty {
             cleanupFailure = failures.joined(separator: "; ")
@@ -539,12 +547,14 @@ actor SupervisorAppRuntime {
             try await instance.guest.stop(graceful: false)
             active.removeValue(forKey: slug)
         } catch { failures.append(error.localizedDescription) }
-        do { try await registry.setState(.interrupted, for: slug) }
-        catch { failures.append(error.localizedDescription) }
+        do { try await registry.setState(.interrupted, for: slug) } catch {
+            failures.append(error.localizedDescription)
+        }
         if !failures.isEmpty { cleanupFailure = failures.joined(separator: "; ") }
         report("App \(slug) \(reason)." + (failures.isEmpty ? "" : " Cleanup failed."))
         if failures.isEmpty, accepting, !suspending, cleanupFailure == nil,
-           let record = try? await registry.get(slug), record.watchdog {
+            let record = try? await registry.get(slug), record.watchdog
+        {
             scheduleWatchdogExitRestart(slug)
         }
     }
@@ -584,7 +594,8 @@ actor SupervisorAppRuntime {
         } catch {
             report("App \(slug) watchdog restart failed: \(error.localizedDescription)")
             if accepting, !suspending, cleanupFailure == nil,
-               let latest = try? await registry.get(slug), latest.watchdog {
+                let latest = try? await registry.get(slug), latest.watchdog
+            {
                 scheduleWatchdogExitRestart(slug)
             }
         }
@@ -605,7 +616,9 @@ actor SupervisorAppRuntime {
                 guard await self.isActiveWatchdogTarget(slug, id: expectedID) else { return }
                 let healthy: Bool
                 if let host = try? await guest.address(),
-                   let url = SupervisorAppWatchdog.resolvedURL(template: template, host: host, ingressPort: ingressPort) {
+                    let url = SupervisorAppWatchdog.resolvedURL(
+                        template: template, host: host, ingressPort: ingressPort)
+                {
                     healthy = await probe(url)
                 } else {
                     healthy = false

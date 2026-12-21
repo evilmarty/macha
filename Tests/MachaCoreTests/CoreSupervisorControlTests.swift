@@ -4,6 +4,7 @@ import NIOHTTP1
 import NIOPosix
 import NIOWebSocket
 import XCTest
+
 @testable import MachaCore
 
 private final class ControlFixture: @unchecked Sendable {
@@ -18,10 +19,12 @@ private final class ControlFixture: @unchecked Sendable {
     let greetingType: String
     let fragmentResponses: Bool
 
-    init(selection: [String] = [], version: String = CoreVersion.minimumSupportedString,
-         reject: String? = nil, wrongID: Bool = false, respond: Bool = true,
-         earlyDisconnects: Int = 0, greetingType: String = "auth_ok",
-         fragmentResponses: Bool = false) {
+    init(
+        selection: [String] = [], version: String = CoreVersion.minimumSupportedString,
+        reject: String? = nil, wrongID: Bool = false, respond: Bool = true,
+        earlyDisconnects: Int = 0, greetingType: String = "auth_ok",
+        fragmentResponses: Bool = false
+    ) {
         self.selection = selection
         self.version = version
         self.reject = reject
@@ -61,12 +64,17 @@ private final class ControlFixture: @unchecked Sendable {
             result = ["config": ["create_backup": ["agent_ids": selection]]]
         case "backup/config/update":
             if let create = request["create_backup"] as? [String: Any],
-               let ids = create["agent_ids"] as? [String] {
+                let ids = create["agent_ids"] as? [String]
+            {
                 selection = ids
             }
         case "config/auth/list":
-            result = [["id": "user-1", "name": "Example", "username": "example",
-                       "group_ids": ["system-admin"], "is_active": true]]
+            result = [
+                [
+                    "id": "user-1", "name": "Example", "username": "example",
+                    "group_ids": ["system-admin"], "is_active": true,
+                ]
+            ]
         default:
             break
         }
@@ -88,8 +96,9 @@ private final class ControlFixtureFrames: ChannelInboundHandler, Sendable {
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let frame = unwrapInboundIn(data)
         guard frame.opcode == .text, frame.maskKey != nil, frame.fin,
-              let request = try? JSONSerialization.jsonObject(with: Data(frame.unmaskedData.readableBytesView))
-                as? [String: Any] else {
+            let request = try? JSONSerialization.jsonObject(with: Data(frame.unmaskedData.readableBytesView))
+                as? [String: Any]
+        else {
             context.close(promise: nil)
             return
         }
@@ -106,14 +115,16 @@ private final class ControlFixtureFrames: ChannelInboundHandler, Sendable {
                 var second = context.channel.allocator.buffer(capacity: data.count - midpoint)
                 second.writeBytes(data.dropFirst(midpoint))
                 context.write(wrapOutboundOut(WebSocketFrame(fin: false, opcode: .text, data: first)), promise: nil)
-                context.writeAndFlush(wrapOutboundOut(WebSocketFrame(fin: true, opcode: .continuation, data: second)),
-                                      promise: nil)
+                context.writeAndFlush(
+                    wrapOutboundOut(WebSocketFrame(fin: true, opcode: .continuation, data: second)),
+                    promise: nil)
                 return
             }
             var buffer = context.channel.allocator.buffer(capacity: data.count)
             buffer.writeBytes(data)
-            context.writeAndFlush(wrapOutboundOut(WebSocketFrame(fin: true, opcode: .text, data: buffer)),
-                                  promise: nil)
+            context.writeAndFlush(
+                wrapOutboundOut(WebSocketFrame(fin: true, opcode: .text, data: buffer)),
+                promise: nil)
         } catch {
             context.fireErrorCaught(error)
         }
@@ -121,20 +132,25 @@ private final class ControlFixtureFrames: ChannelInboundHandler, Sendable {
 }
 
 final class CoreSupervisorControlTests: XCTestCase {
-    private func withFixture(_ fixture: ControlFixture,
-                             body: (URL, ControlFixture) async throws -> Void) async throws {
+    private func withFixture(
+        _ fixture: ControlFixture,
+        body: (URL, ControlFixture) async throws -> Void
+    ) async throws {
         let directory = URL(fileURLWithPath: "/tmp/macha-control-\(UUID().uuidString.lowercased().prefix(8))")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         let socket = directory.appendingPathComponent("core.sock")
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         let listener = try await ServerBootstrap(group: group).childChannelInitializer { channel in
             if fixture.disconnectOnConnect() { return channel.close() }
-            let upgrader = NIOWebSocketServerUpgrader(shouldUpgrade: { channel, _ in
-                channel.eventLoop.makeSucceededFuture(HTTPHeaders())
-            }, upgradePipelineHandler: { channel, _ in
-                channel.pipeline.addHandler(ControlFixtureFrames(fixture))
-            })
+            let upgrader = NIOWebSocketServerUpgrader(
+                shouldUpgrade: { channel, _ in
+                    channel.eventLoop.makeSucceededFuture(HTTPHeaders())
+                },
+                upgradePipelineHandler: { channel, _ in
+                    channel.pipeline.addHandler(ControlFixtureFrames(fixture))
+                })
             return channel.pipeline.configureHTTPServerPipeline(
                 withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in })
             )
@@ -155,7 +171,8 @@ final class CoreSupervisorControlTests: XCTestCase {
 
     func testStartupRetriesRelayDisconnectBeforeCoreIsReady() async throws {
         try await withFixture(ControlFixture(earlyDisconnects: 2)) { socket, fixture in
-            _ = try await CoreSupervisorControl.run(socket: socket,
+            _ = try await CoreSupervisorControl.run(
+                socket: socket,
                 request: Data(#"{"operation":"wait_running"}"#.utf8), timeoutSeconds: 10)
             XCTAssertEqual(fixture.commands().compactMap { $0["type"] as? String }, ["get_config"])
         }
@@ -164,7 +181,8 @@ final class CoreSupervisorControlTests: XCTestCase {
     func testStartupRetryStopsAtDeadline() async throws {
         try await withFixture(ControlFixture(earlyDisconnects: 100)) { socket, fixture in
             do {
-                _ = try await CoreSupervisorControl.run(socket: socket,
+                _ = try await CoreSupervisorControl.run(
+                    socket: socket,
                     request: Data(#"{"operation":"wait_running"}"#.utf8), timeoutSeconds: 2)
                 XCTFail("Repeated early disconnects must time out")
             } catch CoreSupervisorControlError.timedOut {}
@@ -174,12 +192,14 @@ final class CoreSupervisorControlTests: XCTestCase {
 
     func testFragmentedMessagesAndRejectedGreeting() async throws {
         try await withFixture(ControlFixture(fragmentResponses: true)) { socket, _ in
-            _ = try await CoreSupervisorControl.run(socket: socket,
+            _ = try await CoreSupervisorControl.run(
+                socket: socket,
                 request: Data(#"{"operation":"initialize_backup"}"#.utf8))
         }
         try await withFixture(ControlFixture(greetingType: "auth_required")) { socket, fixture in
             do {
-                _ = try await CoreSupervisorControl.run(socket: socket,
+                _ = try await CoreSupervisorControl.run(
+                    socket: socket,
                     request: Data(#"{"operation":"wait_running"}"#.utf8), timeoutSeconds: 2)
                 XCTFail("An unauthenticated greeting must be rejected")
             } catch CoreSupervisorControlError.rejected {}
@@ -189,22 +209,28 @@ final class CoreSupervisorControlTests: XCTestCase {
 
     func testInitializesBackupAndPreservesExistingSelection() async throws {
         try await withFixture(ControlFixture()) { socket, fixture in
-            _ = try await CoreSupervisorControl.run(socket: socket,
+            _ = try await CoreSupervisorControl.run(
+                socket: socket,
                 request: Data(#"{"operation":"initialize_backup"}"#.utf8))
             let commands = fixture.commands()
-            XCTAssertEqual(commands.compactMap { $0["type"] as? String },
-                           ["get_config", "backup/agents/info", "backup/config/info",
-                            "backup/config/update", "backup/config/info"])
+            XCTAssertEqual(
+                commands.compactMap { $0["type"] as? String },
+                [
+                    "get_config", "backup/agents/info", "backup/config/info",
+                    "backup/config/update", "backup/config/info",
+                ])
             XCTAssertEqual(commands.compactMap { $0["id"] as? Int }, [1, 2, 3, 4, 5])
         }
         try await withFixture(ControlFixture(selection: ["hassio.local"])) { socket, fixture in
-            _ = try await CoreSupervisorControl.run(socket: socket,
+            _ = try await CoreSupervisorControl.run(
+                socket: socket,
                 request: Data(#"{"operation":"initialize_backup"}"#.utf8))
             XCTAssertFalse(fixture.commands().contains { $0["type"] as? String == "backup/config/update" })
         }
         try await withFixture(ControlFixture(selection: ["other.agent"])) { socket, fixture in
             do {
-                _ = try await CoreSupervisorControl.run(socket: socket,
+                _ = try await CoreSupervisorControl.run(
+                    socket: socket,
                     request: Data(#"{"operation":"initialize_backup"}"#.utf8))
                 XCTFail("Existing selection must not be overwritten")
             } catch CoreSupervisorControlError.existingBackupSelection {}
@@ -218,50 +244,62 @@ final class CoreSupervisorControlTests: XCTestCase {
                 let request = try JSONSerialization.data(withJSONObject: ["operation": operation])
                 _ = try await CoreSupervisorControl.run(socket: socket, request: request)
             }
-            _ = try await CoreSupervisorControl.run(socket: socket,
+            _ = try await CoreSupervisorControl.run(
+                socket: socket,
                 request: Data(#"{"operation":"event","data":{"event":"job","data":{"done":true}}}"#.utf8))
-            let result = try await CoreSupervisorControl.run(socket: socket,
+            let result = try await CoreSupervisorControl.run(
+                socket: socket,
                 request: Data(#"{"operation":"ingress_user","user_id":"user-1"}"#.utf8))
             let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: result) as? [String: Any])
             let user = try XCTUnwrap(object["user"] as? [String: Any])
             XCTAssertEqual(user["id"] as? String, "user-1")
             XCTAssertEqual(user["group_ids"] as? [String], ["system-admin"])
-            let absent = try await CoreSupervisorControl.run(socket: socket,
+            let absent = try await CoreSupervisorControl.run(
+                socket: socket,
                 request: Data(#"{"operation":"ingress_user","user_id":"missing"}"#.utf8))
             let absentObject = try XCTUnwrap(try JSONSerialization.jsonObject(with: absent) as? [String: Any])
             XCTAssertTrue(absentObject["user"] is NSNull)
-            XCTAssertEqual(fixture.commands().compactMap { $0["type"] as? String },
-                           ["backup/start", "backup/end", "get_config", "supervisor/event",
-                            "config/auth/list", "config/auth/list"])
+            XCTAssertEqual(
+                fixture.commands().compactMap { $0["type"] as? String },
+                [
+                    "backup/start", "backup/end", "get_config", "supervisor/event",
+                    "config/auth/list", "config/auth/list",
+                ])
         }
     }
 
     func testRejectsWrongVersionIDsAndFailedCommands() async throws {
-        for fixture in [ControlFixture(version: "unsupported"), ControlFixture(version: "2026.11.9"),
-                        ControlFixture(wrongID: true), ControlFixture(reject: "backup/start")] {
+        for fixture in [
+            ControlFixture(version: "unsupported"), ControlFixture(version: "2026.11.9"),
+            ControlFixture(wrongID: true), ControlFixture(reject: "backup/start"),
+        ] {
             try await withFixture(fixture) { socket, _ in
                 do {
-                    _ = try await CoreSupervisorControl.run(socket: socket,
-                                                           request: Data(#"{"operation":"start"}"#.utf8))
+                    _ = try await CoreSupervisorControl.run(
+                        socket: socket,
+                        request: Data(#"{"operation":"start"}"#.utf8))
                     XCTFail("Invalid or rejected response must fail")
                 } catch is CoreSupervisorControlError {}
             }
         }
         try await withFixture(ControlFixture(version: "2026.12.5")) { socket, _ in
-            _ = try await CoreSupervisorControl.run(socket: socket,
-                                                    request: Data(#"{"operation":"start"}"#.utf8))
+            _ = try await CoreSupervisorControl.run(
+                socket: socket,
+                request: Data(#"{"operation":"start"}"#.utf8))
         }
     }
 
     func testTimeoutAndCancellationCloseConnection() async throws {
         try await withFixture(ControlFixture(respond: false)) { socket, _ in
             do {
-                _ = try await CoreSupervisorControl.run(socket: socket,
+                _ = try await CoreSupervisorControl.run(
+                    socket: socket,
                     request: Data(#"{"operation":"start"}"#.utf8), timeoutSeconds: 1)
                 XCTFail("Unresponsive Core must time out")
             } catch CoreSupervisorControlError.timedOut {}
             let task = Task {
-                try await CoreSupervisorControl.run(socket: socket,
+                try await CoreSupervisorControl.run(
+                    socket: socket,
                     request: Data(#"{"operation":"start"}"#.utf8))
             }
             try await Task.sleep(for: .milliseconds(50))
@@ -274,11 +312,14 @@ final class CoreSupervisorControlTests: XCTestCase {
     }
 
     func testRejectsInvalidRequestBeforeConnecting() async throws {
-        for request in [Data(#"{"operation":"unknown"}"#.utf8),
-                        Data(repeating: 0, count: 65_537)] {
+        for request in [
+            Data(#"{"operation":"unknown"}"#.utf8),
+            Data(repeating: 0, count: 65_537),
+        ] {
             do {
-                _ = try await CoreSupervisorControl.run(socket: URL(fileURLWithPath: "/tmp/not-a-socket"),
-                                                        request: request)
+                _ = try await CoreSupervisorControl.run(
+                    socket: URL(fileURLWithPath: "/tmp/not-a-socket"),
+                    request: request)
                 XCTFail("Invalid request must fail")
             } catch CoreSupervisorControlError.invalidRequest {}
         }

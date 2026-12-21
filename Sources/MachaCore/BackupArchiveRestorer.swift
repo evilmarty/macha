@@ -53,7 +53,8 @@ enum BackupArchiveRestorer {
         let parentFD = try openPrivateDirectory(parent)
         defer { close(parentFD) }
         guard candidate.lastPathComponent == "candidate",
-              try names(parentFD) == ["candidate"] else {
+            try names(parentFD) == ["candidate"]
+        else {
             throw Error.invalidDirectory
         }
         let candidateFD = try openPrivateChild("candidate", parent: parentFD)
@@ -73,13 +74,15 @@ enum BackupArchiveRestorer {
         let parentPath = parent.resolvingSymlinksInPath().standardizedFileURL.path
         let sslSourcePath = sslSource.resolvingSymlinksInPath().standardizedFileURL.path
         guard disjoint(workspacePath, parentPath),
-              disjoint(workspacePath, sslSourcePath),
-              disjoint(parentPath, sslSourcePath) else {
+            disjoint(workspacePath, sslSourcePath),
+            disjoint(parentPath, sslSourcePath)
+        else {
             throw Error.invalidDirectory
         }
         for reserved in [".HA_RESTORE", ".HA_RESTORE_RESULT"] {
             guard try !entryExists(reserved, parent: candidateFD),
-                  try !entryExists(reserved, parent: homeassistantFD) else {
+                try !entryExists(reserved, parent: homeassistantFD)
+            else {
                 throw Error.invalidDirectory
             }
         }
@@ -104,14 +107,16 @@ enum BackupArchiveRestorer {
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_dev == seal.device, info.st_ino == seal.inode,
-              info.st_size == seal.size, info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1 else {
+            info.st_size == seal.size, info.st_mode & S_IFMT == S_IFREG,
+            info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1
+        else {
             throw SupervisorRestorePipeline.Error.changedArchive
         }
         guard let outer = archive_read_new() else { throw Error.invalidArchive("cannot open archive") }
         defer { _ = archive_read_free(outer) }
         guard archive_read_support_format_tar(outer) == 0,
-              archive_read_open_fd(outer, fd, 65_536) == 0 else {
+            archive_read_open_fd(outer, fd, 65_536) == 0
+        else {
             throw Error.invalidArchive("cannot open archive")
         }
 
@@ -129,15 +134,17 @@ enum BackupArchiveRestorer {
             let status = archive_read_next_header(outer, &entry)
             if status == 1 { break }
             guard status == 0, let entry, let path = archive_entry_pathname(entry),
-                  let raw = String(validatingCString: path) else {
+                let raw = String(validatingCString: path)
+            else {
                 throw Error.invalidArchive("invalid outer entry")
             }
             let name = try canonical(raw)
             let size = archive_entry_size(entry)
             guard namesSeen.count < 2 + SupervisorBackupFolder.allCases.count + metadata.addons.count,
-                  namesSeen.insert(name).inserted,
-                  archive_entry_filetype(entry) == S_IFREG,
-                  archive_entry_hardlink(entry) == nil, size > 0 else {
+                namesSeen.insert(name).inserted,
+                archive_entry_filetype(entry) == S_IFREG,
+                archive_entry_hardlink(entry) == nil, size > 0
+            else {
                 throw Error.invalidArchive("invalid outer entry")
             }
             let isHomeAssistant = name == "homeassistant" + suffix
@@ -260,14 +267,16 @@ enum BackupArchiveRestorer {
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_dev == seal.device, info.st_ino == seal.inode,
-              info.st_size == seal.size, info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1 else {
+            info.st_size == seal.size, info.st_mode & S_IFMT == S_IFREG,
+            info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1
+        else {
             throw SupervisorRestorePipeline.Error.changedArchive
         }
         guard let outer = archive_read_new() else { throw Error.invalidArchive("cannot open archive") }
         defer { _ = archive_read_free(outer) }
         guard archive_read_support_format_tar(outer) == 0,
-              archive_read_open_fd(outer, fd, 65_536) == 0 else {
+            archive_read_open_fd(outer, fd, 65_536) == 0
+        else {
             throw Error.invalidArchive("cannot open archive")
         }
 
@@ -288,15 +297,17 @@ enum BackupArchiveRestorer {
                 let status = archive_read_next_header(outer, &entry)
                 if status == 1 { break }
                 guard status == 0, let entry, let path = archive_entry_pathname(entry),
-                      let raw = String(validatingCString: path) else {
+                    let raw = String(validatingCString: path)
+                else {
                     throw Error.invalidArchive("invalid outer entry")
                 }
                 let name = try canonical(raw)
                 let size = archive_entry_size(entry)
                 guard namesSeen.count < 2 + SupervisorBackupFolder.allCases.count + metadata.addons.count,
-                      namesSeen.insert(name).inserted,
-                      archive_entry_filetype(entry) == S_IFREG,
-                      archive_entry_hardlink(entry) == nil, size > 0 else {
+                    namesSeen.insert(name).inserted,
+                    archive_entry_filetype(entry) == S_IFREG,
+                    archive_entry_hardlink(entry) == nil, size > 0
+                else {
                     throw Error.invalidArchive("invalid outer entry")
                 }
                 if let folder = requestedMembers[name] {
@@ -433,7 +444,8 @@ enum BackupArchiveRestorer {
             throw SupervisorRestorePipeline.Error.invalidLimits
         }
 
-        let stagingRoot = workspace.appendingPathComponent("addons-restore-\(UUID().uuidString.lowercased())", isDirectory: true)
+        let stagingRoot = workspace.appendingPathComponent(
+            "addons-restore-\(UUID().uuidString.lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(
             at: stagingRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
@@ -447,14 +459,16 @@ enum BackupArchiveRestorer {
             defer { close(fd) }
             var info = stat()
             guard fstat(fd, &info) == 0, info.st_dev == seal.device, info.st_ino == seal.inode,
-                  info.st_size == seal.size, info.st_mode & S_IFMT == S_IFREG,
-                  info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1 else {
+                info.st_size == seal.size, info.st_mode & S_IFMT == S_IFREG,
+                info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1
+            else {
                 throw SupervisorRestorePipeline.Error.changedArchive
             }
             guard let outer = archive_read_new() else { throw Error.invalidArchive("cannot open archive") }
             defer { _ = archive_read_free(outer) }
             guard archive_read_support_format_tar(outer) == 0,
-                  archive_read_open_fd(outer, fd, 65_536) == 0 else {
+                archive_read_open_fd(outer, fd, 65_536) == 0
+            else {
                 throw Error.invalidArchive("cannot open archive")
             }
 
@@ -474,15 +488,17 @@ enum BackupArchiveRestorer {
                 let status = archive_read_next_header(outer, &entry)
                 if status == 1 { break }
                 guard status == 0, let entry, let path = archive_entry_pathname(entry),
-                      let raw = String(validatingCString: path) else {
+                    let raw = String(validatingCString: path)
+                else {
                     throw Error.invalidArchive("invalid outer entry")
                 }
                 let name = try canonical(raw)
                 let size = archive_entry_size(entry)
                 guard namesSeen.count < maxOuterEntries,
-                      namesSeen.insert(name).inserted,
-                      archive_entry_filetype(entry) == S_IFREG,
-                      archive_entry_hardlink(entry) == nil, size > 0 else {
+                    namesSeen.insert(name).inserted,
+                    archive_entry_filetype(entry) == S_IFREG,
+                    archive_entry_hardlink(entry) == nil, size > 0
+                else {
                     throw Error.invalidArchive("invalid outer entry")
                 }
                 if let slug = requestedMembers[name] {

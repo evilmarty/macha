@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 private actor RecordedCommands {
@@ -35,16 +36,18 @@ final class SupervisorAppImageBuilderTests: XCTestCase {
         XCTAssertEqual(plain.buildArguments(version: "1.2.3").map(\.0), ["BUILD_ARCH", "BUILD_VERSION"])
 
         // build.yaml with arch-mapped build_from, args, and labels
-        try Data("""
-        build_from:
-          aarch64: ghcr.io/home-assistant/aarch64-base:3.20
-          amd64: ghcr.io/home-assistant/amd64-base:3.20
-        args:
-          APP_PORT: 8080
-          ENABLE_FEATURE: "yes"
-        labels:
-          org.opencontainers.image.title: Example
-        """.utf8).write(to: directory.appendingPathComponent("build.yaml"))
+        try Data(
+            """
+            build_from:
+              aarch64: ghcr.io/home-assistant/aarch64-base:3.20
+              amd64: ghcr.io/home-assistant/amd64-base:3.20
+            args:
+              APP_PORT: 8080
+              ENABLE_FEATURE: "yes"
+            labels:
+              org.opencontainers.image.title: Example
+            """.utf8
+        ).write(to: directory.appendingPathComponent("build.yaml"))
         let yamlSpec = try SupervisorAppBuildSpec.load(from: directory)
         XCTAssertEqual(yamlSpec.buildFrom, "ghcr.io/home-assistant/aarch64-base:3.20")
         XCTAssertEqual(yamlSpec.args, ["APP_PORT": "8080", "ENABLE_FEATURE": "yes"])
@@ -56,17 +59,19 @@ final class SupervisorAppImageBuilderTests: XCTestCase {
         XCTAssertEqual(resolvedArgs["APP_PORT"], "8080")
 
         // Missing aarch64 in build_from throws invalidBuildConfig
-        try Data("""
-        build_from:
-          amd64: ghcr.io/home-assistant/amd64-base:3.20
-        """.utf8).write(to: directory.appendingPathComponent("build.yaml"))
+        try Data(
+            """
+            build_from:
+              amd64: ghcr.io/home-assistant/amd64-base:3.20
+            """.utf8
+        ).write(to: directory.appendingPathComponent("build.yaml"))
         XCTAssertThrowsError(try SupervisorAppBuildSpec.load(from: directory)) { error in
             XCTAssertEqual(error as? SupervisorAppBuildError, .invalidBuildConfig("build_from"))
         }
 
         // build.json works when build.yaml is absent (including boolean args)
         try FileManager.default.removeItem(at: directory.appendingPathComponent("build.yaml"))
-        try Data(#"{"build_from":"alpine:3.20","args":{"MODE":"prod","DEBUG":true,"STRIP":false,"COUNT":1}}"# .utf8)
+        try Data(#"{"build_from":"alpine:3.20","args":{"MODE":"prod","DEBUG":true,"STRIP":false,"COUNT":1}}"#.utf8)
             .write(to: directory.appendingPathComponent("build.json"))
         let jsonSpec = try SupervisorAppBuildSpec.load(from: directory)
         XCTAssertEqual(jsonSpec.buildFrom, "alpine:3.20")

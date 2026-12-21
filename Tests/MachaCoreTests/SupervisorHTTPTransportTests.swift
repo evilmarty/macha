@@ -1,14 +1,16 @@
 import Darwin
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
 final class SupervisorHTTPTransportTests: XCTestCase {
     func testPrivateUnixSocketAcceptsRequestsAndRequiresPrivateDirectory() async throws {
         let directory = URL(fileURLWithPath: "/tmp/macha-\(UUID().uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o755])
         defer { try? FileManager.default.removeItem(at: directory) }
         do {
             _ = try await SupervisorHTTPTransport.startPrivateSocket(directory: directory) { _ in
@@ -27,8 +29,10 @@ final class SupervisorHTTPTransportTests: XCTestCase {
             let response = try await Task.detached {
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-                process.arguments = ["--silent", "--show-error", "--unix-socket", socket.path,
-                                     "--data", "fixture", "http://localhost/test"]
+                process.arguments = [
+                    "--silent", "--show-error", "--unix-socket", socket.path,
+                    "--data", "fixture", "http://localhost/test",
+                ]
                 let output = Pipe()
                 process.standardOutput = output
                 process.standardError = output
@@ -49,8 +53,9 @@ final class SupervisorHTTPTransportTests: XCTestCase {
 
     func testPrivateUnixSocketDoesNotReplaceExistingEntryOrFollowDirectorySymlink() async throws {
         let directory = URL(fileURLWithPath: "/tmp/macha-\(UUID().uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let socket = directory.appendingPathComponent("supervisor.sock")
         try Data("keep".utf8).write(to: socket)
@@ -73,8 +78,9 @@ final class SupervisorHTTPTransportTests: XCTestCase {
         } catch SupervisorHTTPTransportError.invalidSocketDirectory {}
 
         let nested = directory.appendingPathComponent("nested")
-        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: nested, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         do {
             _ = try await SupervisorHTTPTransport.startPrivateSocket(directory: nested) { _ in
                 .error(503, "Unavailable")
@@ -200,8 +206,9 @@ final class SupervisorHTTPTransportTests: XCTestCase {
 
     func testStreamsMultipartUploadToPrivateStagingAndRejectsOversize() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let token = String(repeating: "f", count: 48)
         let server = try await SupervisorHTTPTransport.start(
@@ -222,7 +229,9 @@ final class SupervisorHTTPTransportTests: XCTestCase {
             let serverPort = await server.port
             let port = try XCTUnwrap(serverPort)
             let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/backups/new/upload?location=.local"))
-            let prefix = Data("--test-boundary\r\nContent-Disposition: form-data; name=\"section-0\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8)
+            let prefix = Data(
+                "--test-boundary\r\nContent-Disposition: form-data; name=\"section-0\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                    .utf8)
             let suffix = Data("\r\n--test-boundary--\r\n".utf8)
             let payload = Data(repeating: 42, count: 4_000_000)
             var request = URLRequest(url: url)
@@ -244,18 +253,25 @@ final class SupervisorHTTPTransportTests: XCTestCase {
                 guard fd >= 0 else { throw POSIXError(.EIO) }
                 defer { close(fd) }
                 var timeout = timeval(tv_sec: 5, tv_usec: 0)
-                guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
-                                 socklen_t(MemoryLayout<timeval>.size)) == 0 else { throw POSIXError(.EIO) }
+                guard
+                    setsockopt(
+                        fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                        socklen_t(MemoryLayout<timeval>.size)) == 0
+                else { throw POSIXError(.EIO) }
                 var address = sockaddr_in()
                 address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
                 address.sin_family = sa_family_t(AF_INET)
                 address.sin_port = in_port_t(port).bigEndian
-                address.sin_addr = in_addr(s_addr: in_addr_t(0x7f000001).bigEndian)
-                guard withUnsafePointer(to: &address, {
-                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                        connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                    }
-                }) == 0 else { throw POSIXError(.EIO) }
+                address.sin_addr = in_addr(s_addr: in_addr_t(0x7f00_0001).bigEndian)
+                guard
+                    withUnsafePointer(
+                        to: &address,
+                        {
+                            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                            }
+                        }) == 0
+                else { throw POSIXError(.EIO) }
                 func send(_ data: Data) throws {
                     try data.withUnsafeBytes { bytes in
                         var offset = 0
@@ -266,7 +282,10 @@ final class SupervisorHTTPTransportTests: XCTestCase {
                         }
                     }
                 }
-                try send(Data("POST /backups/new/upload HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer \(token)\r\nContent-Type: multipart/form-data; boundary=\"test-boundary\"\r\nTransfer-Encoding: chunked\r\n\r\n".utf8))
+                try send(
+                    Data(
+                        "POST /backups/new/upload HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer \(token)\r\nContent-Type: multipart/form-data; boundary=\"test-boundary\"\r\nTransfer-Encoding: chunked\r\n\r\n"
+                            .utf8))
                 for start in stride(from: 0, to: multipart.count, by: 4093) {
                     let chunk = multipart[start..<min(start + 4093, multipart.count)]
                     try send(Data("\(String(chunk.count, radix: 16))\r\n".utf8))
@@ -284,8 +303,9 @@ final class SupervisorHTTPTransportTests: XCTestCase {
                 }
             }.value
             let headerEnd = try XCTUnwrap(chunkedResponse.range(of: Data("\r\n\r\n".utf8)))
-            XCTAssertTrue(String(decoding: chunkedResponse[..<headerEnd.lowerBound], as: UTF8.self)
-                .hasPrefix("HTTP/1.1 200"))
+            XCTAssertTrue(
+                String(decoding: chunkedResponse[..<headerEnd.lowerBound], as: UTF8.self)
+                    .hasPrefix("HTTP/1.1 200"))
             XCTAssertEqual(Data(chunkedResponse[headerEnd.upperBound...]), payload)
 
             request.httpBody = prefix + Data(repeating: 1, count: 4_100_001) + suffix
@@ -309,8 +329,9 @@ final class SupervisorHTTPTransportTests: XCTestCase {
             func record() { count += 1 }
         }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let calls = Calls()
         let token = String(repeating: "g", count: 48)
@@ -332,13 +353,18 @@ final class SupervisorHTTPTransportTests: XCTestCase {
                 address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
                 address.sin_family = sa_family_t(AF_INET)
                 address.sin_port = in_port_t(port).bigEndian
-                address.sin_addr = in_addr(s_addr: in_addr_t(0x7f000001).bigEndian)
-                guard withUnsafePointer(to: &address, {
-                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                        connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                    }
-                }) == 0 else { throw POSIXError(.EIO) }
-                let message = "POST /backups/new/upload HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer \(token)\r\nContent-Type: multipart/form-data; boundary=unfinished\r\nTransfer-Encoding: chunked\r\n\r\n"
+                address.sin_addr = in_addr(s_addr: in_addr_t(0x7f00_0001).bigEndian)
+                guard
+                    withUnsafePointer(
+                        to: &address,
+                        {
+                            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                            }
+                        }) == 0
+                else { throw POSIXError(.EIO) }
+                let message =
+                    "POST /backups/new/upload HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer \(token)\r\nContent-Type: multipart/form-data; boundary=unfinished\r\nTransfer-Encoding: chunked\r\n\r\n"
                 guard message.withCString({ Darwin.write(fd, $0, message.utf8.count) }) == message.utf8.count
                 else { throw POSIXError(.EIO) }
                 for _ in 0..<200 {
@@ -395,20 +421,24 @@ final class SupervisorHTTPTransportTests: XCTestCase {
                 guard fd >= 0 else { throw POSIXError(.EIO) }
                 defer { close(fd) }
                 var timeout = timeval(tv_sec: 5, tv_usec: 0)
-                guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
-                                 socklen_t(MemoryLayout<timeval>.size)) == 0 else { throw POSIXError(.EIO) }
+                guard
+                    setsockopt(
+                        fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                        socklen_t(MemoryLayout<timeval>.size)) == 0
+                else { throw POSIXError(.EIO) }
                 var address = sockaddr_in()
                 address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
                 address.sin_family = sa_family_t(AF_INET)
                 address.sin_port = in_port_t(port).bigEndian
-                address.sin_addr = in_addr(s_addr: in_addr_t(0x7f000001).bigEndian)
+                address.sin_addr = in_addr(s_addr: in_addr_t(0x7f00_0001).bigEndian)
                 let connected = withUnsafePointer(to: &address) {
                     $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                         connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
                     }
                 }
                 guard connected == 0 else { throw POSIXError(.EIO) }
-                let message = "GET /supervisor/logs/follow?lines=2 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer \(token)\r\n\r\n"
+                let message =
+                    "GET /supervisor/logs/follow?lines=2 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer \(token)\r\n\r\n"
                 let sent = message.withCString { Darwin.write(fd, $0, message.utf8.count) }
                 guard sent == message.utf8.count else { throw POSIXError(.EIO) }
                 var data = Data()
@@ -437,19 +467,22 @@ final class SupervisorHTTPTransportTests: XCTestCase {
 
     func testRouterServesJobsAndLogsWithoutEnablingOtherOperations() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let log = try SupervisorLog(directory: directory.appendingPathComponent("logs"))
         try log.record("supervisor event")
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let job = try await jobs.start(.backup)
         let backupsDirectory = directory.appendingPathComponent("backups")
-        try FileManager.default.createDirectory(at: backupsDirectory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: backupsDirectory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         let backups = try SupervisorBackupStorage(directory: backupsDirectory)
         let backupJob = UUID()
         let workspace = try await backups.createWorkspace(job: backupJob, slug: "abcd1234")
@@ -464,9 +497,10 @@ final class SupervisorHTTPTransportTests: XCTestCase {
         try contents.write(to: cloudArchive)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cloudArchive.path)
         try await backups.publish(job: cloudJob, slug: "abcd5678", location: .cloud)
-        let router = SupervisorRouter(logs: SupervisorLogEndpoint(log: log),
-                                      jobs: SupervisorJobEndpoint(jobs: jobs),
-                                      downloads: SupervisorBackupDownloadEndpoint(storage: backups))
+        let router = SupervisorRouter(
+            logs: SupervisorLogEndpoint(log: log),
+            jobs: SupervisorJobEndpoint(jobs: jobs),
+            downloads: SupervisorBackupDownloadEndpoint(storage: backups))
         let token = String(repeating: "e", count: 48)
         let server = try await SupervisorHTTPTransport.start(
             host: "127.0.0.1", port: 0, guest: "127.0.0.1", token: token
@@ -475,13 +509,15 @@ final class SupervisorHTTPTransportTests: XCTestCase {
             let serverPort = await server.port
             let port = try XCTUnwrap(serverPort)
             let id = job.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-            for (path, status) in [("/supervisor/logs", 200), ("/jobs/\(id)", 200), ("/backups", 503),
-                                   ("/unknown/endpoint", 404),
-                                   ("/backups/abcd1234/download?location=.local", 200),
-                                   ("/backups/abcd1234/download?location=.cloud_backup", 404),
-                                   ("/backups/abcd5678/download", 200),
-                                   ("/backups/abcd5678/download?location=.cloud_backup", 200),
-                                   ("/backups/00000000/download", 404)] {
+            for (path, status) in [
+                ("/supervisor/logs", 200), ("/jobs/\(id)", 200), ("/backups", 503),
+                ("/unknown/endpoint", 404),
+                ("/backups/abcd1234/download?location=.local", 200),
+                ("/backups/abcd1234/download?location=.cloud_backup", 404),
+                ("/backups/abcd5678/download", 200),
+                ("/backups/abcd5678/download?location=.cloud_backup", 200),
+                ("/backups/00000000/download", 404),
+            ] {
                 var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)\(path)")))
                 request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                 let (data, response) = try await URLSession.shared.data(for: request)
@@ -489,12 +525,14 @@ final class SupervisorHTTPTransportTests: XCTestCase {
                 if path == "/supervisor/logs" {
                     XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("supervisor event"))
                 }
-                if path == "/backups/abcd1234/download?location=.local" || path.hasPrefix("/backups/abcd5678/download") {
+                if path == "/backups/abcd1234/download?location=.local" || path.hasPrefix("/backups/abcd5678/download")
+                {
                     let httpResponse = try XCTUnwrap(response as? HTTPURLResponse)
                     let expectedSlug = path.contains("abcd1234") ? "abcd1234" : "abcd5678"
                     XCTAssertEqual(httpResponse.value(forHTTPHeaderField: "Content-Type"), "application/x-tar")
-                    XCTAssertEqual(httpResponse.value(forHTTPHeaderField: "Content-Disposition"),
-                                   "attachment; filename=\"\(expectedSlug).tar\"")
+                    XCTAssertEqual(
+                        httpResponse.value(forHTTPHeaderField: "Content-Disposition"),
+                        "attachment; filename=\"\(expectedSlug).tar\"")
                     XCTAssertEqual(data, contents)
                 }
             }
@@ -507,17 +545,20 @@ final class SupervisorHTTPTransportTests: XCTestCase {
 
     func testRouterAliasesHomeAssistantPathsAndReturnsNotFoundForUnknownRoutes() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let log = try SupervisorLog(directory: directory.appendingPathComponent("logs"))
         let jobsDirectory = directory.appendingPathComponent("jobs")
-        try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDirectory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDirectory)
         let backupsDirectory = directory.appendingPathComponent("backups")
-        try FileManager.default.createDirectory(at: backupsDirectory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: backupsDirectory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         let backups = try SupervisorBackupStorage(directory: backupsDirectory)
         let status = SupervisorStatusEndpoint(timezone: "UTC") {
             SupervisorStatusEndpoint.Facts(
@@ -533,31 +574,41 @@ final class SupervisorHTTPTransportTests: XCTestCase {
             jobs: SupervisorJobEndpoint(jobs: jobs),
             downloads: SupervisorBackupDownloadEndpoint(storage: backups),
             status: status,
-            coreCheck: SupervisorCoreCheckEndpoint(check: { _ in
-                SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                                       body: Data(#"{"result":"valid","errors":null}"#.utf8))
-            }, report: { _ in }),
+            coreCheck: SupervisorCoreCheckEndpoint(
+                check: { _ in
+                    SupervisorHTTPResponse(
+                        status: 200, contentType: "application/json",
+                        body: Data(#"{"result":"valid","errors":null}"#.utf8))
+                }, report: { _ in }),
             coreRestart: SupervisorCoreRestartEndpoint(restart: { _ in }, report: { _ in })
         )
 
-        let unknown = await router.response(to: .init(method: "GET", target: "/does/not/exist", range: nil, body: Data()))
+        let unknown = await router.response(
+            to: .init(method: "GET", target: "/does/not/exist", range: nil, body: Data()))
         XCTAssertEqual(unknown.status, 404)
 
-        let wrongMethod = await router.response(to: .init(method: "GET", target: "/homeassistant/restart", range: nil, body: Data()))
+        let wrongMethod = await router.response(
+            to: .init(method: "GET", target: "/homeassistant/restart", range: nil, body: Data()))
         XCTAssertEqual(wrongMethod.status, 405)
 
-        let info = await router.response(to: .init(method: "GET", target: "/homeassistant/info", range: nil, body: Data()))
+        let info = await router.response(
+            to: .init(method: "GET", target: "/homeassistant/info", range: nil, body: Data()))
         XCTAssertEqual(info.status, 200)
 
-        let options = await router.response(to: .init(method: "POST", target: "/homeassistant/options", range: nil,
-                                                      body: Data(#"{"port":8443}"#.utf8)))
+        let options = await router.response(
+            to: .init(
+                method: "POST", target: "/homeassistant/options", range: nil,
+                body: Data(#"{"port":8443}"#.utf8)))
         XCTAssertEqual(options.status, 200)
 
-        let check = await router.response(to: .init(method: "POST", target: "/homeassistant/check", range: nil, body: Data()))
+        let check = await router.response(
+            to: .init(method: "POST", target: "/homeassistant/check", range: nil, body: Data()))
         XCTAssertEqual(check.status, 200)
 
-        let restart = await router.response(to: .init(method: "POST", target: "/homeassistant/restart", range: nil,
-                                                      body: Data(#"{"safe_mode":true,"force":true}"#.utf8)))
+        let restart = await router.response(
+            to: .init(
+                method: "POST", target: "/homeassistant/restart", range: nil,
+                body: Data(#"{"safe_mode":true,"force":true}"#.utf8)))
         XCTAssertEqual(restart.status, 200)
     }
 }

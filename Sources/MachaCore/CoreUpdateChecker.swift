@@ -50,19 +50,21 @@ struct CoreVersion: Comparable, Equatable, Hashable, Sendable, CustomStringConve
         guard !trimmed.isEmpty, trimmed.utf8.count <= 64 else { return nil }
         let pattern = #"^([0-9]+)\.([0-9]+)\.([0-9]+)(?:(\.dev|a|b|rc)([0-9]+))?$"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
-              let majorRange = Range(match.range(at: 1), in: trimmed),
-              let minorRange = Range(match.range(at: 2), in: trimmed),
-              let patchRange = Range(match.range(at: 3), in: trimmed),
-              let major = UInt64(trimmed[majorRange]),
-              let minor = UInt64(trimmed[minorRange]),
-              let patch = UInt64(trimmed[patchRange]) else {
+            let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+            let majorRange = Range(match.range(at: 1), in: trimmed),
+            let minorRange = Range(match.range(at: 2), in: trimmed),
+            let patchRange = Range(match.range(at: 3), in: trimmed),
+            let major = UInt64(trimmed[majorRange]),
+            let minor = UInt64(trimmed[minorRange]),
+            let patch = UInt64(trimmed[patchRange])
+        else {
             return nil
         }
         let prerelease: Prerelease?
         if let kindRange = Range(match.range(at: 4), in: trimmed),
-           let numRange = Range(match.range(at: 5), in: trimmed),
-           let number = UInt64(trimmed[numRange]) {
+            let numRange = Range(match.range(at: 5), in: trimmed),
+            let number = UInt64(trimmed[numRange])
+        {
             let kind: PrereleaseKind
             switch trimmed[kindRange] {
             case ".dev": kind = .dev
@@ -112,7 +114,8 @@ struct CoreVersion: Comparable, Equatable, Hashable, Sendable, CustomStringConve
 
     static func isNewer(_ candidate: String, than current: String) -> Bool {
         guard let candidateVersion = CoreVersion(candidate),
-              let currentVersion = CoreVersion(current) else {
+            let currentVersion = CoreVersion(current)
+        else {
             return false
         }
         return candidateVersion > currentVersion
@@ -168,8 +171,9 @@ actor CoreUpdateChecker {
 
     static func parseLatestCoreVersion(from data: Data) throws -> String {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let homeassistant = object["homeassistant"] as? [String: Any],
-              let version = homeassistant["default"] as? String else {
+            let homeassistant = object["homeassistant"] as? [String: Any],
+            let version = homeassistant["default"] as? String
+        else {
             throw CoreUpdateCheckerError.invalidPayload
         }
         guard let parsed = CoreVersion(version) else {

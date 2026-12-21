@@ -22,15 +22,18 @@ enum BackupArchiveCreator {
         }
     }
 
-    static func createWithTimeout(workspace: URL, source: URL, ssl: URL? = nil,
-                                  folders: [SupervisorBackupFolder: URL] = [:],
-                                  addons: [SupervisorAppBackup.StagedApp] = [],
-                                  coreVersion: String = CoreVersion.minimumSupportedString,
-                                  request: Data, maximumBytes: UInt64) async throws {
+    static func createWithTimeout(
+        workspace: URL, source: URL, ssl: URL? = nil,
+        folders: [SupervisorBackupFolder: URL] = [:],
+        addons: [SupervisorAppBackup.StagedApp] = [],
+        coreVersion: String = CoreVersion.minimumSupportedString,
+        request: Data, maximumBytes: UInt64
+    ) async throws {
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                try create(workspace: workspace, source: source, ssl: ssl, folders: folders,
-                           addons: addons, coreVersion: coreVersion, request: request, maximumBytes: maximumBytes)
+                try create(
+                    workspace: workspace, source: source, ssl: ssl, folders: folders,
+                    addons: addons, coreVersion: coreVersion, request: request, maximumBytes: maximumBytes)
             }
             group.addTask {
                 try await Task.sleep(for: .seconds(600))
@@ -69,11 +72,11 @@ enum BackupArchiveCreator {
         }
 
         private static let legacyKeys: Set<String> = [
-            "name", "slug", "date", "extra", "password", "include_database", "include_ssl"
+            "name", "slug", "date", "extra", "password", "include_database", "include_ssl",
         ]
         private static let extendedRequiredKeys: Set<String> = [
             "name", "slug", "date", "extra", "password", "type", "compressed",
-            "include_homeassistant", "include_database", "folders"
+            "include_homeassistant", "include_database", "folders",
         ]
         private static let extendedOptionalKeys: Set<String> = ["addons", "repositories"]
 
@@ -81,7 +84,8 @@ enum BackupArchiveCreator {
             let all = try decoder.container(keyedBy: AnyKey.self)
             let keySet = Set(all.allKeys.map(\.stringValue))
             let isLegacy = keySet == Self.legacyKeys
-            let isExtended = Self.extendedRequiredKeys.isSubset(of: keySet)
+            let isExtended =
+                Self.extendedRequiredKeys.isSubset(of: keySet)
                 && keySet.isSubset(of: Self.extendedRequiredKeys.union(Self.extendedOptionalKeys))
             guard isLegacy || isExtended else {
                 throw Error.invalidRequest
@@ -113,7 +117,8 @@ enum BackupArchiveCreator {
                 var parsedFolders: [SupervisorBackupFolder] = []
                 for raw in rawFolders {
                     guard let folder = SupervisorBackupFolder(rawValue: raw),
-                          !parsedFolders.contains(folder) else {
+                        !parsedFolders.contains(folder)
+                    else {
                         throw Error.invalidRequest
                     }
                     parsedFolders.append(folder)
@@ -123,8 +128,9 @@ enum BackupArchiveCreator {
                 var seenAddons = Set<String>()
                 for addon in rawAddons {
                     guard SupervisorAppRecord.validSlug(addon.slug),
-                          !addon.name.isEmpty, !addon.version.isEmpty,
-                          seenAddons.insert(addon.slug).inserted else {
+                        !addon.name.isEmpty, !addon.version.isEmpty,
+                        seenAddons.insert(addon.slug).inserted
+                    else {
                         throw Error.invalidRequest
                     }
                 }
@@ -132,8 +138,9 @@ enum BackupArchiveCreator {
                 repositories = try values.decodeIfPresent([String].self, forKey: .repositories) ?? []
             }
             guard !name.isEmpty, !date.isEmpty, slug.utf8.count == 8,
-                  slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-                  includeHomeAssistant || !folders.isEmpty || !addons.isEmpty else {
+                slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                includeHomeAssistant || !folders.isEmpty || !addons.isEmpty
+            else {
                 throw Error.invalidRequest
             }
         }
@@ -142,15 +149,23 @@ enum BackupArchiveCreator {
     private struct AnyKey: CodingKey {
         let stringValue: String
         let intValue: Int?
-        init?(stringValue: String) { self.stringValue = stringValue; intValue = nil }
-        init?(intValue: Int) { self.stringValue = String(intValue); self.intValue = intValue }
+        init?(stringValue: String) {
+            self.stringValue = stringValue
+            intValue = nil
+        }
+        init?(intValue: Int) {
+            self.stringValue = String(intValue)
+            self.intValue = intValue
+        }
     }
 
-    static func create(workspace: URL, source: URL, ssl: URL? = nil,
-                       folders: [SupervisorBackupFolder: URL] = [:],
-                       addons: [SupervisorAppBackup.StagedApp] = [],
-                       coreVersion: String = CoreVersion.minimumSupportedString,
-                       request: Data, maximumBytes: UInt64) throws {
+    static func create(
+        workspace: URL, source: URL, ssl: URL? = nil,
+        folders: [SupervisorBackupFolder: URL] = [:],
+        addons: [SupervisorAppBackup.StagedApp] = [],
+        coreVersion: String = CoreVersion.minimumSupportedString,
+        request: Data, maximumBytes: UInt64
+    ) throws {
         guard request.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
         let input = try JSONDecoder().decode(Request.self, from: request)
         var folderURLs = folders
@@ -208,7 +223,8 @@ enum BackupArchiveCreator {
         defer { close(fd) }
         do {
             let output = Output(fd: fd, limit: maximumBytes)
-            let homeassistantMetadata: Any = input.includeHomeAssistant
+            let homeassistantMetadata: Any =
+                input.includeHomeAssistant
                 ? ["exclude_database": !input.includeDatabase, "version": coreVersion]
                 : NSNull()
             let addonsMetadata: [[String: Any]] = addonDescriptors.map { addon, _, sizeMB in
@@ -216,7 +232,7 @@ enum BackupArchiveCreator {
                     "name": addon.name,
                     "size": sizeMB,
                     "slug": addon.slug,
-                    "version": addon.version
+                    "version": addon.version,
                 ]
             }
             let metadata: [String: Any] = [
@@ -231,31 +247,40 @@ enum BackupArchiveCreator {
                 "repositories": input.repositories,
                 "slug": input.slug,
                 "type": input.type.rawValue,
-                "version": 2
+                "version": 2,
             ]
             let document = try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys])
             try output.member(name: "./backup.json", bytes: document)
             let suffix = input.compressed ? ".tar.gz" : ".tar"
             if let sourceDirectory {
-                try output.component(name: "./homeassistant\(suffix)", password: input.password,
-                                     compressed: input.compressed) { writer in
-                    try BackupArchiveSource.add(directory: sourceDirectory, name: "data",
-                                                excludeDatabase: !input.includeDatabase,
-                                                excludeConfigurationPaths: true, to: writer)
+                try output.component(
+                    name: "./homeassistant\(suffix)", password: input.password,
+                    compressed: input.compressed
+                ) { writer in
+                    try BackupArchiveSource.add(
+                        directory: sourceDirectory, name: "data",
+                        excludeDatabase: !input.includeDatabase,
+                        excludeConfigurationPaths: true, to: writer)
                 }
             }
             for (folder, folderFD) in folderDescriptors {
-                try output.component(name: "./\(folder.archiveStem)\(suffix)", password: input.password,
-                                     compressed: input.compressed) { writer in
-                    try BackupArchiveSource.add(directory: folderFD, name: ".", excludeDatabase: false,
-                                                excludeConfigurationPaths: false, to: writer)
+                try output.component(
+                    name: "./\(folder.archiveStem)\(suffix)", password: input.password,
+                    compressed: input.compressed
+                ) { writer in
+                    try BackupArchiveSource.add(
+                        directory: folderFD, name: ".", excludeDatabase: false,
+                        excludeConfigurationPaths: false, to: writer)
                 }
             }
             for (addon, addonFD, _) in addonDescriptors {
-                try output.component(name: "./\(addon.slug)\(suffix)", password: input.password,
-                                     compressed: input.compressed) { writer in
-                    try BackupArchiveSource.add(directory: addonFD, name: ".", excludeDatabase: false,
-                                                excludeConfigurationPaths: false, to: writer)
+                try output.component(
+                    name: "./\(addon.slug)\(suffix)", password: input.password,
+                    compressed: input.compressed
+                ) { writer in
+                    try BackupArchiveSource.add(
+                        directory: addonFD, name: ".", excludeDatabase: false,
+                        excludeConfigurationPaths: false, to: writer)
                 }
             }
             try output.write(Data(repeating: 0, count: 1024))
@@ -270,13 +295,16 @@ enum BackupArchiveCreator {
     }
 
     private static func directorySizeMB(_ url: URL) -> Double {
-        guard let enumerator = FileManager.default.enumerator(
-            at: url, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]
-        ) else { return 0.0 }
+        guard
+            let enumerator = FileManager.default.enumerator(
+                at: url, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]
+            )
+        else { return 0.0 }
         var total: Int64 = 0
         for case let fileURL as URL in enumerator {
             guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
-                  values.isRegularFile == true, let size = values.fileSize else { continue }
+                values.isRegularFile == true, let size = values.fileSize
+            else { continue }
             total += Int64(size)
         }
         return (Double(total) / 1_048_576 * 100).rounded() / 100
@@ -287,7 +315,10 @@ enum BackupArchiveCreator {
         let limit: UInt64
         var offset: UInt64 = 0
 
-        init(fd: Int32, limit: UInt64) { self.fd = fd; self.limit = limit }
+        init(fd: Int32, limit: UInt64) {
+            self.fd = fd
+            self.limit = limit
+        }
 
         func write(_ data: Data) throws {
             try Task.checkCancellation()
@@ -302,8 +333,9 @@ enum BackupArchiveCreator {
                 var written = 0
                 while written < bytes.count {
                     try Task.checkCancellation()
-                    let count = pwrite(fd, bytes.baseAddress!.advanced(by: written), bytes.count - written,
-                                       off_t(position) + off_t(written))
+                    let count = pwrite(
+                        fd, bytes.baseAddress!.advanced(by: written), bytes.count - written,
+                        off_t(position) + off_t(written))
                     if count < 0 && errno == EINTR { continue }
                     if count < 0 { throw posix() }
                     guard count > 0 else { throw Error.writeFailed }
@@ -318,8 +350,10 @@ enum BackupArchiveCreator {
             try padding(bytes.count)
         }
 
-        func component(name: String, password: String?, compressed: Bool = true,
-                       contents: (BackupTarWriter) throws -> Void) throws {
+        func component(
+            name: String, password: String?, compressed: Bool = true,
+            contents: (BackupTarWriter) throws -> Void
+        ) throws {
             let headerPosition = offset
             try write(header(name: name, size: 0))
             let start = offset
@@ -365,7 +399,10 @@ enum BackupArchiveCreator {
                 try octal(size, 124..<136)
             } else {
                 var number = size
-                for index in (124..<136).reversed() { bytes[index] = UInt8(truncatingIfNeeded: number); number >>= 8 }
+                for index in (124..<136).reversed() {
+                    bytes[index] = UInt8(truncatingIfNeeded: number)
+                    number >>= 8
+                }
                 bytes[124] |= 0x80
             }
             try octal(UInt64(Date().timeIntervalSince1970), 136..<148)

@@ -1,6 +1,7 @@
 import Foundation
-import os
 import XCTest
+import os
+
 @testable import MachaCore
 
 @MainActor
@@ -65,11 +66,13 @@ final class SupervisorJobsTests: XCTestCase {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let events = OSAllocatedUnfairLock<[(SupervisorJob.Kind?, Int?, String?)]>(initialState: [])
-        let jobs = try SupervisorJobs(directory: directory, onProgressChange: { job in
-            events.withLock {
-                $0.append((job?.kind, job?.progress, job?.stage))
-            }
-        })
+        let jobs = try SupervisorJobs(
+            directory: directory,
+            onProgressChange: { job in
+                events.withLock {
+                    $0.append((job?.kind, job?.progress, job?.stage))
+                }
+            })
         let job = try await jobs.start(.backup)
         _ = await jobs.updateProgress(job.id, progress: 40, stage: "archiving")
         _ = await jobs.updateProgress(job.id, progress: 40, stage: "archiving")
@@ -284,8 +287,9 @@ final class SupervisorJobsTests: XCTestCase {
 
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return directory
     }
 }

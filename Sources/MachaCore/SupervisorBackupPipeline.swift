@@ -69,14 +69,16 @@ enum SupervisorBackupPipeline {
         guard job.kind == .backup, job.state == .running else { throw Error.invalidJob }
         let workspace = try await storage.workspace(job: job.id, slug: slug, location: location)
         let archiveWorkspace = workspace.appendingPathComponent("output", isDirectory: true)
-        try await archive(coreSocket: coreSocket, image: image, workspace: archiveWorkspace, config: config,
-                          ssl: ssl, folders: folders, addons: addons,
-                          includeHomeAssistant: includeHomeAssistant,
-                          coreVersion: coreVersion,
-                          request: archiveRequest, maxArchiveBytes: maxArchiveBytes)
+        try await archive(
+            coreSocket: coreSocket, image: image, workspace: archiveWorkspace, config: config,
+            ssl: ssl, folders: folders, addons: addons,
+            includeHomeAssistant: includeHomeAssistant,
+            coreVersion: coreVersion,
+            request: archiveRequest, maxArchiveBytes: maxArchiveBytes)
         let seal = try SupervisorRestorePipeline.seal(archiveWorkspace, maximumBytes: maxArchiveBytes)
         guard validationRequest.count <= 64 * 1024 else { throw ArchiveHelper.Error.requestTooLarge }
-        let request = try JSONDecoder().decode(SupervisorRestorePipeline.ValidationRequest.self, from: validationRequest)
+        let request = try JSONDecoder().decode(
+            SupervisorRestorePipeline.ValidationRequest.self, from: validationRequest)
         let result = try await BackupArchiveValidator.validateWithTimeout(
             workspace: archiveWorkspace, seal: seal, password: request.password,
             maxEntries: request.maxEntries, maxBytes: request.maxBytes,
@@ -90,7 +92,8 @@ enum SupervisorBackupPipeline {
             throw Error.invalidValidationResult
         }
         try Task.checkCancellation()
-        try await storage.publishInspected(job: job.id, provisional: slug, location: location,
-                                           inspection: inspection, maxArchiveBytes: maxArchiveBytes)
+        try await storage.publishInspected(
+            job: job.id, provisional: slug, location: location,
+            inspection: inspection, maxArchiveBytes: maxArchiveBytes)
     }
 }

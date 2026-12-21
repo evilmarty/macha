@@ -26,7 +26,7 @@ actor SupervisorAuthEndpoint {
                 "is_owner": isOwner,
                 "is_active": isActive,
                 "local_only": localOnly,
-                "group_ids": groupIDs
+                "group_ids": groupIDs,
             ]
         }
     }
@@ -54,9 +54,11 @@ actor SupervisorAuthEndpoint {
     private var cache: [String: CacheEntry]
     private var refreshing: Set<String> = []
 
-    init(directory: URL? = nil,
-         coreRequest: @escaping SupervisorHTTPTransport.Handler,
-         listUsers: @escaping ListUsers = { [] }) {
+    init(
+        directory: URL? = nil,
+        coreRequest: @escaping SupervisorHTTPTransport.Handler,
+        listUsers: @escaping ListUsers = { [] }
+    ) {
         self.directory = directory
         self.coreRequest = coreRequest
         self.listUsers = listUsers
@@ -65,8 +67,9 @@ actor SupervisorAuthEndpoint {
 
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard let target = URLComponents(string: request.target),
-              target.scheme == nil, target.host == nil,
-              target.percentEncodedPath == target.path else {
+            target.scheme == nil, target.host == nil,
+            target.percentEncodedPath == target.path
+        else {
             return .error(400, "Invalid request target")
         }
         switch target.path {
@@ -95,19 +98,22 @@ actor SupervisorAuthEndpoint {
         }
 
         if let authHeader = request.forwardHeaders["authorization"],
-           let space = authHeader.firstIndex(of: " "),
-           authHeader[..<space].lowercased() == "basic" {
+            let space = authHeader.firstIndex(of: " "),
+            authHeader[..<space].lowercased() == "basic"
+        {
             let encoded = String(authHeader[authHeader.index(after: space)...])
                 .trimmingCharacters(in: .whitespaces)
             guard let decodedData = Data(base64Encoded: encoded),
-                  let decoded = String(data: decodedData, encoding: .utf8),
-                  let colon = decoded.firstIndex(of: ":") else {
+                let decoded = String(data: decodedData, encoding: .utf8),
+                let colon = decoded.firstIndex(of: ":")
+            else {
                 return Self.unauthorized(includeRealm: true)
             }
             let username = String(decoded[..<colon])
             let password = String(decoded[decoded.index(after: colon)...])
-            return await verifyLogin(appSlug: appSlug, username: username, password: password,
-                                     includeRealmOnUnauthorized: true)
+            return await verifyLogin(
+                appSlug: appSlug, username: username, password: password,
+                includeRealmOnUnauthorized: true)
         }
 
         let mediaType = request.contentType?
@@ -116,32 +122,39 @@ actor SupervisorAuthEndpoint {
 
         if mediaType == "application/json" {
             guard let raw = try? JSONSerialization.jsonObject(with: request.body),
-                  let object = raw as? [String: Any] else {
+                let object = raw as? [String: Any]
+            else {
                 return .error(400, "Invalid json")
             }
             guard let username = (object["username"] ?? object["user"]) as? String,
-                  let password = object["password"] as? String else {
+                let password = object["password"] as? String
+            else {
                 return Self.errorResponse(400, "Invalid username or password value", headers: Self.realmHeaders)
             }
-            return await verifyLogin(appSlug: appSlug, username: username, password: password,
-                                     includeRealmOnUnauthorized: false)
+            return await verifyLogin(
+                appSlug: appSlug, username: username, password: password,
+                includeRealmOnUnauthorized: false)
         }
 
         if mediaType == "application/x-www-form-urlencoded" {
             guard let form = Self.parseFormURLEncoded(request.body),
-                  let username = form["username"] ?? form["user"],
-                  let password = form["password"] else {
+                let username = form["username"] ?? form["user"],
+                let password = form["password"]
+            else {
                 return Self.errorResponse(400, "Invalid username or password value", headers: Self.realmHeaders)
             }
-            return await verifyLogin(appSlug: appSlug, username: username, password: password,
-                                     includeRealmOnUnauthorized: false)
+            return await verifyLogin(
+                appSlug: appSlug, username: username, password: password,
+                includeRealmOnUnauthorized: false)
         }
 
         return Self.unauthorized(includeRealm: true)
     }
 
-    private func verifyLogin(appSlug: String, username: String, password: String,
-                             includeRealmOnUnauthorized: Bool) async -> SupervisorHTTPResponse {
+    private func verifyLogin(
+        appSlug: String, username: String, password: String,
+        includeRealmOnUnauthorized: Bool
+    ) async -> SupervisorHTTPResponse {
         let cached = checkCache(username: username, password: password)
         let coreRunning = await checkCoreRunning()
         if !coreRunning {
@@ -183,24 +196,28 @@ actor SupervisorAuthEndpoint {
     }
 
     private func checkCoreRunning() async -> Bool {
-        let response = await coreRequest(SupervisorHTTPRequest(
-            method: "GET", target: "/api/", range: nil, body: Data()
-        ))
+        let response = await coreRequest(
+            SupervisorHTTPRequest(
+                method: "GET", target: "/api/", range: nil, body: Data()
+            ))
         return response.status == 200
     }
 
     private func backendLogin(appSlug: String, username: String, password: String) async -> BackendLoginResult {
-        guard let body = try? JSONSerialization.data(withJSONObject: [
-            "username": username,
-            "password": password,
-            "addon": appSlug
-        ]) else {
+        guard
+            let body = try? JSONSerialization.data(withJSONObject: [
+                "username": username,
+                "password": password,
+                "addon": appSlug,
+            ])
+        else {
             return .failed
         }
-        let response = await coreRequest(SupervisorHTTPRequest(
-            method: "POST", target: "/api/hassio_auth", range: nil, body: body,
-            contentType: "application/json"
-        ))
+        let response = await coreRequest(
+            SupervisorHTTPRequest(
+                method: "POST", target: "/api/hassio_auth", range: nil, body: body,
+                contentType: "application/json"
+            ))
         if response.status == 200 {
             let groupIDs = Self.extractGroupIDs(from: response)
             updateCache(username: username, password: password, groupIDs: groupIDs)
@@ -216,23 +233,27 @@ actor SupervisorAuthEndpoint {
     private func resetPassword(_ request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
         guard request.range == nil, request.upload == nil,
-              let raw = try? JSONSerialization.jsonObject(with: request.body),
-              let object = raw as? [String: Any],
-              Set(object.keys) == ["username", "password"],
-              let username = object["username"] as? String,
-              let password = object["password"] as? String else {
+            let raw = try? JSONSerialization.jsonObject(with: request.body),
+            let object = raw as? [String: Any],
+            Set(object.keys) == ["username", "password"],
+            let username = object["username"] as? String,
+            let password = object["password"] as? String
+        else {
             return .error(400, "Invalid password reset request")
         }
-        guard let body = try? JSONSerialization.data(withJSONObject: [
-            "username": username,
-            "password": password
-        ]) else {
+        guard
+            let body = try? JSONSerialization.data(withJSONObject: [
+                "username": username,
+                "password": password,
+            ])
+        else {
             return .error(500, "Unable to encode password reset request")
         }
-        let response = await coreRequest(SupervisorHTTPRequest(
-            method: "POST", target: "/api/hassio_auth/password_reset", range: nil, body: body,
-            contentType: "application/json"
-        ))
+        let response = await coreRequest(
+            SupervisorHTTPRequest(
+                method: "POST", target: "/api/hassio_auth/password_reset", range: nil, body: body,
+                contentType: "application/json"
+            ))
         guard response.status == 200 else {
             if (500...599).contains(response.status) {
                 return .error(502, "Unable to reset password on Home Assistant")
@@ -259,14 +280,15 @@ actor SupervisorAuthEndpoint {
     private func handleListUsers(_ request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.method == "GET" else { return .error(405, "Method not allowed") }
         let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
-        guard request.range == nil, (request.body.isEmpty || emptyObject), request.upload == nil else {
+        guard request.range == nil, request.body.isEmpty || emptyObject, request.upload == nil else {
             return .error(400, "Invalid auth list request")
         }
         do {
             let users = try await listUsers().filter { !$0.username.isEmpty }
             return Self.success(["users": users.map(\.json)])
         } catch {
-            UnifiedLogging.supervisor.error("unable to list Home Assistant users: \(error.localizedDescription, privacy: .public)")
+            UnifiedLogging.supervisor.error(
+                "unable to list Home Assistant users: \(error.localizedDescription, privacy: .public)")
             return .error(502, "Unable to list Home Assistant users")
         }
     }
@@ -347,8 +369,9 @@ actor SupervisorAuthEndpoint {
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(), info.st_mode & 0o077 == 0,
-              info.st_nlink == 1, info.st_size > 0, info.st_size <= 1_048_576 else {
+            info.st_uid == getuid(), info.st_mode & 0o077 == 0,
+            info.st_nlink == 1, info.st_size > 0, info.st_size <= 1_048_576
+        else {
             return nil
         }
         var data = Data()
@@ -375,8 +398,9 @@ actor SupervisorAuthEndpoint {
 
     private static func extractGroupIDs(from response: SupervisorHTTPResponse) -> [String] {
         guard case .data(let data) = response.body, !data.isEmpty,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let groups = object["group_ids"] as? [Any] else {
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let groups = object["group_ids"] as? [Any]
+        else {
             return []
         }
         return groups.compactMap { $0 as? String }
@@ -392,7 +416,8 @@ actor SupervisorAuthEndpoint {
             let rawKey = String(parts[0]).replacingOccurrences(of: "+", with: " ")
             let rawValue = String(parts[1]).replacingOccurrences(of: "+", with: " ")
             guard let key = rawKey.removingPercentEncoding,
-                  let value = rawValue.removingPercentEncoding else { return nil }
+                let value = rawValue.removingPercentEncoding
+            else { return nil }
             values[key] = value
         }
         return values
@@ -411,9 +436,12 @@ actor SupervisorAuthEndpoint {
         errorResponse(401, "Unauthorized", headers: includeRealm ? realmHeaders : [:])
     }
 
-    private static func errorResponse(_ status: Int, _ message: String,
-                                      headers: [String: String] = [:]) -> SupervisorHTTPResponse {
-        let body = (try? JSONSerialization.data(withJSONObject: ["result": "error", "message": message]))
+    private static func errorResponse(
+        _ status: Int, _ message: String,
+        headers: [String: String] = [:]
+    ) -> SupervisorHTTPResponse {
+        let body =
+            (try? JSONSerialization.data(withJSONObject: ["result": "error", "message": message]))
             ?? Data(#"{"result":"error","message":"Supervisor error"}"#.utf8)
         return SupervisorHTTPResponse(status: status, contentType: "application/json", body: body, headers: headers)
     }

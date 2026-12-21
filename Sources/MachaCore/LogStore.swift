@@ -23,25 +23,33 @@ public final class LogStore: Writer, @unchecked Sendable {
     private let outputLines: LogLineBuffer
     private let fileFollower: FileLogFollower?
 
-    public convenience init(directory: URL, coreLog: URL? = nil, maxBytes: UInt64 = 1_048_576, generations: Int = 3) throws {
-        try self.init(directory: directory, coreLog: coreLog, maxBytes: maxBytes, generations: generations,
-                      output: UnifiedLogging.writeOutput, fileOutput: UnifiedLogging.writeHomeAssistant,
-                      fileError: UnifiedLogging.reportFileError, followFile: true)
+    public convenience init(directory: URL, coreLog: URL? = nil, maxBytes: UInt64 = 1_048_576, generations: Int = 3)
+        throws
+    {
+        try self.init(
+            directory: directory, coreLog: coreLog, maxBytes: maxBytes, generations: generations,
+            output: UnifiedLogging.writeOutput, fileOutput: UnifiedLogging.writeHomeAssistant,
+            fileError: UnifiedLogging.reportFileError, followFile: true)
     }
 
-    convenience init(directory: URL, maxBytes: UInt64 = 1_048_576, generations: Int = 3,
-                     coreLogProvider: @escaping @Sendable () -> URL) throws {
-        try self.init(directory: directory, maxBytes: maxBytes, generations: generations, output: UnifiedLogging.writeOutput,
-                      fileOutput: UnifiedLogging.writeHomeAssistant,
-                      fileError: UnifiedLogging.reportFileError, followFile: true,
-                      coreLogProvider: coreLogProvider)
+    convenience init(
+        directory: URL, maxBytes: UInt64 = 1_048_576, generations: Int = 3,
+        coreLogProvider: @escaping @Sendable () -> URL
+    ) throws {
+        try self.init(
+            directory: directory, maxBytes: maxBytes, generations: generations, output: UnifiedLogging.writeOutput,
+            fileOutput: UnifiedLogging.writeHomeAssistant,
+            fileError: UnifiedLogging.reportFileError, followFile: true,
+            coreLogProvider: coreLogProvider)
     }
 
-    init(directory: URL, coreLog: URL? = nil, maxBytes: UInt64 = 1_048_576, generations: Int = 3,
-         output: @escaping @Sendable (String) -> Void,
-         fileOutput: @escaping @Sendable (String) -> Void,
-         fileError: @escaping @Sendable (Error) -> Void, followFile: Bool,
-         kind: Kind = .core, coreLogProvider: (@Sendable () -> URL)? = nil) throws {
+    init(
+        directory: URL, coreLog: URL? = nil, maxBytes: UInt64 = 1_048_576, generations: Int = 3,
+        output: @escaping @Sendable (String) -> Void,
+        fileOutput: @escaping @Sendable (String) -> Void,
+        fileError: @escaping @Sendable (Error) -> Void, followFile: Bool,
+        kind: Kind = .core, coreLogProvider: (@Sendable () -> URL)? = nil
+    ) throws {
         precondition(maxBytes > 0 && maxBytes <= UInt64(Int.max) && generations > 0)
         self.directory = directory
         self.kind = kind

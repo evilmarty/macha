@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+
 @testable import Macha
 @testable import MachaCore
 
@@ -49,8 +50,9 @@ private final class MenuTrackingProbe {
     }
 
     func update() {
-        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
-                            launchError: nil, logsAvailable: true)
+        delegate.updateMenu(
+            state: .running(["http://starscream.local:8123"]),
+            launchError: nil, logsAvailable: true)
         displayedIndicator = delegate.indicator(for: .running(["http://starscream.local:8123"]))
         openEnabled = menu.items[0].isEnabled
         didUpdate = true
@@ -79,10 +81,12 @@ final class MenuTests: XCTestCase {
         var opened: [(URL, String)] = []
         var openingError: Error?
         var errors = 0
-        let delegate = AppDelegate(logs: store, openLog: { url, identifier, completion in
-            opened.append((url, identifier))
-            completion(openingError)
-        }, reportConsoleError: { _ in errors += 1 })
+        let delegate = AppDelegate(
+            logs: store,
+            openLog: { url, identifier, completion in
+                opened.append((url, identifier))
+                completion(openingError)
+            }, reportConsoleError: { _ in errors += 1 })
         defer { NSStatusBar.system.removeStatusItem(delegate.item) }
         delegate.updateMenu(state: .stopped, launchError: nil, logsAvailable: false)
         let submenu = try XCTUnwrap(delegate.item.menu?.items[2].submenu)
@@ -121,10 +125,12 @@ final class MenuTests: XCTestCase {
         var opened: [(URL, String)] = []
         var openingError: Error?
         var errors = 0
-        let delegate = AppDelegate(logs: store, openLog: { url, identifier, completion in
-            opened.append((url, identifier))
-            completion(openingError)
-        }, reportConsoleError: { _ in errors += 1 })
+        let delegate = AppDelegate(
+            logs: store,
+            openLog: { url, identifier, completion in
+                opened.append((url, identifier))
+                completion(openingError)
+            }, reportConsoleError: { _ in errors += 1 })
         defer { NSStatusBar.system.removeStatusItem(delegate.item) }
         delegate.updateMenu(state: .stopped, launchError: nil, logsAvailable: false)
         let menu = try XCTUnwrap(delegate.item.menu)
@@ -170,7 +176,10 @@ final class MenuTests: XCTestCase {
         }
         RunLoop.main.add(update, forMode: .eventTracking)
         RunLoop.main.add(timeout, forMode: .eventTracking)
-        defer { update.invalidate(); timeout.invalidate() }
+        defer {
+            update.invalidate()
+            timeout.invalidate()
+        }
         menu.popUp(positioning: nil, at: NSPoint(x: 50, y: 50), in: nil)
 
         XCTAssertFalse(probe.timedOut, "The state update was delayed until menu tracking ended")
@@ -211,7 +220,10 @@ final class MenuTests: XCTestCase {
         }
         RunLoop.main.add(burst, forMode: .eventTracking)
         RunLoop.main.add(close, forMode: .eventTracking)
-        defer { burst.invalidate(); close.invalidate() }
+        defer {
+            burst.invalidate()
+            close.invalidate()
+        }
         menu.popUp(positioning: nil, at: NSPoint(x: 50, y: 50), in: nil)
         XCTAssertLessThan(try XCTUnwrap(probe.elapsed), 0.6, "Download updates delayed menu event handling")
         let closedAt = ProcessInfo.processInfo.systemUptime
@@ -229,8 +241,9 @@ final class MenuTests: XCTestCase {
         let submenu = try XCTUnwrap(menu.items[2].submenu)
         XCTAssertEqual(submenu.items.map(\.title), ["Start", "Restart", "", "Logs", "", "Show Error…"])
 
-        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
-                            launchError: nil, logsAvailable: true)
+        delegate.updateMenu(
+            state: .running(["http://starscream.local:8123"]),
+            launchError: nil, logsAvailable: true)
         XCTAssertTrue(delegate.item.menu === menu)
         XCTAssertTrue(menu.items[2].submenu === submenu)
         XCTAssertEqual(submenu.items.map(\.title), ["Stop", "Restart", "", "Logs"])
@@ -260,7 +273,9 @@ final class MenuTests: XCTestCase {
             launchError: nil, logsAvailable: true
         )
 
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "Check for Updates…", "", "Quit"])
+        XCTAssertEqual(
+            menu.items.map(\.title),
+            ["Open in browser", "", "Core", "", "Logs", "Preferences…", "Check for Updates…", "", "Quit"])
         XCTAssertTrue(menu.items[1].isSeparatorItem)
         XCTAssertTrue(menu.items[3].isSeparatorItem)
         XCTAssertEqual(menu.items[4].keyEquivalent, "")
@@ -298,7 +313,7 @@ final class MenuTests: XCTestCase {
             (.starting("Starting Core"), .starting, "Stop", false),
             (.starting("Waiting for Core to respond"), .starting, "Stop", false),
             (.starting("Unknown progress"), .starting, "Stop", false),
-            (.stopping, .starting, "Start", false)
+            (.stopping, .starting, "Start", false),
         ]
         for (state, indicator, action, enabled) in cases {
             let menu = delegate.makeMenu(state: state, launchError: nil, logsAvailable: true)
@@ -312,8 +327,9 @@ final class MenuTests: XCTestCase {
             XCTAssertFalse(submenu.items[1].isEnabled)
             XCTAssertTrue(submenu.items[3].isEnabled)
         }
-        XCTAssertEqual(delegate.tooltip(for: .starting("Waiting for Core to respond")),
-                       "Core: Waiting for Core to respond…")
+        XCTAssertEqual(
+            delegate.tooltip(for: .starting("Waiting for Core to respond")),
+            "Core: Waiting for Core to respond…")
     }
 
     func testStatusIndicatorsCoverAllCoreStates() {
@@ -326,7 +342,7 @@ final class MenuTests: XCTestCase {
             (.running([]), .running),
             (.stopping, .starting),
             (.failed("Core failed"), .failed),
-            (nil, .stopped)
+            (nil, .stopped),
         ]
         for (state, expected) in cases {
             XCTAssertEqual(delegate.indicator(for: state), expected)
@@ -372,9 +388,10 @@ final class MenuTests: XCTestCase {
                     }
                     let coverage = images.map { image in
                         (0..<image.pixelsHigh).reduce(0.0) { total, y in
-                            total + (0..<image.pixelsWide).reduce(0.0) { row, x in
-                                row + (image.colorAt(x: x, y: y)?.alphaComponent ?? 0)
-                            }
+                            total
+                                + (0..<image.pixelsWide).reduce(0.0) { row, x in
+                                    row + (image.colorAt(x: x, y: y)?.alphaComponent ?? 0)
+                                }
                         }
                     }
                     XCTAssertGreaterThan(coverage[0], 0)
@@ -490,7 +507,8 @@ final class MenuTests: XCTestCase {
 
         // Running app with both restartRequired and updateAvailable shows both at top
         let sambaSubmenu = try XCTUnwrap(menu.items[3].submenu)
-        XCTAssertEqual(sambaSubmenu.items.map(\.title), ["Restart required", "", "Update", "", "Stop", "Restart", "", "Logs"])
+        XCTAssertEqual(
+            sambaSubmenu.items.map(\.title), ["Restart required", "", "Update", "", "Stop", "Restart", "", "Logs"])
         XCTAssertFalse(sambaSubmenu.items[0].isEnabled)
         XCTAssertNil(sambaSubmenu.items[0].action)
         XCTAssertTrue(sambaSubmenu.items[1].isSeparatorItem)
@@ -509,7 +527,8 @@ final class MenuTests: XCTestCase {
             coreUpdateAvailable: true,
             coreRestartRequired: true
         )
-        XCTAssertEqual(coreSubmenu.items.map(\.title), ["Restart required", "", "Update", "", "Stop", "Restart", "", "Logs"])
+        XCTAssertEqual(
+            coreSubmenu.items.map(\.title), ["Restart required", "", "Update", "", "Stop", "Restart", "", "Logs"])
         XCTAssertFalse(coreSubmenu.items[0].isEnabled)
         XCTAssertTrue(coreSubmenu.items[2].isEnabled)
         let currentSambaSubmenu = try XCTUnwrap(menu.items[3].submenu)
@@ -549,35 +568,45 @@ final class MenuTests: XCTestCase {
         let store = try LogStore(directory: logsDir)
         var openedLogs: [(URL, String)] = []
         var openedURLs: [URL] = []
-        let delegate = AppDelegate(logs: store, openLog: { url, identifier, completion in
-            openedLogs.append((url, identifier))
-            completion(nil)
-        }, reportConsoleError: { _ in }, openURL: { url in
-            openedURLs.append(url)
-            return true
-        })
+        let delegate = AppDelegate(
+            logs: store,
+            openLog: { url, identifier, completion in
+                openedLogs.append((url, identifier))
+                completion(nil)
+            }, reportConsoleError: { _ in },
+            openURL: { url in
+                openedURLs.append(url)
+                return true
+            })
         defer { NSStatusBar.system.removeStatusItem(delegate.item) }
 
-        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
-                            launchError: nil, logsAvailable: true, installedApps: [])
+        delegate.updateMenu(
+            state: .running(["http://starscream.local:8123"]),
+            launchError: nil, logsAvailable: true, installedApps: [])
         let menu = try XCTUnwrap(delegate.item.menu)
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "Check for Updates…", "", "Quit"])
+        XCTAssertEqual(
+            menu.items.map(\.title),
+            ["Open in browser", "", "Core", "", "Logs", "Preferences…", "Check for Updates…", "", "Quit"])
 
         let apps: [InstalledApp] = [
             InstalledApp(slug: "core_mariadb", name: "MariaDB", state: .running),
             InstalledApp(slug: "a0d7b954_vscode", name: "Studio Code Server", state: .running, hasIngress: true),
-            InstalledApp(slug: "core_zigbee2mqtt", name: "Zigbee2MQTT", state: .running,
-                         webUI: "http://[HOST]:8080/"),
-            InstalledApp(slug: "core_duckdns", name: "Duck DNS", state: .stopped, hasIngress: true)
+            InstalledApp(
+                slug: "core_zigbee2mqtt", name: "Zigbee2MQTT", state: .running,
+                webUI: "http://[HOST]:8080/"),
+            InstalledApp(slug: "core_duckdns", name: "Duck DNS", state: .stopped, hasIngress: true),
         ]
-        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
-                            launchError: nil, logsAvailable: true, installedApps: apps)
+        delegate.updateMenu(
+            state: .running(["http://starscream.local:8123"]),
+            launchError: nil, logsAvailable: true, installedApps: apps)
         XCTAssertTrue(delegate.item.menu === menu)
-        XCTAssertEqual(menu.items.map(\.title), [
-            "Open in browser", "", "Core",
-            "Duck DNS", "MariaDB", "Studio Code Server", "Zigbee2MQTT",
-            "", "Logs", "Preferences…", "Check for Updates…", "", "Quit"
-        ])
+        XCTAssertEqual(
+            menu.items.map(\.title),
+            [
+                "Open in browser", "", "Core",
+                "Duck DNS", "MariaDB", "Studio Code Server", "Zigbee2MQTT",
+                "", "Logs", "Preferences…", "Check for Updates…", "", "Quit",
+            ])
         let appItems = Array(menu.items[3..<7])
         XCTAssertTrue(appItems.allSatisfy(\.isEnabled))
         XCTAssertTrue(appItems.allSatisfy { $0.toolTip == nil })
@@ -607,9 +636,11 @@ final class MenuTests: XCTestCase {
         try Data("MariaDB ready\n".utf8).write(to: mariaLog)
         delegate.menuWillOpen(mariaSubmenu)
         XCTAssertTrue(mariaSubmenu.items[3].isEnabled)
-        XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(mariaSubmenu.items[3].action),
-                                                      to: mariaSubmenu.items[3].target,
-                                                      from: mariaSubmenu.items[3]))
+        XCTAssertTrue(
+            NSApplication.shared.sendAction(
+                try XCTUnwrap(mariaSubmenu.items[3].action),
+                to: mariaSubmenu.items[3].target,
+                from: mariaSubmenu.items[3]))
         XCTAssertEqual(openedLogs.map(\.0), [mariaLog])
         XCTAssertEqual(openedLogs.map(\.1), ["com.apple.Console"])
 
@@ -618,23 +649,30 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(vscodeSubmenu.items.map(\.title), ["Open in browser", "", "Stop", "Restart", "", "Logs"])
         let vscodeOpen = vscodeSubmenu.items[0]
         XCTAssertTrue(vscodeOpen.isEnabled)
-        XCTAssertEqual(vscodeOpen.representedObject as? String,
-                       "http://starscream.local:8123/a0d7b954_vscode")
-        XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(vscodeOpen.action),
-                                                      to: vscodeOpen.target, from: vscodeOpen))
+        XCTAssertEqual(
+            vscodeOpen.representedObject as? String,
+            "http://starscream.local:8123/a0d7b954_vscode")
+        XCTAssertTrue(
+            NSApplication.shared.sendAction(
+                try XCTUnwrap(vscodeOpen.action),
+                to: vscodeOpen.target, from: vscodeOpen))
 
         // Zigbee2MQTT has webUI and is running -> Open in browser opens resolved webUI URL
         let z2mSubmenu = try XCTUnwrap(appItems[3].submenu)
         let z2mOpen = z2mSubmenu.items[0]
         XCTAssertTrue(z2mOpen.isEnabled)
         XCTAssertEqual(z2mOpen.representedObject as? String, "http://starscream.local:8080/")
-        XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(z2mOpen.action),
-                                                      to: z2mOpen.target, from: z2mOpen))
+        XCTAssertTrue(
+            NSApplication.shared.sendAction(
+                try XCTUnwrap(z2mOpen.action),
+                to: z2mOpen.target, from: z2mOpen))
 
-        XCTAssertEqual(openedURLs.map(\.absoluteString), [
-            "http://starscream.local:8123/a0d7b954_vscode",
-            "http://starscream.local:8080/"
-        ])
+        XCTAssertEqual(
+            openedURLs.map(\.absoluteString),
+            [
+                "http://starscream.local:8123/a0d7b954_vscode",
+                "http://starscream.local:8080/",
+            ])
 
         // State updates preserve app submenu identity in place
         let updatedApps = apps.map { app in
@@ -642,18 +680,22 @@ final class MenuTests: XCTestCase {
                 ? InstalledApp(slug: app.slug, name: app.name, state: .stopped)
                 : app
         }
-        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
-                            launchError: nil, logsAvailable: true, installedApps: updatedApps)
+        delegate.updateMenu(
+            state: .running(["http://starscream.local:8123"]),
+            launchError: nil, logsAvailable: true, installedApps: updatedApps)
         XCTAssertTrue(menu.items[4].submenu === mariaSubmenu)
         XCTAssertEqual(mariaSubmenu.items[0].title, "Start")
         XCTAssertEqual(mariaSubmenu.items[0].action.map(NSStringFromSelector), "startApp:")
         XCTAssertFalse(mariaSubmenu.items[1].isEnabled)
 
         // Removing all apps removes them from the top-level menu in place
-        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
-                            launchError: nil, logsAvailable: true, installedApps: [])
+        delegate.updateMenu(
+            state: .running(["http://starscream.local:8123"]),
+            launchError: nil, logsAvailable: true, installedApps: [])
         XCTAssertTrue(delegate.item.menu === menu)
-        XCTAssertEqual(menu.items.map(\.title), ["Open in browser", "", "Core", "", "Logs", "Preferences…", "Check for Updates…", "", "Quit"])
+        XCTAssertEqual(
+            menu.items.map(\.title),
+            ["Open in browser", "", "Core", "", "Logs", "Preferences…", "Check for Updates…", "", "Quit"])
     }
 
     func testMachaUpdateMenuItemReflectsStatesAndProgress() throws {
@@ -661,17 +703,19 @@ final class MenuTests: XCTestCase {
         let delegate = AppDelegate()
         defer { NSStatusBar.system.removeStatusItem(delegate.item) }
 
-        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
-                            launchError: nil, logsAvailable: true)
+        delegate.updateMenu(
+            state: .running(["http://starscream.local:8123"]),
+            launchError: nil, logsAvailable: true)
         let menu = try XCTUnwrap(delegate.item.menu)
         let updateItem = menu.items[6]
         XCTAssertEqual(updateItem.title, "Check for Updates…")
         XCTAssertTrue(updateItem.isEnabled)
         XCTAssertEqual(updateItem.action.map(NSStringFromSelector), "checkForMachaUpdates")
 
-        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
-                            launchError: nil, logsAvailable: true,
-                            isCheckingForMachaUpdate: true)
+        delegate.updateMenu(
+            state: .running(["http://starscream.local:8123"]),
+            launchError: nil, logsAvailable: true,
+            isCheckingForMachaUpdate: true)
         XCTAssertEqual(updateItem.title, "Checking for Updates…")
         XCTAssertFalse(updateItem.isEnabled)
 
@@ -684,17 +728,19 @@ final class MenuTests: XCTestCase {
             releaseNotesURL: URL(string: "https://github.com/evilmarty/macha/releases/tag/v0.2.0"),
             isPrerelease: false
         )
-        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
-                            launchError: nil, logsAvailable: true,
-                            machaUpdateRelease: release)
+        delegate.updateMenu(
+            state: .running(["http://starscream.local:8123"]),
+            launchError: nil, logsAvailable: true,
+            machaUpdateRelease: release)
         XCTAssertEqual(updateItem.title, "Update macHA (0.2.0)…")
         XCTAssertTrue(updateItem.isEnabled)
 
-        delegate.updateMenu(state: .running(["http://starscream.local:8123"]),
-                            launchError: nil, logsAvailable: true,
-                            activeProgress: [0.4],
-                            machaUpdateRelease: release,
-                            isUpdatingMacha: true)
+        delegate.updateMenu(
+            state: .running(["http://starscream.local:8123"]),
+            launchError: nil, logsAvailable: true,
+            activeProgress: [0.4],
+            machaUpdateRelease: release,
+            isUpdatingMacha: true)
         XCTAssertEqual(updateItem.title, "Updating macHA…")
         XCTAssertFalse(updateItem.isEnabled)
         XCTAssertEqual(delegate.displayedStatusBarIcon, .progress(0.4))
@@ -731,10 +777,11 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(delegate.indicator(for: outdatedApp), .attention)
 
         // When no Core update is available, "Update" is omitted from Core submenu
-        delegate.updateMenu(state: .running(["http://ha.local:8123"]),
-                            launchError: nil, logsAvailable: true,
-                            installedApps: [upToDateApp, outdatedApp],
-                            coreUpdateAvailable: false)
+        delegate.updateMenu(
+            state: .running(["http://ha.local:8123"]),
+            launchError: nil, logsAvailable: true,
+            installedApps: [upToDateApp, outdatedApp],
+            coreUpdateAvailable: false)
         let menu = try XCTUnwrap(delegate.item.menu)
         let coreSubmenu = try XCTUnwrap(menu.items[2].submenu)
         XCTAssertEqual(coreSubmenu.items.map(\.title), ["Stop", "Restart", "", "Logs"])
@@ -751,20 +798,22 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(mosquittoSubmenu.items.map(\.title), ["Stop", "Restart", "", "Logs"])
 
         // When a Core update becomes available, "Update" appears at top of Core submenu with a divider
-        delegate.updateMenu(state: .running(["http://ha.local:8123"]),
-                            launchError: nil, logsAvailable: true,
-                            installedApps: [upToDateApp],
-                            coreUpdateAvailable: true)
+        delegate.updateMenu(
+            state: .running(["http://ha.local:8123"]),
+            launchError: nil, logsAvailable: true,
+            installedApps: [upToDateApp],
+            coreUpdateAvailable: true)
         XCTAssertEqual(coreSubmenu.items.map(\.title), ["Update", "", "Stop", "Restart", "", "Logs"])
         XCTAssertTrue(coreSubmenu.items[0].isEnabled)
         XCTAssertTrue(coreSubmenu.items[1].isSeparatorItem)
         XCTAssertTrue(coreSubmenu.items[4].isSeparatorItem)
 
         // Clearing the Core update removes "Update" and its divider again
-        delegate.updateMenu(state: .running(["http://ha.local:8123"]),
-                            launchError: nil, logsAvailable: true,
-                            installedApps: [upToDateApp],
-                            coreUpdateAvailable: false)
+        delegate.updateMenu(
+            state: .running(["http://ha.local:8123"]),
+            launchError: nil, logsAvailable: true,
+            installedApps: [upToDateApp],
+            coreUpdateAvailable: false)
         XCTAssertEqual(coreSubmenu.items.map(\.title), ["Stop", "Restart", "", "Logs"])
     }
 
@@ -778,22 +827,28 @@ final class MenuTests: XCTestCase {
         let customMedia = root.appendingPathComponent("custom-media", isDirectory: true)
         let customBackup = root.appendingPathComponent("custom-backup", isDirectory: true)
         let nonPrivateSSL = root.appendingPathComponent("open-ssl", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: customMedia, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o755])
-        try FileManager.default.createDirectory(at: customBackup, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o755])
-        try FileManager.default.createDirectory(at: nonPrivateSSL, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: customMedia, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createDirectory(
+            at: customBackup, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createDirectory(
+            at: nonPrivateSSL, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o755])
         defer { try? FileManager.default.removeItem(at: root) }
 
         var observedOrigins: [SharedFolderOrigins] = []
         var restartRequests: [(Bool, [String])] = []
-        let mediaApp = InstalledApp(slug: "core_media_app", name: "Media App", state: .running,
-                                    sharedFolders: [.media])
-        let backupApp = InstalledApp(slug: "core_backup_app", name: "Backup App", state: .running,
-                                     sharedFolders: [.backup])
+        let mediaApp = InstalledApp(
+            slug: "core_media_app", name: "Media App", state: .running,
+            sharedFolders: [.media])
+        let backupApp = InstalledApp(
+            slug: "core_backup_app", name: "Backup App", state: .running,
+            sharedFolders: [.backup])
         let controller = PreferencesWindowController(
             dataDirectory: root,
             defaults: defaults,
@@ -882,7 +937,7 @@ final class MenuTests: XCTestCase {
             coreState: .running(["http://127.0.0.1:8123"]),
             installedApps: [
                 mediaApp,
-                InstalledApp(slug: "core_backup_app", name: "Backup App", state: .stopping, sharedFolders: [.backup])
+                InstalledApp(slug: "core_backup_app", name: "Backup App", state: .stopping, sharedFolders: [.backup]),
             ]
         )
         XCTAssertTrue(controller.isRestartButtonVisible)
@@ -1072,25 +1127,35 @@ final class MenuTests: XCTestCase {
         XCTAssertFalse(controller.isRestartButtonVisible)
 
         controller.setSerialPortEnabled(true, devicePath: "/dev/cu.usbserial-1410")
-        XCTAssertEqual(controller.serialPortConfigurations, [
-            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200)
-        ])
-        XCTAssertEqual(observedChanges.last, [
-            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200)
-        ])
-        XCTAssertEqual(try MachaPreferences(defaults: defaults).serialPortConfigurations, [
-            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200)
-        ])
+        XCTAssertEqual(
+            controller.serialPortConfigurations,
+            [
+                SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200)
+            ])
+        XCTAssertEqual(
+            observedChanges.last,
+            [
+                SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200)
+            ])
+        XCTAssertEqual(
+            try MachaPreferences(defaults: defaults).serialPortConfigurations,
+            [
+                SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200)
+            ])
         XCTAssertTrue(controller.isRestartButtonVisible)
         XCTAssertEqual(controller.restartButtonTitle, "Restart Core & Apps")
 
         controller.setSerialPortBaudRate(57_600, for: "/dev/cu.usbserial-1410")
-        XCTAssertEqual(controller.serialPortConfigurations, [
-            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 57_600)
-        ])
-        XCTAssertEqual(try MachaPreferences(defaults: defaults).serialPortConfigurations, [
-            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 57_600)
-        ])
+        XCTAssertEqual(
+            controller.serialPortConfigurations,
+            [
+                SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 57_600)
+            ])
+        XCTAssertEqual(
+            try MachaPreferences(defaults: defaults).serialPortConfigurations,
+            [
+                SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1410", baudRate: 57_600)
+            ])
 
         controller.restartAffected()
         XCTAssertEqual(restartCalls.count, 1)
@@ -1152,7 +1217,7 @@ final class MenuTests: XCTestCase {
             .stopped,
             .starting("Preparing Core"),
             .stopping,
-            .failed("Core failed")
+            .failed("Core failed"),
         ]
         for state in nonRunningStates {
             delegate.updateMenu(state: state, launchError: nil, logsAvailable: false)
@@ -1175,8 +1240,9 @@ final class MenuTests: XCTestCase {
         defer { NSStatusBar.system.removeStatusItem(delegate.item) }
 
         // Core downloading alone
-        delegate.updateMenu(state: .downloading("Downloading Home Assistant Core", 0.25),
-                            launchError: nil, logsAvailable: false)
+        delegate.updateMenu(
+            state: .downloading("Downloading Home Assistant Core", 0.25),
+            launchError: nil, logsAvailable: false)
         XCTAssertEqual(delegate.displayedStatusBarIcon, .progress(0.25))
         XCTAssertEqual(delegate.item.button?.image?.accessibilityDescription, "macHA — 25%")
 
@@ -1184,9 +1250,10 @@ final class MenuTests: XCTestCase {
         let downloadingApp = InstalledApp(slug: "core_mosquitto", name: "Mosquitto", state: .starting, progress: 0.30)
         let backingUpApp = InstalledApp(slug: "core_mariadb", name: "MariaDB", state: .running, progress: 0.40)
         let idleApp = InstalledApp(slug: "core_duckdns", name: "Duck DNS", state: .running)
-        delegate.updateMenu(state: .running(["http://127.0.0.1:8123"]),
-                            launchError: nil, logsAvailable: true,
-                            installedApps: [downloadingApp, backingUpApp, idleApp])
+        delegate.updateMenu(
+            state: .running(["http://127.0.0.1:8123"]),
+            launchError: nil, logsAvailable: true,
+            installedApps: [downloadingApp, backingUpApp, idleApp])
         if case .progress(let combined) = delegate.displayedStatusBarIcon {
             XCTAssertEqual(combined, 0.35, accuracy: 0.0001)
         } else {
@@ -1196,10 +1263,11 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(delegate.indicator(for: backingUpApp), .downloading(0.40))
 
         // Core downloading + app progress + active job progress (0.20, 0.40, 0.60 -> 0.40)
-        delegate.updateMenu(state: .downloading("Downloading Home Assistant Core", 0.20),
-                            launchError: nil, logsAvailable: false,
-                            installedApps: [backingUpApp],
-                            activeProgress: [0.60])
+        delegate.updateMenu(
+            state: .downloading("Downloading Home Assistant Core", 0.20),
+            launchError: nil, logsAvailable: false,
+            installedApps: [backingUpApp],
+            activeProgress: [0.60])
         if case .progress(let combined) = delegate.displayedStatusBarIcon {
             XCTAssertEqual(combined, 0.40, accuracy: 0.0001)
         } else {
@@ -1207,23 +1275,26 @@ final class MenuTests: XCTestCase {
         }
 
         // Clamping and non-finite filtering
-        let clamped = try XCTUnwrap(delegate.aggregatedProgress(
-            for: .running([]),
-            installedApps: [InstalledApp(slug: "a", name: "A", state: .running, progress: 1.5)],
-            activeProgress: [-0.5, .nan, .infinity]
-        ))
+        let clamped = try XCTUnwrap(
+            delegate.aggregatedProgress(
+                for: .running([]),
+                installedApps: [InstalledApp(slug: "a", name: "A", state: .running, progress: 1.5)],
+                activeProgress: [-0.5, .nan, .infinity]
+            ))
         XCTAssertEqual(clamped, 0.5, accuracy: 0.0001)
 
         // Returns to solid house when Core is running and all progress completes
-        delegate.updateMenu(state: .running(["http://127.0.0.1:8123"]),
-                            launchError: nil, logsAvailable: true,
-                            installedApps: [idleApp],
-                            activeProgress: [])
+        delegate.updateMenu(
+            state: .running(["http://127.0.0.1:8123"]),
+            launchError: nil, logsAvailable: true,
+            installedApps: [idleApp],
+            activeProgress: [])
         XCTAssertEqual(delegate.displayedStatusBarIcon, .coreRunning)
 
         // Returns to outline house when Core is stopped and all progress completes
-        delegate.updateMenu(state: .stopped, launchError: nil, logsAvailable: false,
-                            installedApps: [idleApp], activeProgress: [])
+        delegate.updateMenu(
+            state: .stopped, launchError: nil, logsAvailable: false,
+            installedApps: [idleApp], activeProgress: [])
         XCTAssertEqual(delegate.displayedStatusBarIcon, .coreStopped)
     }
 
@@ -1243,9 +1314,10 @@ final class MenuTests: XCTestCase {
 
         let coverage = images.map { _, bitmap in
             (0..<bitmap.pixelsHigh).reduce(0.0) { total, y in
-                total + (0..<bitmap.pixelsWide).reduce(0.0) { row, x in
-                    row + (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0)
-                }
+                total
+                    + (0..<bitmap.pixelsWide).reduce(0.0) { row, x in
+                        row + (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0)
+                    }
             }
         }
         XCTAssertGreaterThan(coverage[0], 0)
@@ -1263,7 +1335,7 @@ final class MenuTests: XCTestCase {
             nil,
             .stopped,
             .running(["http://127.0.0.1:8123"]),
-            .failed("Core failed")
+            .failed("Core failed"),
         ]
         for state in nonPulsingStates {
             delegate.updateMenu(state: state, launchError: nil, logsAvailable: false)
@@ -1288,14 +1360,16 @@ final class MenuTests: XCTestCase {
         XCTAssertNotNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
 
         // Active download progress replaces pulse with radial progress icon
-        delegate.updateMenu(state: .downloading("Downloading Home Assistant Core", 0.5),
-                            launchError: nil, logsAvailable: false)
+        delegate.updateMenu(
+            state: .downloading("Downloading Home Assistant Core", 0.5),
+            launchError: nil, logsAvailable: false)
         XCTAssertFalse(delegate.isStatusBarIconPulsing)
         XCTAssertNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
 
         // Active job progress during startup also suppresses pulse
-        delegate.updateMenu(state: .starting("Restoring backup"), launchError: nil, logsAvailable: false,
-                            activeProgress: [0.4])
+        delegate.updateMenu(
+            state: .starting("Restoring backup"), launchError: nil, logsAvailable: false,
+            activeProgress: [0.4])
         XCTAssertFalse(delegate.isStatusBarIconPulsing)
         XCTAssertNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
 
@@ -1331,19 +1405,23 @@ final class MenuTests: XCTestCase {
         let menu = try XCTUnwrap(delegate.item.menu)
         let submenu = try XCTUnwrap(menu.items[2].submenu)
         XCTAssertTrue(menu.items[0].isEnabled)
-        XCTAssertEqual(delegate.indicator(for: running, updateAvailable: true,
-                                          restartRequired: true, backupActivity: .backingUp(nil)),
-                       .backingUp(nil))
+        XCTAssertEqual(
+            delegate.indicator(
+                for: running, updateAvailable: true,
+                restartRequired: true, backupActivity: .backingUp(nil)),
+            .backingUp(nil))
         XCTAssertEqual(delegate.item.button?.toolTip, "Core: Backing up…")
         XCTAssertTrue(delegate.isStatusBarIconPulsing)
-        XCTAssertEqual(submenu.items.map(\.title), [
-            "Backing up…", "", "Restart required", "", "Update", "", "Stop", "Restart", "", "Logs"
-        ])
+        XCTAssertEqual(
+            submenu.items.map(\.title),
+            [
+                "Backing up…", "", "Restart required", "", "Update", "", "Stop", "Restart", "", "Logs",
+            ])
         XCTAssertFalse(submenu.items[0].isEnabled)
         XCTAssertNil(submenu.items[0].action)
-        XCTAssertFalse(submenu.items[4].isEnabled) // Update disabled while backing up
-        XCTAssertFalse(submenu.items[6].isEnabled) // Stop disabled while backing up
-        XCTAssertFalse(submenu.items[7].isEnabled) // Restart disabled while backing up
+        XCTAssertFalse(submenu.items[4].isEnabled)  // Update disabled while backing up
+        XCTAssertFalse(submenu.items[6].isEnabled)  // Stop disabled while backing up
+        XCTAssertFalse(submenu.items[7].isEnabled)  // Restart disabled while backing up
         XCTAssertTrue(submenu.items[9].isEnabled)  // Logs stays enabled
 
         // Backup reports determinate progress: updates status item in place, switches bar icon to progress
@@ -1367,12 +1445,14 @@ final class MenuTests: XCTestCase {
         )
         XCTAssertEqual(delegate.indicator(for: running, updateAvailable: true, restartRequired: true), .attention)
         XCTAssertEqual(delegate.item.button?.toolTip, "Core: Running")
-        XCTAssertEqual(submenu.items.map(\.title), [
-            "Restart required", "", "Update", "", "Stop", "Restart", "", "Logs"
-        ])
-        XCTAssertTrue(submenu.items[2].isEnabled) // Update re-enabled
-        XCTAssertTrue(submenu.items[4].isEnabled) // Stop re-enabled
-        XCTAssertTrue(submenu.items[5].isEnabled) // Restart re-enabled
+        XCTAssertEqual(
+            submenu.items.map(\.title),
+            [
+                "Restart required", "", "Update", "", "Stop", "Restart", "", "Logs",
+            ])
+        XCTAssertTrue(submenu.items[2].isEnabled)  // Update re-enabled
+        XCTAssertTrue(submenu.items[4].isEnabled)  // Stop re-enabled
+        XCTAssertTrue(submenu.items[5].isEnabled)  // Restart re-enabled
 
         // Restore while Core is restarting keeps distinct restoring indicator and disables Open in browser
         delegate.updateMenu(
@@ -1380,9 +1460,11 @@ final class MenuTests: XCTestCase {
             coreBackupActivity: .restoring(0.45), activeProgress: [0.45]
         )
         XCTAssertFalse(menu.items[0].isEnabled)
-        XCTAssertEqual(delegate.indicator(for: .starting("Restoring Home Assistant"),
-                                          backupActivity: .restoring(0.45)),
-                       .restoring(0.45))
+        XCTAssertEqual(
+            delegate.indicator(
+                for: .starting("Restoring Home Assistant"),
+                backupActivity: .restoring(0.45)),
+            .restoring(0.45))
         XCTAssertEqual(delegate.item.button?.toolTip, "Core: Restoring… 45%")
         XCTAssertEqual(submenu.items.map(\.title), ["Restoring… 45%", "", "Stop", "Restart", "", "Logs"])
         XCTAssertFalse(submenu.items[0].isEnabled)
@@ -1393,18 +1475,24 @@ final class MenuTests: XCTestCase {
         // Starting detail fallback without explicit coreBackupActivity still surfaces Restoring / Backing up
         XCTAssertEqual(delegate.indicator(for: .starting("Restoring Home Assistant")), .restoring(nil))
         XCTAssertEqual(delegate.tooltip(for: .starting("Restoring Home Assistant")), "Core: Restoring…")
-        XCTAssertEqual(delegate.indicator(for: .starting("Backing up Home Assistant Core before update")),
-                       .backingUp(nil))
-        XCTAssertEqual(delegate.tooltip(for: .starting("Backing up Home Assistant Core before update")),
-                       "Core: Backing up…")
+        XCTAssertEqual(
+            delegate.indicator(for: .starting("Backing up Home Assistant Core before update")),
+            .backingUp(nil))
+        XCTAssertEqual(
+            delegate.tooltip(for: .starting("Backing up Home Assistant Core before update")),
+            "Core: Backing up…")
 
         // Failure takes precedence over backup/restore activity
-        XCTAssertEqual(delegate.indicator(for: .failed("Restore failed"),
-                                          backupActivity: .restoring(0.5)),
-                       .failed)
-        XCTAssertEqual(delegate.tooltip(for: .failed("Restore failed"),
-                                        backupActivity: .restoring(0.5)),
-                       "Core: Failed")
+        XCTAssertEqual(
+            delegate.indicator(
+                for: .failed("Restore failed"),
+                backupActivity: .restoring(0.5)),
+            .failed)
+        XCTAssertEqual(
+            delegate.tooltip(
+                for: .failed("Restore failed"),
+                backupActivity: .restoring(0.5)),
+            "Core: Failed")
     }
 
     func testPreferencesWindowDisplaysLiveBluetoothProxyStatus() throws {
@@ -1435,14 +1523,15 @@ final class MenuTests: XCTestCase {
         XCTAssertTrue(controller.isBluetoothProxyStatusVisible)
         XCTAssertEqual(controller.bluetoothProxyStatusText, "Waiting for Core to start…")
 
-        controller.updateBluetoothProxyStatus(BluetoothProxyStatus(
-            isRunning: true,
-            scannerState: .running,
-            scannerMode: .active,
-            connectedClients: 1,
-            activeGATTConnections: 2,
-            maxGATTConnections: 3
-        ))
+        controller.updateBluetoothProxyStatus(
+            BluetoothProxyStatus(
+                isRunning: true,
+                scannerState: .running,
+                scannerMode: .active,
+                connectedClients: 1,
+                activeGATTConnections: 2,
+                maxGATTConnections: 3
+            ))
         XCTAssertEqual(controller.bluetoothProxyStatusText, "Connected · Active scan · 2/3 GATT")
 
         controller.setBluetoothProxyEnabled(false)

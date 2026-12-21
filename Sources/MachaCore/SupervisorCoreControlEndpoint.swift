@@ -46,11 +46,14 @@ struct SupervisorCoreControlEndpoint: Sendable {
         self.report = report
     }
 
-    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async
+        -> SupervisorHTTPResponse
+    {
         guard let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil,
-              url.percentEncodedPath == url.path,
-              url.query == nil else {
+            url.scheme == nil, url.host == nil,
+            url.percentEncodedPath == url.path,
+            url.query == nil
+        else {
             return .error(400, "Invalid Core request")
         }
         switch url.path {
@@ -104,7 +107,8 @@ struct SupervisorCoreControlEndpoint: Sendable {
         var force = false
         if !request.body.isEmpty {
             guard let object = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
-                  object.keys.allSatisfy({ $0 == "force" }) else {
+                object.keys.allSatisfy({ $0 == "force" })
+            else {
                 return .error(400, "Invalid Core stop request")
             }
             if let value = object["force"] {
@@ -146,7 +150,8 @@ struct SupervisorCoreControlEndpoint: Sendable {
         var force = false
         if !request.body.isEmpty {
             guard let object = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
-                  object.keys.allSatisfy({ ["safe_mode", "force"].contains($0) }) else {
+                object.keys.allSatisfy({ ["safe_mode", "force"].contains($0) })
+            else {
                 return .error(400, "Invalid Core rebuild request")
             }
             if let value = object["safe_mode"] {
@@ -192,7 +197,8 @@ struct SupervisorCoreControlEndpoint: Sendable {
         var backup = false
         if !request.body.isEmpty {
             guard let object = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
-                  object.keys.allSatisfy({ ["version", "backup"].contains($0) }) else {
+                object.keys.allSatisfy({ ["version", "backup"].contains($0) })
+            else {
                 return .error(400, "Invalid Core update request")
             }
             if let value = object["version"] {
@@ -232,7 +238,9 @@ struct SupervisorCoreControlEndpoint: Sendable {
         }
     }
 
-    private func handleStats(_ request: SupervisorHTTPRequest, version: SupervisorAPIVersion) async -> SupervisorHTTPResponse {
+    private func handleStats(_ request: SupervisorHTTPRequest, version: SupervisorAPIVersion) async
+        -> SupervisorHTTPResponse
+    {
         guard request.method == "GET" else { return .error(405, "Method not allowed") }
         let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
         guard request.range == nil, request.upload == nil, request.body.isEmpty || emptyObject else {
@@ -263,17 +271,21 @@ struct SupervisorCoreControlEndpoint: Sendable {
     }
 
     private func isOfflineDatabaseMigrationInProgress(_ checkState: SupervisorHTTPTransport.Handler) async -> Bool {
-        let result = await checkState(SupervisorHTTPRequest(method: "GET", target: "/api/core/state",
-                                                            range: nil, body: Data()))
+        let result = await checkState(
+            SupervisorHTTPRequest(
+                method: "GET", target: "/api/core/state",
+                range: nil, body: Data()))
         guard result.status == 200, case .data(let data) = result.body,
-              let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let recorder = state["recorder_state"] as? [String: Any],
-              let migrating = recorder["migration_in_progress"] as? NSNumber,
-              CFGetTypeID(migrating) == CFBooleanGetTypeID(),
-              migrating.boolValue else {
+            let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let recorder = state["recorder_state"] as? [String: Any],
+            let migrating = recorder["migration_in_progress"] as? NSNumber,
+            CFGetTypeID(migrating) == CFBooleanGetTypeID(),
+            migrating.boolValue
+        else {
             return false
         }
-        let isLive = (recorder["migration_is_live"] as? NSNumber)
+        let isLive =
+            (recorder["migration_is_live"] as? NSNumber)
             .map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
         return !isLive
     }
@@ -286,8 +298,11 @@ struct SupervisorCoreControlEndpoint: Sendable {
     }
 
     private static func ok(_ data: [String: Any]) -> SupervisorHTTPResponse {
-        guard let body = try? JSONSerialization.data(withJSONObject: ["result": "ok", "data": data],
-                                                     options: [.sortedKeys]) else {
+        guard
+            let body = try? JSONSerialization.data(
+                withJSONObject: ["result": "ok", "data": data],
+                options: [.sortedKeys])
+        else {
             return .error(500, "Unable to encode Core response")
         }
         return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)

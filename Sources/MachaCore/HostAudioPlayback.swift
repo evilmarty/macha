@@ -92,8 +92,9 @@ private final class CoreAudioQueueOutputStream: AudioOutputStream, @unchecked Se
         onConsumed: @escaping @Sendable (Int) -> Void
     ) throws {
         guard sampleSpec.isValid,
-              sampleSpec.format != .alaw,
-              sampleSpec.format != .ulaw else {
+            sampleSpec.format != .alaw,
+            sampleSpec.format != .ulaw
+        else {
             throw HostAudioPlaybackError.unsupportedSampleSpec
         }
         self.sampleSpec = sampleSpec

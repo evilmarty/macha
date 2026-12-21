@@ -21,7 +21,7 @@ actor SupervisorServicesEndpoint {
                 "host": host,
                 "port": port,
                 "ssl": ssl,
-                "protocol": `protocol`
+                "protocol": `protocol`,
             ]
             if let username { result["username"] = username }
             if let password { result["password"] = password }
@@ -42,7 +42,7 @@ actor SupervisorServicesEndpoint {
                 "host": host,
                 "port": port,
                 "username": username,
-                "password": password
+                "password": password,
             ]
         }
     }
@@ -56,19 +56,24 @@ actor SupervisorServicesEndpoint {
     private let installedApps: @Sendable () async throws -> [SupervisorAppRecord]
     private var stored: StoredServices
 
-    init(directory: URL? = nil,
-         installedApps: @escaping @Sendable () async throws -> [SupervisorAppRecord] = { [] }) {
+    init(
+        directory: URL? = nil,
+        installedApps: @escaping @Sendable () async throws -> [SupervisorAppRecord] = { [] }
+    ) {
         self.storageDirectory = directory
         self.installedApps = installedApps
         self.stored = directory.flatMap(Self.loadStored) ?? StoredServices()
     }
 
-    func response(to request: SupervisorHTTPRequest, appSlug: String? = nil,
-                  version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
+    func response(
+        to request: SupervisorHTTPRequest, appSlug: String? = nil,
+        version: SupervisorAPIVersion = .v1
+    ) async -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil, url.query == nil,
-              url.fragment == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target),
+            url.scheme == nil, url.host == nil, url.query == nil,
+            url.fragment == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid services request")
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
@@ -120,21 +125,24 @@ actor SupervisorServicesEndpoint {
             return .error(500, "Unable to load installed apps")
         }
         let items: [[String: Any]] = Self.supportedServices.map { slug in
-            let providers = apps
+            let providers =
+                apps
                 .filter { $0.declaredServices.contains(.init(service: slug, role: .provide)) }
                 .map(\.slug)
                 .sorted()
             return [
                 "slug": slug,
                 "available": isAvailable(slug),
-                "providers": providers
+                "providers": providers,
             ]
         }
         return json(["result": "ok", "data": ["services": items]])
     }
 
-    private func getService(_ service: String, appSlug: String?,
-                            version: SupervisorAPIVersion) async -> SupervisorHTTPResponse {
+    private func getService(
+        _ service: String, appSlug: String?,
+        version: SupervisorAPIVersion
+    ) async -> SupervisorHTTPResponse {
         if let appSlug {
             guard await appHasAccess(appSlug, to: service, requireProvide: false) else {
                 return .error(403, "No access to service \(service)")
@@ -152,8 +160,10 @@ actor SupervisorServicesEndpoint {
         }
     }
 
-    private func setService(_ service: String, request: SupervisorHTTPRequest,
-                            appSlug: String?) async -> SupervisorHTTPResponse {
+    private func setService(
+        _ service: String, request: SupervisorHTTPRequest,
+        appSlug: String?
+    ) async -> SupervisorHTTPResponse {
         guard let appSlug else {
             return .error(403, "Only apps can set service data")
         }
@@ -161,7 +171,8 @@ actor SupervisorServicesEndpoint {
             return .error(403, "No provide access to service \(service)")
         }
         guard !request.body.isEmpty,
-              let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] else {
+            let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any]
+        else {
             return .error(400, "Invalid service configuration")
         }
         switch service {
@@ -221,7 +232,8 @@ actor SupervisorServicesEndpoint {
 
     private func appHasAccess(_ slug: String, to service: String, requireProvide: Bool) async -> Bool {
         guard let apps = try? await installedApps(),
-              let record = apps.first(where: { $0.slug == slug }) else {
+            let record = apps.first(where: { $0.slug == slug })
+        else {
             return false
         }
         if requireProvide {
@@ -233,8 +245,9 @@ actor SupervisorServicesEndpoint {
     private static func parseMQTT(_ body: [String: Any], addon: String) -> MQTTConfiguration? {
         let allowedKeys: Set<String> = ["host", "port", "ssl", "protocol", "username", "password"]
         guard Set(body.keys).isSubset(of: allowedKeys),
-              let host = body["host"] as? String, !host.isEmpty,
-              let port = parsePort(body["port"]) else {
+            let host = body["host"] as? String, !host.isEmpty,
+            let port = parsePort(body["port"])
+        else {
             return nil
         }
         let ssl: Bool
@@ -269,17 +282,19 @@ actor SupervisorServicesEndpoint {
         } else {
             password = nil
         }
-        return MQTTConfiguration(addon: addon, host: host, port: port, ssl: ssl,
-                                 protocol: proto, username: username, password: password)
+        return MQTTConfiguration(
+            addon: addon, host: host, port: port, ssl: ssl,
+            protocol: proto, username: username, password: password)
     }
 
     private static func parseMySQL(_ body: [String: Any], addon: String) -> MySQLConfiguration? {
         let allowedKeys: Set<String> = ["host", "port", "username", "password"]
         guard Set(body.keys).isSubset(of: allowedKeys),
-              let host = body["host"] as? String, !host.isEmpty,
-              let port = parsePort(body["port"]),
-              let username = body["username"] as? String,
-              let password = body["password"] as? String else {
+            let host = body["host"] as? String, !host.isEmpty,
+            let port = parsePort(body["port"]),
+            let username = body["username"] as? String,
+            let password = body["password"] as? String
+        else {
             return nil
         }
         return MySQLConfiguration(addon: addon, host: host, port: port, username: username, password: password)
@@ -287,7 +302,8 @@ actor SupervisorServicesEndpoint {
 
     private static func parsePort(_ value: Any?) -> Int? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              number.doubleValue.rounded(.towardZero) == number.doubleValue else {
+            number.doubleValue.rounded(.towardZero) == number.doubleValue
+        else {
             return nil
         }
         let port = number.intValue
@@ -334,14 +350,16 @@ actor SupervisorServicesEndpoint {
         defer { close(fileFD) }
         var fileStat = stat()
         guard fstat(fileFD, &fileStat) == 0, (fileStat.st_mode & S_IFMT) == S_IFREG,
-              fileStat.st_uid == getuid(), fileStat.st_mode & 0o077 == 0 else { return nil }
+            fileStat.st_uid == getuid(), fileStat.st_mode & 0o077 == 0
+        else { return nil }
         let handle = FileHandle(fileDescriptor: fileFD, closeOnDealloc: false)
         return try? handle.readToEnd()
     }
 
     private static func savePrivateFile(_ data: Data, named name: String, in directory: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let dirFD = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard dirFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(dirFD) }

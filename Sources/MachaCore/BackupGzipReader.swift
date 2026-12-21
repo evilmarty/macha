@@ -52,8 +52,9 @@ final class BackupGzipReader {
             let available = input.count - position
             let status = input.withUnsafeBytes { source in
                 output.withUnsafeMutableBytes { destination in
-                    stream.next_in = UnsafeMutablePointer(mutating: source.baseAddress!
-                        .advanced(by: position).assumingMemoryBound(to: Bytef.self))
+                    stream.next_in = UnsafeMutablePointer(
+                        mutating: source.baseAddress!
+                            .advanced(by: position).assumingMemoryBound(to: Bytef.self))
                     stream.avail_in = uInt(available)
                     stream.next_out = destination.baseAddress!.assumingMemoryBound(to: Bytef.self)
                     stream.avail_out = uInt(destination.count)
@@ -66,7 +67,8 @@ final class BackupGzipReader {
             stream.next_out = nil
             position += consumed
             guard status == Z_OK || status == Z_STREAM_END,
-                  consumed > 0 || produced > 0 else { throw Error.invalidCompression }
+                consumed > 0 || produced > 0
+            else { throw Error.invalidCompression }
             if status == Z_STREAM_END { memberEnded = true }
             guard Int64(produced) <= limit - expanded else { throw Error.expandedLimit }
             expanded += Int64(produced)

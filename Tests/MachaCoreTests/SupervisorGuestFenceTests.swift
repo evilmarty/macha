@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorGuestFenceTests: XCTestCase {
@@ -12,12 +13,14 @@ final class SupervisorGuestFenceTests: XCTestCase {
         try fence.begin()
         XCTAssertEqual(try fence.inspect(), .active)
         XCTAssertThrowsError(try fence.begin()) { XCTAssertTrue($0 is SupervisorGuestFenceError) }
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: directory.appendingPathComponent("supervisor-guests.plist").path
-        ))
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: directory.appendingPathComponent("supervisor.plist").path
-        ))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: directory.appendingPathComponent("supervisor-guests.plist").path
+            ))
+        XCTAssertTrue(
+            FileManager.default.fileExists(
+                atPath: directory.appendingPathComponent("supervisor.plist").path
+            ))
 
         let next = SupervisorGuestFence(directory: directory, boot: UUID())
         XCTAssertEqual(try next.inspect(), .recoverable(boot))
@@ -75,9 +78,10 @@ final class SupervisorGuestFenceTests: XCTestCase {
         let fence = SupervisorGuestFence(directory: directory, boot: boot)
         try fence.begin()
         try fence.clear(expectedBoot: boot)
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: directory.appendingPathComponent("supervisor.plist").path
-        ))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: directory.appendingPathComponent("supervisor.plist").path
+            ))
         try fence.begin()
         XCTAssertEqual(try fence.inspect(), .active)
     }
@@ -106,8 +110,9 @@ final class SupervisorGuestFenceTests: XCTestCase {
 
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return directory
     }
 }

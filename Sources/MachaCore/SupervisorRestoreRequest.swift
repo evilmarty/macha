@@ -23,14 +23,16 @@ struct SupervisorRestoreRequest: Decodable, Sendable {
             CodingKeys.homeassistant.rawValue,
             CodingKeys.folders.rawValue,
             CodingKeys.addons.rawValue,
-            CodingKeys.apps.rawValue
+            CodingKeys.apps.rawValue,
         ]
         let allKeys = try decoder.container(keyedBy: Key.self)
-        guard allKeys.allKeys.allSatisfy({ key in
-            CodingKeys(rawValue: key.stringValue) != nil
-                && key.stringValue != disallowedKey
-                && (restoreType == .partial || !partialOnlyKeys.contains(key.stringValue))
-        }) else {
+        guard
+            allKeys.allKeys.allSatisfy({ key in
+                CodingKeys(rawValue: key.stringValue) != nil
+                    && key.stringValue != disallowedKey
+                    && (restoreType == .partial || !partialOnlyKeys.contains(key.stringValue))
+            })
+        else {
             throw SupervisorBackupRequestError.unsupported
         }
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -80,7 +82,13 @@ struct SupervisorRestoreRequest: Decodable, Sendable {
     private struct Key: CodingKey {
         let stringValue: String
         let intValue: Int?
-        init?(stringValue: String) { self.stringValue = stringValue; intValue = nil }
-        init?(intValue: Int) { self.stringValue = String(intValue); self.intValue = intValue }
+        init?(stringValue: String) {
+            self.stringValue = stringValue
+            intValue = nil
+        }
+        init?(intValue: Int) {
+            self.stringValue = String(intValue)
+            self.intValue = intValue
+        }
     }
 }

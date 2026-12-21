@@ -290,7 +290,8 @@ private final class RunController: @unchecked Sendable {
 
         if let timeout {
             let timer = DispatchSource.makeTimerSource(queue: drainQueue)
-            let nanoseconds = timeout.components.seconds * 1_000_000_000
+            let nanoseconds =
+                timeout.components.seconds * 1_000_000_000
                 + timeout.components.attoseconds / 1_000_000_000
             let clamped = max(1, nanoseconds)
             timer.schedule(deadline: .now() + .nanoseconds(Int(min(clamped, Int64(Int.max)))))
@@ -310,8 +311,12 @@ private final class RunController: @unchecked Sendable {
     }
 
     func cancel() {
-        let (process, timer, continuation, stdoutDrainer, stderrDrainer) = state.withLock { locked
-            -> (Process?, DispatchSourceTimer?, CheckedContinuation<SubprocessResult, Error>?, PipeDrainer?, PipeDrainer?) in
+        let (process, timer, continuation, stdoutDrainer, stderrDrainer) = state.withLock {
+            locked
+                -> (
+                    Process?, DispatchSourceTimer?, CheckedContinuation<SubprocessResult, Error>?, PipeDrainer?,
+                    PipeDrainer?
+                ) in
             locked.cancelled = true
             guard !locked.completed else { return (nil, nil, nil, nil, nil) }
             locked.completed = true
@@ -337,8 +342,12 @@ private final class RunController: @unchecked Sendable {
     }
 
     private func handleTimeout() {
-        let (process, timer, continuation, stdoutDrainer, stderrDrainer) = state.withLock { locked
-            -> (Process?, DispatchSourceTimer?, CheckedContinuation<SubprocessResult, Error>?, PipeDrainer?, PipeDrainer?) in
+        let (process, timer, continuation, stdoutDrainer, stderrDrainer) = state.withLock {
+            locked
+                -> (
+                    Process?, DispatchSourceTimer?, CheckedContinuation<SubprocessResult, Error>?, PipeDrainer?,
+                    PipeDrainer?
+                ) in
             guard !locked.completed else { return (nil, nil, nil, nil, nil) }
             locked.completed = true
             let result = (locked.process, locked.timer, locked.continuation, locked.stdoutDrainer, locked.stderrDrainer)
@@ -360,8 +369,10 @@ private final class RunController: @unchecked Sendable {
 
     private func handleTermination(exitCode: Int32) {
         drainQueue.async { [self] in
-            let (timer, continuation, stdoutDrainer, stderrDrainer) = state.withLock { locked
-                -> (DispatchSourceTimer?, CheckedContinuation<SubprocessResult, Error>?, PipeDrainer?, PipeDrainer?) in
+            let (timer, continuation, stdoutDrainer, stderrDrainer) = state.withLock {
+                locked
+                    -> (DispatchSourceTimer?, CheckedContinuation<SubprocessResult, Error>?, PipeDrainer?, PipeDrainer?)
+                in
                 guard !locked.completed else { return (nil, nil, nil, nil) }
                 locked.completed = true
                 let result = (locked.timer, locked.continuation, locked.stdoutDrainer, locked.stderrDrainer)

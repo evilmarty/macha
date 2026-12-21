@@ -11,38 +11,38 @@ extension PulseAudioClientSession {
         let requestedTLength = try reader.readU32()
         let requestedPrebuf = try reader.readU32()
         let requestedMinreq = try reader.readU32()
-        _ = try reader.readU32() // syncid
+        _ = try reader.readU32()  // syncid
         let volume = try reader.readCVolume()
 
         var muted = false
         if protocolVersion >= 12 {
-            _ = try reader.readBool() // no_remap
-            _ = try reader.readBool() // no_remix
-            _ = try reader.readBool() // fix_format
-            _ = try reader.readBool() // fix_rate
-            _ = try reader.readBool() // fix_channels
-            _ = try reader.readBool() // no_move
-            _ = try reader.readBool() // variable_rate
+            _ = try reader.readBool()  // no_remap
+            _ = try reader.readBool()  // no_remix
+            _ = try reader.readBool()  // fix_format
+            _ = try reader.readBool()  // fix_rate
+            _ = try reader.readBool()  // fix_channels
+            _ = try reader.readBool()  // no_move
+            _ = try reader.readBool()  // variable_rate
         }
         if protocolVersion >= 13 {
             muted = try reader.readBool()
-            _ = try reader.readBool() // adjust_latency
+            _ = try reader.readBool()  // adjust_latency
             _ = try reader.readProplist()
         }
         if protocolVersion >= 14 {
-            _ = try reader.readBool() // volume_set
-            _ = try reader.readBool() // early_requests
+            _ = try reader.readBool()  // volume_set
+            _ = try reader.readBool()  // early_requests
         }
         if protocolVersion >= 15 {
-            _ = try reader.readBool() // muted_set
-            _ = try reader.readBool() // dont_inhibit_auto_suspend
-            _ = try reader.readBool() // fail_on_suspend
+            _ = try reader.readBool()  // muted_set
+            _ = try reader.readBool()  // dont_inhibit_auto_suspend
+            _ = try reader.readBool()  // fail_on_suspend
         }
         if protocolVersion >= 17 {
-            _ = try reader.readBool() // relative_volume
+            _ = try reader.readBool()  // relative_volume
         }
         if protocolVersion >= 18 {
-            _ = try reader.readBool() // passthrough
+            _ = try reader.readBool()  // passthrough
         }
         if protocolVersion >= 21 && !reader.isAtEnd {
             let formatCount = Int(try reader.readU8())
@@ -57,7 +57,8 @@ extension PulseAudioClientSession {
         }
 
         let snapshot = enumerateAudio()
-        let resolvedSink = findSink(index: requestedSinkIndex, name: requestedSinkName, in: snapshot)
+        let resolvedSink =
+            findSink(index: requestedSinkIndex, name: requestedSinkName, in: snapshot)
             ?? resolveDefaultSinkWithIndex(in: snapshot)
         let sinkIndex = resolvedSink?.0 ?? 0
         let sinkName = resolvedSink?.1.profileName ?? "macha_output.default"
@@ -71,16 +72,20 @@ extension PulseAudioClientSession {
         let frameSize = UInt32(max(1, sampleSpec.frameSize))
         let bytesPerSec = UInt32(max(sampleSpec.frameSize, sampleSpec.bytesPerSecond))
         let defaultTLength = alignToFrame(max(frameSize * 256, bytesPerSec / 10), frameSize: frameSize)
-        let tlength = requestedTLength == Self.invalidIndex
+        let tlength =
+            requestedTLength == Self.invalidIndex
             ? defaultTLength
             : alignToFrame(max(frameSize * 64, min(requestedTLength, 2 * 1024 * 1024)), frameSize: frameSize)
-        let maxlength = requestedMaxLength == Self.invalidIndex
+        let maxlength =
+            requestedMaxLength == Self.invalidIndex
             ? max(tlength * 2, 1024 * 1024)
             : max(tlength, min(requestedMaxLength, 4 * 1024 * 1024))
-        let minreq = requestedMinreq == Self.invalidIndex
+        let minreq =
+            requestedMinreq == Self.invalidIndex
             ? alignToFrame(max(frameSize * 32, tlength / 4), frameSize: frameSize)
             : alignToFrame(max(frameSize, min(requestedMinreq, tlength)), frameSize: frameSize)
-        let prebuf = requestedPrebuf == Self.invalidIndex
+        let prebuf =
+            requestedPrebuf == Self.invalidIndex
             ? max(tlength - minreq, frameSize)
             : min(requestedPrebuf, tlength)
 
@@ -123,7 +128,7 @@ extension PulseAudioClientSession {
         var writer = replyWriter(tag: tag)
         writer.writeU32(channel)
         writer.writeU32(sinkInputIndex)
-        writer.writeU32(tlength) // missing bytes requested immediately
+        writer.writeU32(tlength)  // missing bytes requested immediately
         if protocolVersion >= 9 {
             writer.writeU32(maxlength)
             writer.writeU32(tlength)
@@ -135,10 +140,10 @@ extension PulseAudioClientSession {
             writer.writeChannelMap(channelMap)
             writer.writeU32(sinkIndex)
             writer.writeString(sinkName)
-            writer.writeBool(false) // sink_suspended
+            writer.writeBool(false)  // sink_suspended
         }
         if protocolVersion >= 13 {
-            writer.writeUsec(20_000) // configured_sink_latency
+            writer.writeUsec(20_000)  // configured_sink_latency
         }
         if protocolVersion >= 21 {
             writer.writeFormatInfo(.pcm)
@@ -213,14 +218,14 @@ extension PulseAudioClientSession {
         let sinkUsec = UInt64((Double(buffered) / Double(bytesPerSec)) * 1_000_000.0)
         var writer = replyWriter(tag: tag)
         writer.writeUsec(sinkUsec)
-        writer.writeUsec(0) // source_usec
+        writer.writeUsec(0)  // source_usec
         writer.writeBool(!streamState.corked)
         writer.writeTimeval(clientTime)
         writer.writeTimeval(.now())
         writer.writeS64(streamState.writeIndex)
         writer.writeS64(streamState.readIndex)
         if protocolVersion >= 13 {
-            writer.writeU64(0) // underrun_for
+            writer.writeU64(0)  // underrun_for
             writer.writeU64(streamState.playingFor)
         }
         sendCommand(writer.data)
@@ -233,7 +238,7 @@ extension PulseAudioClientSession {
         let prebuf = try reader.readU32()
         let minreq = try reader.readU32()
         if protocolVersion >= 13 && !reader.isAtEnd {
-            _ = try reader.readBool() // adjust_latency
+            _ = try reader.readBool()  // adjust_latency
         }
         guard let streamState = playbackStreams[channel] else {
             sendError(tag: tag, code: .noEntity)
@@ -298,26 +303,26 @@ extension PulseAudioClientSession {
         let requestedFragsize = try reader.readU32()
 
         if protocolVersion >= 12 {
-            _ = try reader.readBool() // no_remap
-            _ = try reader.readBool() // no_remix
-            _ = try reader.readBool() // fix_format
-            _ = try reader.readBool() // fix_rate
-            _ = try reader.readBool() // fix_channels
-            _ = try reader.readBool() // no_move
-            _ = try reader.readBool() // variable_rate
+            _ = try reader.readBool()  // no_remap
+            _ = try reader.readBool()  // no_remix
+            _ = try reader.readBool()  // fix_format
+            _ = try reader.readBool()  // fix_rate
+            _ = try reader.readBool()  // fix_channels
+            _ = try reader.readBool()  // no_move
+            _ = try reader.readBool()  // variable_rate
         }
         if protocolVersion >= 13 {
-            _ = try reader.readBool() // peak_detect
-            _ = try reader.readBool() // adjust_latency
+            _ = try reader.readBool()  // peak_detect
+            _ = try reader.readBool()  // adjust_latency
             _ = try reader.readProplist()
-            _ = try reader.readU32() // direct_on_input
+            _ = try reader.readU32()  // direct_on_input
         }
         if protocolVersion >= 14 {
-            _ = try reader.readBool() // early_requests
+            _ = try reader.readBool()  // early_requests
         }
         if protocolVersion >= 15 {
-            _ = try reader.readBool() // dont_inhibit_auto_suspend
-            _ = try reader.readBool() // fail_on_suspend
+            _ = try reader.readBool()  // dont_inhibit_auto_suspend
+            _ = try reader.readBool()  // fail_on_suspend
         }
         if protocolVersion >= 22 && !reader.isAtEnd {
             let formatCount = Int(try reader.readU8())
@@ -325,12 +330,12 @@ extension PulseAudioClientSession {
                 _ = try reader.readFormatInfo()
             }
             if !reader.isAtEnd {
-                _ = try reader.readCVolume() // volume
-                _ = try reader.readBool() // muted
-                _ = try reader.readBool() // volume_set
-                _ = try reader.readBool() // muted_set
-                _ = try reader.readBool() // relative_volume
-                _ = try reader.readBool() // passthrough
+                _ = try reader.readCVolume()  // volume
+                _ = try reader.readBool()  // muted
+                _ = try reader.readBool()  // volume_set
+                _ = try reader.readBool()  // muted_set
+                _ = try reader.readBool()  // relative_volume
+                _ = try reader.readBool()  // passthrough
             }
         }
 
@@ -353,10 +358,12 @@ extension PulseAudioClientSession {
         let frameSize = UInt32(max(1, sampleSpec.frameSize))
         let bytesPerSec = UInt32(max(sampleSpec.frameSize, sampleSpec.bytesPerSecond))
         let defaultFragsize = alignToFrame(max(frameSize * 128, bytesPerSec / 50), frameSize: frameSize)
-        let fragsize = requestedFragsize == Self.invalidIndex
+        let fragsize =
+            requestedFragsize == Self.invalidIndex
             ? defaultFragsize
             : alignToFrame(max(frameSize * 32, min(requestedFragsize, 1024 * 1024)), frameSize: frameSize)
-        let maxlength = requestedMaxLength == Self.invalidIndex
+        let maxlength =
+            requestedMaxLength == Self.invalidIndex
             ? max(fragsize * 8, 1024 * 1024)
             : max(fragsize, min(requestedMaxLength, 4 * 1024 * 1024))
 
@@ -420,10 +427,10 @@ extension PulseAudioClientSession {
                         writer.writeChannelMap(channelMap)
                         writer.writeU32(sourceIndex)
                         writer.writeString(sourceName)
-                        writer.writeBool(false) // source_suspended
+                        writer.writeBool(false)  // source_suspended
                     }
                     if protoVersion >= 13 {
-                        writer.writeUsec(20_000) // configured_source_latency
+                        writer.writeUsec(20_000)  // configured_source_latency
                     }
                     if protoVersion >= 22 {
                         writer.writeFormatInfo(.pcm)
@@ -483,8 +490,8 @@ extension PulseAudioClientSession {
             return
         }
         var writer = replyWriter(tag: tag)
-        writer.writeUsec(0) // monitor_usec
-        writer.writeUsec(20_000) // source_usec
+        writer.writeUsec(0)  // monitor_usec
+        writer.writeUsec(20_000)  // source_usec
         writer.writeBool(!streamState.corked)
         writer.writeTimeval(clientTime)
         writer.writeTimeval(.now())
@@ -498,7 +505,7 @@ extension PulseAudioClientSession {
         let maxlength = try reader.readU32()
         let fragsize = try reader.readU32()
         if protocolVersion >= 13 && !reader.isAtEnd {
-            _ = try reader.readBool() // adjust_latency
+            _ = try reader.readBool()  // adjust_latency
         }
         guard let streamState = recordStreams[channel] else {
             sendError(tag: tag, code: .noEntity)

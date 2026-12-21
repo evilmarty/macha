@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorV2APITests: XCTestCase {
@@ -49,8 +50,9 @@ final class SupervisorV2APITests: XCTestCase {
         let jobsDir = directory.appendingPathComponent("jobs", isDirectory: true)
         let backupsDir = directory.appendingPathComponent("backups", isDirectory: true)
         for sub in [logDir, jobsDir, backupsDir] {
-            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: sub, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
         }
         let status = SupervisorStatusEndpoint(timezone: "UTC") { Self.facts }
         let storage = try SupervisorBackupStorage(directory: backupsDir)
@@ -67,27 +69,31 @@ final class SupervisorV2APITests: XCTestCase {
             security: SupervisorSecurityEndpoint(),
             time: SupervisorTimeEndpoint(status: status),
             host: SupervisorHostEndpoint(logs: logEndpoint, directory: directory),
-            network: network ?? SupervisorNetworkEndpoint(
-                readVirtualNetwork: {
-                    .init(interface: "vmnet", address: "192.0.2.0/24", gateway: "192.0.2.1",
-                          dns: "192.0.2.1", internetAvailable: true)
-                },
-                enumerateInterfaces: {
-                    [
+            network: network
+                ?? SupervisorNetworkEndpoint(
+                    readVirtualNetwork: {
                         .init(
-                            interface: "en0",
-                            type: "ethernet",
-                            enabled: true,
-                            connected: true,
-                            primary: true,
-                            mac: "aa:bb:cc:dd:ee:ff",
-                            ipv4: .init(method: "auto", address: ["192.168.1.10/24"], nameservers: ["192.168.1.1"],
-                                        gateway: "192.168.1.1", ready: true, routeMetric: 100),
-                            ipv6: .init(method: "auto", address: ["fe80::1/64"], nameservers: [], gateway: nil, ready: true)
-                        )
-                    ]
-                }
-            ),
+                            interface: "vmnet", address: "192.0.2.0/24", gateway: "192.0.2.1",
+                            dns: "192.0.2.1", internetAvailable: true)
+                    },
+                    enumerateInterfaces: {
+                        [
+                            .init(
+                                interface: "en0",
+                                type: "ethernet",
+                                enabled: true,
+                                connected: true,
+                                primary: true,
+                                mac: "aa:bb:cc:dd:ee:ff",
+                                ipv4: .init(
+                                    method: "auto", address: ["192.168.1.10/24"], nameservers: ["192.168.1.1"],
+                                    gateway: "192.168.1.1", ready: true, routeMetric: 100),
+                                ipv6: .init(
+                                    method: "auto", address: ["fe80::1/64"], nameservers: [], gateway: nil, ready: true)
+                            )
+                        ]
+                    }
+                ),
             hardware: SupervisorHardwareEndpoint(),
             platformPlugins: SupervisorPlatformPluginsEndpoint(),
             listings: listings ?? SupervisorBackupListingEndpoint(storage: storage),
@@ -121,7 +127,7 @@ final class SupervisorV2APITests: XCTestCase {
         for path in [
             "/v2/supervisor/ping", "/v2/info", "/v2/core/info", "/v2/host/info",
             "/v2/os/info", "/v2/time/info", "/v2/hardware/info", "/v2/resolution/info",
-            "/v2/security/info", "/v2/jobs/info"
+            "/v2/security/info", "/v2/jobs/info",
         ] {
             let res = await router.response(to: req(path))
             XCTAssertEqual(res.status, 200, "Expected 200 for \(path)")
@@ -141,7 +147,7 @@ final class SupervisorV2APITests: XCTestCase {
             "/v2/app/info",
             "/v2/refresh_updates",
             "/v2/available_updates",
-            "/v2/supervisor/available_updates"
+            "/v2/supervisor/available_updates",
         ] {
             let res = await router.response(to: req(path))
             XCTAssertEqual(res.status, 404, "Expected 404 for V1-only route \(path) on V2")
@@ -153,7 +159,7 @@ final class SupervisorV2APITests: XCTestCase {
             "/apps/status",
             "/apps/core_mosquitto/info",
             "/store/apps",
-            "/network/interfaces/en0"
+            "/network/interfaces/en0",
         ] {
             let res = await router.response(to: req(path))
             XCTAssertEqual(res.status, 404, "Expected 404 for V2-only route \(path) on V1")
@@ -193,26 +199,31 @@ final class SupervisorV2APITests: XCTestCase {
         let storeOnlyDir = fixture.appendingPathComponent("other", isDirectory: true)
         try FileManager.default.createDirectory(at: installedDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: storeOnlyDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fixture.appendingPathComponent(".git"),
-                                                withIntermediateDirectories: true)
-        try Data("""
-        name: Demo App
-        slug: demo
-        version: "1.2.0"
-        description: Demo description
-        arch:
-          - aarch64
-        image: ghcr.io/example/demo
-        """.utf8).write(to: installedDir.appendingPathComponent("config.yaml"))
-        try Data("""
-        name: Other App
-        slug: other
-        version: "2.0.0"
-        description: Other description
-        arch:
-          - aarch64
-        image: ghcr.io/example/other
-        """.utf8).write(to: storeOnlyDir.appendingPathComponent("config.yaml"))
+        try FileManager.default.createDirectory(
+            at: fixture.appendingPathComponent(".git"),
+            withIntermediateDirectories: true)
+        try Data(
+            """
+            name: Demo App
+            slug: demo
+            version: "1.2.0"
+            description: Demo description
+            arch:
+              - aarch64
+            image: ghcr.io/example/demo
+            """.utf8
+        ).write(to: installedDir.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Other App
+            slug: other
+            version: "2.0.0"
+            description: Other description
+            arch:
+              - aarch64
+            image: ghcr.io/example/other
+            """.utf8
+        ).write(to: storeOnlyDir.appendingPathComponent("config.yaml"))
 
         let catalogDir = dir.appendingPathComponent("catalog", isDirectory: true)
         let apps = try SupervisorAppsEndpoint(directory: catalogDir) { arguments in
@@ -224,8 +235,9 @@ final class SupervisorV2APITests: XCTestCase {
         let dataStore = try SupervisorAppData(directory: dir.appendingPathComponent("app-data", isDirectory: true))
         let appLogs = try SupervisorAppLogs(directory: dir.appendingPathComponent("app-logs", isDirectory: true))
         let appJobsDir = dir.appendingPathComponent("app-jobs", isDirectory: true)
-        try FileManager.default.createDirectory(at: appJobsDir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: appJobsDir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: appJobsDir)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
         let sampleStats = SupervisorAppStats(
@@ -377,7 +389,8 @@ final class SupervisorV2APITests: XCTestCase {
         XCTAssertEqual(putConfig.status, 400)
         let postConfig = await router.response(to: req("/v2/network/interfaces/en0/config", method: "POST", body: "{}"))
         XCTAssertEqual(postConfig.status, 405)
-        let missingConfig = await router.response(to: req("/v2/network/interfaces/en99/config", method: "PUT", body: "{}"))
+        let missingConfig = await router.response(
+            to: req("/v2/network/interfaces/en99/config", method: "PUT", body: "{}"))
         XCTAssertEqual(missingConfig.status, 404)
 
         // GET /v2/network/interfaces/{name}/accesspoints
@@ -392,10 +405,12 @@ final class SupervisorV2APITests: XCTestCase {
 
         let backupsDir = dir.appendingPathComponent("test-backups", isDirectory: true)
         let backupJobsDir = dir.appendingPathComponent("backup-jobs", isDirectory: true)
-        try FileManager.default.createDirectory(at: backupsDir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: backupJobsDir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: backupsDir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: backupJobsDir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let storage = try SupervisorBackupStorage(directory: backupsDir)
         let slug = "a1b2c3d4"
         let seedJob = UUID()
@@ -405,15 +420,17 @@ final class SupervisorV2APITests: XCTestCase {
         let payload = Data("fixture".utf8)
         try payload.write(to: archive)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
-        let document = Data("""
-        {"slug":"\(slug)","name":"Test","date":"2026-04-01T00:00:00+00:00","type":"partial","compressed":true,"protected":false,"homeassistant":{"version":"2026.4.0","exclude_database":false},"folders":[]}
-        """.utf8)
+        let document = Data(
+            """
+            {"slug":"\(slug)","name":"Test","date":"2026-04-01T00:00:00+00:00","type":"partial","compressed":true,"protected":false,"homeassistant":{"version":"2026.4.0","exclude_database":false},"folders":[]}
+            """.utf8)
         let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: document)
         let maxBytes = UInt64(payload.count + 1000)
         let seal = try SupervisorRestorePipeline.seal(output, maximumBytes: maxBytes)
         let inspection = SupervisorBackupMetadataInspector.Result(metadata: metadata, document: document, seal: seal)
-        try await storage.publishInspected(job: seedJob, provisional: slug, location: .local,
-                                           inspection: inspection, maxArchiveBytes: maxBytes)
+        try await storage.publishInspected(
+            job: seedJob, provisional: slug, location: .local,
+            inspection: inspection, maxArchiveBytes: maxBytes)
 
         let jobs = try SupervisorJobs(directory: backupJobsDir)
         let createEndpoint = SupervisorBackupCreateEndpoint { _ in
@@ -444,12 +461,14 @@ final class SupervisorV2APITests: XCTestCase {
         // GET /backups/info and /v2/backups/info include days_until_stale
         let v1InfoList = try decodeData(await router.response(to: req("/backups/info")))
         XCTAssertEqual(v1InfoList["days_until_stale"] as? Int, 30)
-        let v1SummaryContent = try XCTUnwrap((v1InfoList["backups"] as? [[String: Any]])?.first?["content"] as? [String: Any])
+        let v1SummaryContent = try XCTUnwrap(
+            (v1InfoList["backups"] as? [[String: Any]])?.first?["content"] as? [String: Any])
         XCTAssertNotNil(v1SummaryContent["addons"])
 
         let v2InfoList = try decodeData(await router.response(to: req("/v2/backups/info")))
         XCTAssertEqual(v2InfoList["days_until_stale"] as? Int, 30)
-        let v2SummaryContent = try XCTUnwrap((v2InfoList["backups"] as? [[String: Any]])?.first?["content"] as? [String: Any])
+        let v2SummaryContent = try XCTUnwrap(
+            (v2InfoList["backups"] as? [[String: Any]])?.first?["content"] as? [String: Any])
         XCTAssertNotNil(v2SummaryContent["apps"])
         XCTAssertNil(v2SummaryContent["addons"])
 
@@ -459,47 +478,55 @@ final class SupervisorV2APITests: XCTestCase {
         XCTAssertNil(v2Details["addons"])
 
         // POST /v2/backups/new/partial accepts "apps": [] and "apps": "ALL" and rejects "addons"
-        let v2CreateOK = await router.response(to: req(
-            "/v2/backups/new/partial", method: "POST",
-            body: #"{"name":"B1","homeassistant":true,"apps":[]}"#
-        ))
+        let v2CreateOK = await router.response(
+            to: req(
+                "/v2/backups/new/partial", method: "POST",
+                body: #"{"name":"B1","homeassistant":true,"apps":[]}"#
+            ))
         XCTAssertEqual(v2CreateOK.status, 200)
-        let v2CreateAll = await router.response(to: req(
-            "/v2/backups/new/partial", method: "POST",
-            body: #"{"name":"B1","homeassistant":true,"apps":"ALL"}"#
-        ))
+        let v2CreateAll = await router.response(
+            to: req(
+                "/v2/backups/new/partial", method: "POST",
+                body: #"{"name":"B1","homeassistant":true,"apps":"ALL"}"#
+            ))
         XCTAssertEqual(v2CreateAll.status, 200)
-        let v2CreateBad = await router.response(to: req(
-            "/v2/backups/new/partial", method: "POST",
-            body: #"{"name":"B1","homeassistant":true,"addons":[]}"#
-        ))
+        let v2CreateBad = await router.response(
+            to: req(
+                "/v2/backups/new/partial", method: "POST",
+                body: #"{"name":"B1","homeassistant":true,"addons":[]}"#
+            ))
         XCTAssertEqual(v2CreateBad.status, 400)
-        let v2CreateAllBad = await router.response(to: req(
-            "/v2/backups/new/partial", method: "POST",
-            body: #"{"name":"B1","homeassistant":true,"addons":"ALL"}"#
-        ))
+        let v2CreateAllBad = await router.response(
+            to: req(
+                "/v2/backups/new/partial", method: "POST",
+                body: #"{"name":"B1","homeassistant":true,"addons":"ALL"}"#
+            ))
         XCTAssertEqual(v2CreateAllBad.status, 400)
-        let v1CreateBad = await router.response(to: req(
-            "/backups/new/partial", method: "POST",
-            body: #"{"name":"B1","homeassistant":true,"apps":[]}"#
-        ))
+        let v1CreateBad = await router.response(
+            to: req(
+                "/backups/new/partial", method: "POST",
+                body: #"{"name":"B1","homeassistant":true,"apps":[]}"#
+            ))
         XCTAssertEqual(v1CreateBad.status, 400)
 
         // POST /v2/backups/{slug}/restore/partial accepts "apps": [] and rejects "addons": []
-        let v2RestoreOK = await router.response(to: req(
-            "/v2/backups/\(slug)/restore/partial", method: "POST",
-            body: #"{"homeassistant":true,"apps":[]}"#
-        ))
+        let v2RestoreOK = await router.response(
+            to: req(
+                "/v2/backups/\(slug)/restore/partial", method: "POST",
+                body: #"{"homeassistant":true,"apps":[]}"#
+            ))
         XCTAssertEqual(v2RestoreOK.status, 200)
-        let v2RestoreBad = await router.response(to: req(
-            "/v2/backups/\(slug)/restore/partial", method: "POST",
-            body: #"{"homeassistant":true,"addons":[]}"#
-        ))
+        let v2RestoreBad = await router.response(
+            to: req(
+                "/v2/backups/\(slug)/restore/partial", method: "POST",
+                body: #"{"homeassistant":true,"addons":[]}"#
+            ))
         XCTAssertEqual(v2RestoreBad.status, 400)
-        let v1RestoreBad = await router.response(to: req(
-            "/backups/\(slug)/restore/partial", method: "POST",
-            body: #"{"homeassistant":true,"apps":[]}"#
-        ))
+        let v1RestoreBad = await router.response(
+            to: req(
+                "/backups/\(slug)/restore/partial", method: "POST",
+                body: #"{"homeassistant":true,"apps":[]}"#
+            ))
         XCTAssertEqual(v1RestoreBad.status, 400)
     }
 
@@ -610,27 +637,32 @@ final class SupervisorV2APITests: XCTestCase {
             services: [.init(service: "mqtt", role: .need)],
             discovery: ["mqtt"],
             coreHandler: { request in
-                SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                                       body: Data(#"{"result":"ok","data":{"core_path":"\#(request.target)"}}"#.utf8))
+                SupervisorHTTPResponse(
+                    status: 200, contentType: "application/json",
+                    body: Data(#"{"result":"ok","data":{"core_path":"\#(request.target)"}}"#.utf8))
             },
             servicesHandler: { request in
                 let (_, version) = SupervisorAppGateway.stripVersion(request)
                 let key = version == .v2 ? "app" : "addon"
-                return SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                                              body: Data(#"{"result":"ok","data":{"\#(key)":"core_mosquitto"}}"#.utf8))
+                return SupervisorHTTPResponse(
+                    status: 200, contentType: "application/json",
+                    body: Data(#"{"result":"ok","data":{"\#(key)":"core_mosquitto"}}"#.utf8))
             },
             selfInfoHandler: { request in
                 let version = request.target.hasPrefix("/v2/") ? "v2" : "v1"
-                return SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                                              body: Data(#"{"result":"ok","data":{"version":"\#(version)"}}"#.utf8))
+                return SupervisorHTTPResponse(
+                    status: 200, contentType: "application/json",
+                    body: Data(#"{"result":"ok","data":{"version":"\#(version)"}}"#.utf8))
             },
             selfOptionsHandler: { _ in
-                SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                                       body: Data(#"{"result":"ok","data":{"k":"v"}}"#.utf8))
+                SupervisorHTTPResponse(
+                    status: 200, contentType: "application/json",
+                    body: Data(#"{"result":"ok","data":{"k":"v"}}"#.utf8))
             },
             handler: { request in
-                SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                                       body: Data(#"{"result":"ok","data":{"target":"\#(request.target)"}}"#.utf8))
+                SupervisorHTTPResponse(
+                    status: 200, contentType: "application/json",
+                    body: Data(#"{"result":"ok","data":{"target":"\#(request.target)"}}"#.utf8))
             }
         )
         defer { Task { try? await gateway.stop() } }

@@ -14,8 +14,9 @@ actor SupervisorAppLogs {
     private var stores: [String: SupervisorLog] = [:]
 
     init(directory: URL, maxBytes: UInt64 = 1_048_576, generations: Int = 3) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw Self.posixError() }
         defer { close(fd) }
@@ -29,7 +30,8 @@ actor SupervisorAppLogs {
         guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppRegistryError.invalidRecord }
         let parts = slug.split(separator: ".", omittingEmptySubsequences: false)
         if ["core", "supervisor"].contains(String(parts[0])),
-           parts.count == 1 || (parts.count == 2 && !parts[1].isEmpty && parts[1].allSatisfy(\.isNumber)) {
+            parts.count == 1 || (parts.count == 2 && !parts[1].isEmpty && parts[1].allSatisfy(\.isNumber))
+        {
             throw SupervisorAppLogsError.reservedName
         }
         if let store = stores[slug] { return store }
@@ -46,7 +48,8 @@ actor SupervisorAppLogs {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw posixError() }
         guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
-              info.st_mode & 0o022 == 0 else { throw SupervisorAppRegistryError.invalidDirectory }
+            info.st_mode & 0o022 == 0
+        else { throw SupervisorAppRegistryError.invalidDirectory }
     }
 
     private static func posixError() -> POSIXError {

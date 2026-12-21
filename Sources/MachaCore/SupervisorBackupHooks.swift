@@ -6,7 +6,8 @@ struct SupervisorBackupHookFailure: LocalizedError {
 
     var errorDescription: String? {
         if let operationError, let cleanupError {
-            return "Backup failed: \(operationError.localizedDescription) Core backup cleanup also failed: \(cleanupError.localizedDescription)"
+            return
+                "Backup failed: \(operationError.localizedDescription) Core backup cleanup also failed: \(cleanupError.localizedDescription)"
         }
         if let cleanupError {
             return "Core backup cleanup failed: \(cleanupError.localizedDescription)"
@@ -46,8 +47,9 @@ enum SupervisorBackupHooks {
         // attempt, so it remains a recovery-required failure.
         let cleanup = await Task.detached { try await end() }.result
         if startFailed || cleanup.failure != nil {
-            throw SupervisorBackupHookFailure(operationError: operation.failure,
-                                              cleanupError: cleanup.failure)
+            throw SupervisorBackupHookFailure(
+                operationError: operation.failure,
+                cleanupError: cleanup.failure)
         }
         let value = try operation.get()
         try Task.checkCancellation()
@@ -55,8 +57,8 @@ enum SupervisorBackupHooks {
     }
 }
 
-private extension Result {
-    var failure: Failure? {
+extension Result {
+    fileprivate var failure: Failure? {
         if case .failure(let error) = self { return error }
         return nil
     }

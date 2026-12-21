@@ -55,7 +55,8 @@ enum SupervisorBackupFolder: String, CaseIterable, Codable, Equatable, Hashable,
         }
         var rootInfo = stat()
         guard fstat(root, &rootInfo) == 0, rootInfo.st_uid == getuid(),
-              rootInfo.st_mode & 0o077 == 0 else {
+            rootInfo.st_mode & 0o077 == 0
+        else {
             throw SupervisorBackupStorageError.invalidDirectory
         }
         for component in hostRelativePath {
@@ -67,7 +68,8 @@ enum SupervisorBackupFolder: String, CaseIterable, Codable, Equatable, Hashable,
             openedFDs.append(next)
             var info = stat()
             guard fstat(next, &info) == 0, info.st_uid == getuid(),
-                  info.st_mode & 0o077 == 0, info.st_dev == rootInfo.st_dev else {
+                info.st_mode & 0o077 == 0, info.st_dev == rootInfo.st_dev
+            else {
                 throw SupervisorBackupStorageError.invalidDirectory
             }
             guard fsync(current) == 0 else { throw posixError() }

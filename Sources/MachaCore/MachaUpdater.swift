@@ -87,19 +87,22 @@ public struct MachaSigningIdentity: Equatable, Sendable {
     /// Returns whether a staged update with `self` may replace an installed app with `current`.
     public func matches(_ current: MachaSigningIdentity) -> Bool {
         if let leftTeam = teamIdentifier, !leftTeam.isEmpty,
-           let rightTeam = current.teamIdentifier, !rightTeam.isEmpty {
+            let rightTeam = current.teamIdentifier, !rightTeam.isEmpty
+        {
             return leftTeam == rightTeam
         }
         if let leftCert = leafCertificateSHA256, !leftCert.isEmpty,
-           let rightCert = current.leafCertificateSHA256, !rightCert.isEmpty {
+            let rightCert = current.leafCertificateSHA256, !rightCert.isEmpty
+        {
             return leftCert == rightCert
         }
         // Allow ad-hoc -> ad-hoc (matching signing identifier) and one-way ad-hoc -> signed upgrades,
         // while blocking signed -> ad-hoc downgrades.
         if current.isAdHoc && !current.hasCertificateIdentity {
             guard let stagedID = signingIdentifier, !stagedID.isEmpty,
-                  let currentID = current.signingIdentifier, !currentID.isEmpty,
-                  stagedID == currentID else {
+                let currentID = current.signingIdentifier, !currentID.isEmpty,
+                stagedID == currentID
+            else {
                 return false
             }
             return isAdHoc || hasCertificateIdentity
@@ -202,16 +205,20 @@ private final class FileDownloadDelegate: NSObject, URLSessionDownloadDelegate, 
         pending?.resume(with: result)
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
-                    totalBytesExpectedToWrite: Int64) {
+    func urlSession(
+        _ session: URLSession, downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
         guard totalBytesExpectedToWrite > 0 else { return }
         let fraction = min(max(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite), 0), 1)
         progress(fraction)
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didFinishDownloadingTo location: URL) {
+    func urlSession(
+        _ session: URLSession, downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
         if let http = downloadTask.response as? HTTPURLResponse, http.statusCode != 200 {
             finish(.failure(MachaUpdateError.downloadFailed("HTTP status \(http.statusCode)")))
             return
@@ -276,8 +283,9 @@ public actor MachaUpdater {
         let fm = FileManager.default
         let parentURL = appURL.deletingLastPathComponent()
         guard fm.fileExists(atPath: appURL.path),
-              fm.isWritableFile(atPath: parentURL.path),
-              fm.isWritableFile(atPath: appURL.path) else {
+            fm.isWritableFile(atPath: parentURL.path),
+            fm.isWritableFile(atPath: appURL.path)
+        else {
             throw MachaUpdateError.destinationNotWritable(appURL.path)
         }
         return appURL
@@ -316,8 +324,9 @@ public actor MachaUpdater {
             }
 
             let extractDir = stagingDirectory.appendingPathComponent("extracted", isDirectory: true)
-            try fm.createDirectory(at: extractDir, withIntermediateDirectories: true,
-                                   attributes: [.posixPermissions: 0o700])
+            try fm.createDirectory(
+                at: extractDir, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
             let extractResult = try await SubprocessRunner.run(
                 executable: "/usr/bin/ditto",
                 arguments: ["-x", "-k", archiveURL.path, extractDir.path],
@@ -327,7 +336,8 @@ public actor MachaUpdater {
             )
             guard extractResult.exitCode == 0 else {
                 let detail = extractResult.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-                throw MachaUpdateError.extractionFailed(detail.isEmpty ? "ditto exited with status \(extractResult.exitCode)" : detail)
+                throw MachaUpdateError.extractionFailed(
+                    detail.isEmpty ? "ditto exited with status \(extractResult.exitCode)" : detail)
             }
 
             let stagedAppURL = extractDir.appendingPathComponent(Self.expectedAppName, isDirectory: true)
@@ -353,40 +363,42 @@ public actor MachaUpdater {
     ) throws {
         // Explicit positional arguments avoid shell interpolation of paths.
         let script = """
-        set -eu
-        pid="$1"
-        target="$2"
-        staged="$3"
-        staging="$4"
-        shift 4
+            set -eu
+            pid="$1"
+            target="$2"
+            staged="$3"
+            staging="$4"
+            shift 4
 
-        tries=0
-        while kill -0 "$pid" 2>/dev/null; do
-            tries=$((tries + 1))
-            if [ "$tries" -ge 600 ]; then
+            tries=0
+            while kill -0 "$pid" 2>/dev/null; do
+                tries=$((tries + 1))
+                if [ "$tries" -ge 600 ]; then
+                    exit 1
+                fi
+                sleep 0.1
+            done
+
+            backup="${target}.macha-backup.$$"
+            mv "$target" "$backup"
+            if mv "$staged" "$target"; then
+                rm -rf "$backup" "$staging"
+            else
+                mv "$backup" "$target" || true
                 exit 1
             fi
-            sleep 0.1
-        done
 
-        backup="${target}.macha-backup.$$"
-        mv "$target" "$backup"
-        if mv "$staged" "$target"; then
-            rm -rf "$backup" "$staging"
-        else
-            mv "$backup" "$target" || true
-            exit 1
-        fi
+            if [ "$#" -gt 0 ]; then
+                "$@" >/dev/null 2>&1 &
+            else
+                /usr/bin/open -n "$target" >/dev/null 2>&1 &
+            fi
+            """
 
-        if [ "$#" -gt 0 ]; then
-            "$@" >/dev/null 2>&1 &
-        else
-            /usr/bin/open -n "$target" >/dev/null 2>&1 &
-        fi
-        """
-
-        var arguments = ["-c", script, "--", String(currentPID), staged.targetAppURL.path,
-                         staged.stagedAppURL.path, staged.stagingDirectory.path]
+        var arguments = [
+            "-c", script, "--", String(currentPID), staged.targetAppURL.path,
+            staged.stagedAppURL.path, staged.stagingDirectory.path,
+        ]
         if let relaunchCommand {
             arguments.append(contentsOf: relaunchCommand)
         }
@@ -424,8 +436,9 @@ public actor MachaUpdater {
         }
         let plistURL = appURL.appendingPathComponent("Contents/Info.plist")
         guard fm.fileExists(atPath: plistURL.path),
-              let data = try? Data(contentsOf: plistURL),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            let data = try? Data(contentsOf: plistURL),
+            let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else {
             throw MachaUpdateError.invalidBundle("missing or unreadable Contents/Info.plist")
         }
         let bundleID = plist["CFBundleIdentifier"] as? String
@@ -433,9 +446,10 @@ public actor MachaUpdater {
             throw MachaUpdateError.invalidBundle("unexpected bundle identifier \(bundleID ?? "nil")")
         }
         guard let rawVersion = plist["CFBundleShortVersionString"] as? String,
-              let parsedVersion = MachaVersion(rawVersion),
-              let expected = MachaVersion(expectedVersion),
-              parsedVersion == expected else {
+            let parsedVersion = MachaVersion(rawVersion),
+            let expected = MachaVersion(expectedVersion),
+            parsedVersion == expected
+        else {
             let found = plist["CFBundleShortVersionString"] as? String ?? "nil"
             throw MachaUpdateError.invalidBundle("version \(found) does not match expected \(expectedVersion)")
         }

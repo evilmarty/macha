@@ -71,15 +71,22 @@ struct SupervisorBackupService: Sendable {
         router = SupervisorRouter(
             logs: SupervisorLogEndpoint(log: log), jobs: SupervisorJobEndpoint(jobs: jobs),
             downloads: SupervisorBackupDownloadEndpoint(storage: storage), status: status, apps: apps, ingress: ingress,
-            auth: auth, services: services, discovery: discovery, resolution: resolution, security: security, time: time, host: host, network: network, hardware: hardware, platformPlugins: platformPlugins,
-            coreCheck: SupervisorCoreCheckEndpoint(check: checkCore, report: { message in
-                do { try log.record(message) }
-                catch { UnifiedLogging.supervisor.error("unable to write Core check log") }
-            }),
-            coreRestart: SupervisorCoreRestartEndpoint(checkState: checkCore, restart: restartRunningCore, report: { message in
-                do { try log.record(message) }
-                catch { UnifiedLogging.supervisor.error("unable to write Core restart log") }
-            }),
+            auth: auth, services: services, discovery: discovery, resolution: resolution, security: security,
+            time: time, host: host, network: network, hardware: hardware, platformPlugins: platformPlugins,
+            coreCheck: SupervisorCoreCheckEndpoint(
+                check: checkCore,
+                report: { message in
+                    do { try log.record(message) } catch {
+                        UnifiedLogging.supervisor.error("unable to write Core check log")
+                    }
+                }),
+            coreRestart: SupervisorCoreRestartEndpoint(
+                checkState: checkCore, restart: restartRunningCore,
+                report: { message in
+                    do { try log.record(message) } catch {
+                        UnifiedLogging.supervisor.error("unable to write Core restart log")
+                    }
+                }),
             coreControl: SupervisorCoreControlEndpoint(
                 checkState: checkCore,
                 start: startCore ?? { throw SupervisorCoreControlError.alreadyRunning },
@@ -89,8 +96,9 @@ struct SupervisorBackupService: Sendable {
                 stats: coreStats ?? { .zero },
                 sockets: coreSockets ?? { [] },
                 report: { message in
-                    do { try log.record(message) }
-                    catch { UnifiedLogging.supervisor.error("unable to write Core control log") }
+                    do { try log.record(message) } catch {
+                        UnifiedLogging.supervisor.error("unable to write Core control log")
+                    }
                 }
             ),
             coreLogs: coreLog.map { SupervisorLogEndpoint(log: $0) },

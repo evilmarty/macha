@@ -3,22 +3,27 @@ import Foundation
 struct SupervisorBackupRestoreEndpoint: Sendable {
     let start: @Sendable (String, SupervisorRestoreRequest) async throws -> SupervisorJob
 
-    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async
+        -> SupervisorHTTPResponse
+    {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target), url.query == nil,
-              url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target), url.query == nil,
+            url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid restore request")
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 5, parts[0].isEmpty, parts[1] == "backups",
-              parts[3] == "restore", parts[4] == "partial" || parts[4] == "full" else {
+            parts[3] == "restore", parts[4] == "partial" || parts[4] == "full"
+        else {
             return .error(404, "Backup not found")
         }
         let restoreType: SupervisorBackupType = parts[4] == "full" ? .full : .partial
         let slug = String(parts[2])
         guard slug.utf8.count == 8,
-              slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else {
             return .error(404, "Backup not found")
         }
         let options: SupervisorRestoreRequest
@@ -45,14 +50,14 @@ struct SupervisorBackupRestoreEndpoint: Sendable {
                     return .error(500, "Unable to start restore")
                 }
                 let body = try JSONSerialization.data(withJSONObject: [
-                    "result": "ok", "data": ["job_id": job.hexID]
+                    "result": "ok", "data": ["job_id": job.hexID],
                 ])
                 return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
             }
             switch job.state {
             case .succeeded:
                 let body = try JSONSerialization.data(withJSONObject: [
-                    "result": "ok", "data": ["job_id": job.hexID]
+                    "result": "ok", "data": ["job_id": job.hexID],
                 ])
                 return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
             case .failed:

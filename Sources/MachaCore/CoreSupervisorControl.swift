@@ -31,8 +31,10 @@ enum CoreSupervisorControlError: LocalizedError {
 }
 
 enum CoreSupervisorControl {
-    static func run(socket: URL, request: Data,
-                    timeoutSeconds: Int64 = 90) async throws -> Data {
+    static func run(
+        socket: URL, request: Data,
+        timeoutSeconds: Int64 = 90
+    ) async throws -> Data {
         let command = try CoreControlCommand(request: request)
         guard timeoutSeconds > 0 else { throw CoreSupervisorControlError.invalidRequest }
         try Task.checkCancellation()
@@ -85,8 +87,9 @@ private enum CoreControlCommand: Sendable {
 
     init(request: Data) throws {
         guard request.count <= 64 * 1024,
-              let value = try? JSONSerialization.jsonObject(with: request) as? [String: Any],
-              let operation = value["operation"] as? String else {
+            let value = try? JSONSerialization.jsonObject(with: request) as? [String: Any],
+            let operation = value["operation"] as? String
+        else {
             throw CoreSupervisorControlError.invalidRequest
         }
         switch operation {
@@ -105,7 +108,8 @@ private enum CoreControlCommand: Sendable {
             self = .event(try JSONSerialization.data(withJSONObject: data))
         case "ingress_user" where Set(value.keys) == ["operation", "user_id"]:
             guard let id = value["user_id"] as? String,
-                  !id.isEmpty, id.unicodeScalars.count <= 128 else {
+                !id.isEmpty, id.unicodeScalars.count <= 128
+            else {
                 throw CoreSupervisorControlError.invalidRequest
             }
             self = .ingressUser(id)
@@ -160,8 +164,7 @@ private final class CoreControlOperation: @unchecked Sendable {
     }
 
     fileprivate func connected(_ channel: any Channel) {
-        if finished { channel.close(promise: nil) }
-        else { self.channel = channel }
+        if finished { channel.close(promise: nil) } else { self.channel = channel }
     }
 
     fileprivate func disconnected(_ channel: any Channel) {
@@ -223,7 +226,8 @@ private final class CoreControlOperation: @unchecked Sendable {
                 if self.finished { channel.close(promise: nil) }
             case .failure(let error):
                 if self.command.startup, let io = error as? IOError,
-                   io.errnoCode == ENOENT || io.errnoCode == ECONNREFUSED {
+                    io.errnoCode == ENOENT || io.errnoCode == ECONNREFUSED
+                {
                     self.scheduleReconnect()
                 } else {
                     self.finish(.failure(error))
@@ -234,7 +238,10 @@ private final class CoreControlOperation: @unchecked Sendable {
 
     fileprivate func receive(_ frame: WebSocketFrame, channel: any Channel) {
         guard !finished else { return }
-        guard frame.maskKey == nil else { finish(.failure(CoreSupervisorControlError.invalidResponse)); return }
+        guard frame.maskKey == nil else {
+            finish(.failure(CoreSupervisorControlError.invalidResponse))
+            return
+        }
         switch frame.opcode {
         case .ping:
             sendFrame(frame.unmaskedData, opcode: .pong, channel: channel)
@@ -244,20 +251,21 @@ private final class CoreControlOperation: @unchecked Sendable {
             finish(.failure(CoreSupervisorControlError.disconnected))
         case .text:
             guard fragment == nil, frame.unmaskedData.readableBytes <= maximumMessageBytes else {
-                finish(.failure(CoreSupervisorControlError.invalidResponse)); return
+                finish(.failure(CoreSupervisorControlError.invalidResponse))
+                return
             }
-            if frame.fin { receiveMessage(frame.unmaskedData, channel: channel) }
-            else { fragment = frame.unmaskedData }
+            if frame.fin { receiveMessage(frame.unmaskedData, channel: channel) } else { fragment = frame.unmaskedData }
         case .continuation:
             guard var buffered = fragment,
-                  buffered.readableBytes + frame.unmaskedData.readableBytes <= maximumMessageBytes else {
-                finish(.failure(CoreSupervisorControlError.invalidResponse)); return
+                buffered.readableBytes + frame.unmaskedData.readableBytes <= maximumMessageBytes
+            else {
+                finish(.failure(CoreSupervisorControlError.invalidResponse))
+                return
             }
             var data = frame.unmaskedData
             buffered.writeBuffer(&data)
             fragment = nil
-            if frame.fin { receiveMessage(buffered, channel: channel) }
-            else { fragment = buffered }
+            if frame.fin { receiveMessage(buffered, channel: channel) } else { fragment = buffered }
         default:
             finish(.failure(CoreSupervisorControlError.invalidResponse))
         }
@@ -265,13 +273,15 @@ private final class CoreControlOperation: @unchecked Sendable {
 
     private func receiveMessage(_ buffer: ByteBuffer, channel: any Channel) {
         do {
-            guard let message = try JSONSerialization.jsonObject(with: Data(buffer.readableBytesView)) as? [String: Any] else {
+            guard let message = try JSONSerialization.jsonObject(with: Data(buffer.readableBytesView)) as? [String: Any]
+            else {
                 throw CoreSupervisorControlError.invalidResponse
             }
             if phase == .greeting {
                 guard message["type"] as? String == "auth_ok" else { throw CoreSupervisorControlError.rejected }
                 if let version = message["ha_version"] as? String,
-                   !CoreVersion.isSupported(version) {
+                    !CoreVersion.isSupported(version)
+                {
                     throw CoreSupervisorControlError.unsupportedImage
                 }
                 switch command {
@@ -295,8 +305,9 @@ private final class CoreControlOperation: @unchecked Sendable {
                 return
             }
             guard message["id"] as? Int == commandID,
-                  let success = message["success"] as? NSNumber,
-                  CFGetTypeID(success) == CFBooleanGetTypeID() else {
+                let success = message["success"] as? NSNumber,
+                CFGetTypeID(success) == CFBooleanGetTypeID()
+            else {
                 throw CoreSupervisorControlError.invalidResponse
             }
             guard success.boolValue else { throw CoreSupervisorControlError.rejected }
@@ -308,8 +319,9 @@ private final class CoreControlOperation: @unchecked Sendable {
                 }
                 if state != "RUNNING" {
                     retry = loop.scheduleTask(in: .seconds(1)) {
-                        do { try self.sendCommand("get_config", channel: channel) }
-                        catch { self.finish(.failure(error)) }
+                        do { try self.sendCommand("get_config", channel: channel) } catch {
+                            self.finish(.failure(error))
+                        }
                     }
                 } else if case .waitRunning = command {
                     try succeed()
@@ -326,23 +338,27 @@ private final class CoreControlOperation: @unchecked Sendable {
                     try sendCommand("backup/config/info", channel: channel)
                 } else {
                     retry = loop.scheduleTask(in: .seconds(1)) {
-                        do { try self.sendCommand("backup/agents/info", channel: channel) }
-                        catch { self.finish(.failure(error)) }
+                        do { try self.sendCommand("backup/agents/info", channel: channel) } catch {
+                            self.finish(.failure(error))
+                        }
                     }
                 }
             case .selection, .verification:
                 guard let data = result as? [String: Any], let config = data["config"] as? [String: Any],
-                      let create = config["create_backup"] as? [String: Any],
-                      let selected = create["agent_ids"] as? [String] else {
+                    let create = config["create_backup"] as? [String: Any],
+                    let selected = create["agent_ids"] as? [String]
+                else {
                     throw CoreSupervisorControlError.invalidResponse
                 }
                 if selected == ["hassio.local"] {
                     try succeed()
                 } else if phase == .selection && selected.isEmpty {
                     phase = .update
-                    try sendCommand("backup/config/update", values: [
-                        "create_backup": ["agent_ids": ["hassio.local"]]
-                    ], channel: channel)
+                    try sendCommand(
+                        "backup/config/update",
+                        values: [
+                            "create_backup": ["agent_ids": ["hassio.local"]]
+                        ], channel: channel)
                 } else if phase == .selection {
                     throw CoreSupervisorControlError.existingBackupSelection
                 } else {
@@ -359,8 +375,8 @@ private final class CoreControlOperation: @unchecked Sendable {
                     let user = users.first { $0["id"] as? String == id }
                     let selected: Any
                     if let user {
-                        selected = Dictionary(uniqueKeysWithValues:
-                            ["id", "name", "username", "group_ids", "is_active"].map {
+                        selected = Dictionary(
+                            uniqueKeysWithValues: ["id", "name", "username", "group_ids", "is_active"].map {
                                 ($0, user[$0] ?? NSNull())
                             })
                     } else {
@@ -380,7 +396,7 @@ private final class CoreControlOperation: @unchecked Sendable {
                             "is_owner": user["is_owner"] as? Bool ?? false,
                             "is_active": user["is_active"] as? Bool ?? false,
                             "local_only": user["local_only"] as? Bool ?? false,
-                            "group_ids": groupIDs
+                            "group_ids": groupIDs,
                         ]
                     }
                     try finishJSON(["users": mapped])
@@ -431,7 +447,10 @@ private final class CoreControlOperation: @unchecked Sendable {
         finished = true
         timeout?.cancel()
         retry?.cancel()
-        guard let channel else { promise.completeWith(result); return }
+        guard let channel else {
+            promise.completeWith(result)
+            return
+        }
         channel.close().whenComplete { closeResult in
             switch closeResult {
             case .success:
@@ -440,9 +459,10 @@ private final class CoreControlOperation: @unchecked Sendable {
                 self.promise.completeWith(result)
             case .failure(let error):
                 if case .failure(let original) = result {
-                    self.promise.fail(CoreSupervisorControlError.cleanup(
-                        "\(original.localizedDescription); \(error.localizedDescription)"
-                    ))
+                    self.promise.fail(
+                        CoreSupervisorControlError.cleanup(
+                            "\(original.localizedDescription); \(error.localizedDescription)"
+                        ))
                 } else {
                     self.promise.fail(CoreSupervisorControlError.cleanup(error.localizedDescription))
                 }
@@ -462,8 +482,12 @@ private final class CoreControlHandshake: ChannelInboundHandler, RemovableChanne
         operation.connected(context.channel)
         var headers = HTTPHeaders()
         headers.add(name: "Host", value: "localhost")
-        context.write(wrapOutboundOut(.head(.init(version: .http1_1, method: .GET,
-                                                 uri: "/api/websocket", headers: headers))), promise: nil)
+        context.write(
+            wrapOutboundOut(
+                .head(
+                    .init(
+                        version: .http1_1, method: .GET,
+                        uri: "/api/websocket", headers: headers))), promise: nil)
         context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
         context.fireChannelActive()
     }

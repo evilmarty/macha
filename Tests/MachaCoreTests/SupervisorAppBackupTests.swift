@@ -3,6 +3,7 @@ import ContainerizationEXT4
 import Foundation
 import SystemPackage
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorAppBackupTests: XCTestCase {
@@ -16,8 +17,9 @@ final class SupervisorAppBackupTests: XCTestCase {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("macha-app-backup-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         return dir
     }
@@ -71,15 +73,17 @@ final class SupervisorAppBackupTests: XCTestCase {
         let configDir = root.appendingPathComponent("config", isDirectory: true)
         let stageRoot = root.appendingPathComponent("stage", isDirectory: true)
         for dir in [appsDir, appConfigsDir, configDir, stageRoot] {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: dir, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
         }
 
         let slug = "local_demo"
         let registry = try SupervisorAppRegistry(directory: appsDir)
         let appDataDir = appsDir.appendingPathComponent(slug, isDirectory: true)
-        try FileManager.default.createDirectory(at: appDataDir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: appDataDir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let volumeURL = appDataDir.appendingPathComponent("data.ext4")
         try await populateExt4(at: volumeURL, files: ["state.txt": "original-ext4-state"])
 
@@ -88,8 +92,9 @@ final class SupervisorAppBackupTests: XCTestCase {
         try optionsData.write(to: optionsURL)
 
         let publicConfigDir = appConfigsDir.appendingPathComponent(slug, isDirectory: true)
-        try FileManager.default.createDirectory(at: publicConfigDir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: publicConfigDir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let publicConfigFile = publicConfigDir.appendingPathComponent("settings.yaml")
         try Data("mode: original\n".utf8).write(to: publicConfigFile)
 
@@ -189,8 +194,9 @@ final class SupervisorAppBackupTests: XCTestCase {
         let appConfigsDir = root.appendingPathComponent("app_configs", isDirectory: true)
         let stageRoot = root.appendingPathComponent("stage", isDirectory: true)
         for dir in [configDir, appsDir, appConfigsDir, stageRoot] {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: dir, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
         }
 
         let slug = "core_mosquitto"
@@ -248,10 +254,13 @@ final class SupervisorAppBackupTests: XCTestCase {
         XCTAssertEqual(v1Content?["addons"] as? [String], [slug])
 
         let v1Detail = await listing.response(
-            to: SupervisorHTTPRequest(method: "GET", target: "/backups/\(backupSlug)/info", range: nil, body: Data()), version: .v1
+            to: SupervisorHTTPRequest(method: "GET", target: "/backups/\(backupSlug)/info", range: nil, body: Data()),
+            version: .v1
         )
         XCTAssertEqual(v1Detail.status, 200)
-        let v1DetailData = (try JSONSerialization.jsonObject(with: bodyData(of: v1Detail)) as? [String: Any])?["data"] as? [String: Any]
+        let v1DetailData =
+            (try JSONSerialization.jsonObject(with: bodyData(of: v1Detail)) as? [String: Any])?["data"]
+            as? [String: Any]
         let v1Addons = v1DetailData?["addons"] as? [[String: Any]]
         XCTAssertEqual(v1Addons?.first?["slug"] as? String, slug)
         XCTAssertEqual(v1Addons?.first?["name"] as? String, "Mosquitto broker")
@@ -268,10 +277,13 @@ final class SupervisorAppBackupTests: XCTestCase {
         XCTAssertEqual(v2Content?["apps"] as? [String], [slug])
 
         let v2Detail = await listing.response(
-            to: SupervisorHTTPRequest(method: "GET", target: "/backups/\(backupSlug)/info", range: nil, body: Data()), version: .v2
+            to: SupervisorHTTPRequest(method: "GET", target: "/backups/\(backupSlug)/info", range: nil, body: Data()),
+            version: .v2
         )
         XCTAssertEqual(v2Detail.status, 200)
-        let v2DetailData = (try JSONSerialization.jsonObject(with: bodyData(of: v2Detail)) as? [String: Any])?["data"] as? [String: Any]
+        let v2DetailData =
+            (try JSONSerialization.jsonObject(with: bodyData(of: v2Detail)) as? [String: Any])?["data"]
+            as? [String: Any]
         let v2Apps = v2DetailData?["apps"] as? [[String: Any]]
         XCTAssertEqual(v2Apps?.first?["slug"] as? String, slug)
         XCTAssertEqual(v2DetailData?["repositories"] as? [String], ["https://example.com/custom"])
@@ -330,14 +342,16 @@ final class SupervisorAppBackupTests: XCTestCase {
         try FileManager.default.createDirectory(
             at: fixture.appendingPathComponent(".git", isDirectory: true), withIntermediateDirectories: true
         )
-        try Data("""
-        name: Demo App
-        slug: demo
-        version: "2.0.0"
-        arch:
-          - aarch64
-        image: ghcr.io/example/demo
-        """.utf8).write(to: appSource.appendingPathComponent("config.yaml"))
+        try Data(
+            """
+            name: Demo App
+            slug: demo
+            version: "2.0.0"
+            arch:
+              - aarch64
+            image: ghcr.io/example/demo
+            """.utf8
+        ).write(to: appSource.appendingPathComponent("config.yaml"))
 
         let appsEndpoint = try SupervisorAppsEndpoint(directory: root.appendingPathComponent("catalog")) { args in
             if args.first == "clone", let destination = args.last {
@@ -348,8 +362,9 @@ final class SupervisorAppBackupTests: XCTestCase {
         let appData = try SupervisorAppData(directory: root.appendingPathComponent("data", isDirectory: true))
         let appLogs = try SupervisorAppLogs(directory: root.appendingPathComponent("logs", isDirectory: true))
         let jobsDir = root.appendingPathComponent("jobs", isDirectory: true)
-        try FileManager.default.createDirectory(at: jobsDir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDir)
         let appJobs = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })
 
@@ -382,10 +397,11 @@ final class SupervisorAppBackupTests: XCTestCase {
         try await registry.register(installed)
 
         // Without backup handler registered, backup: true returns 503
-        let unavailable = await appsEndpoint.response(to: SupervisorHTTPRequest(
-            method: "POST", target: "/addons/core_demo/update",
-            range: nil, body: Data(#"{"backup":true}"#.utf8)
-        ))
+        let unavailable = await appsEndpoint.response(
+            to: SupervisorHTTPRequest(
+                method: "POST", target: "/addons/core_demo/update",
+                range: nil, body: Data(#"{"backup":true}"#.utf8)
+            ))
         XCTAssertEqual(unavailable.status, 503)
 
         // Failing backup handler aborts the update
@@ -394,10 +410,11 @@ final class SupervisorAppBackupTests: XCTestCase {
             spy.events.append("backup-fail:\(slug):\(version)")
             throw BackupBoom()
         }
-        let failed = await appsEndpoint.response(to: SupervisorHTTPRequest(
-            method: "POST", target: "/addons/core_demo/update",
-            range: nil, body: Data(#"{"backup":true}"#.utf8)
-        ))
+        let failed = await appsEndpoint.response(
+            to: SupervisorHTTPRequest(
+                method: "POST", target: "/addons/core_demo/update",
+                range: nil, body: Data(#"{"backup":true}"#.utf8)
+            ))
         XCTAssertEqual(failed.status, 500)
         XCTAssertEqual(spy.events, ["backup-fail:core_demo:1.0.0"])
         let afterFail = try await registry.get("core_demo")
@@ -408,10 +425,11 @@ final class SupervisorAppBackupTests: XCTestCase {
         appsEndpoint.setPreUpdateBackup { slug, version in
             spy.events.append("backup-ok:\(slug):\(version)")
         }
-        let succeeded = await appsEndpoint.response(to: SupervisorHTTPRequest(
-            method: "POST", target: "/addons/core_demo/update",
-            range: nil, body: Data(#"{"backup":true}"#.utf8)
-        ))
+        let succeeded = await appsEndpoint.response(
+            to: SupervisorHTTPRequest(
+                method: "POST", target: "/addons/core_demo/update",
+                range: nil, body: Data(#"{"backup":true}"#.utf8)
+            ))
         XCTAssertEqual(succeeded.status, 200)
         XCTAssertEqual(spy.events, ["backup-ok:core_demo:1.0.0", "resolve:ghcr.io/example/demo:2.0.0"])
         let afterSuccess = try await registry.get("core_demo")

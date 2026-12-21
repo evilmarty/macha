@@ -76,12 +76,14 @@ final class SupervisorUploadDirectory: @unchecked Sendable {
             var opened = stat()
             var current = stat()
             guard fstat(file, &opened) == 0,
-                  fstatat(directory, name, &current, AT_SYMLINK_NOFOLLOW) == 0 else {
+                fstatat(directory, name, &current, AT_SYMLINK_NOFOLLOW) == 0
+            else {
                 throw posixError()
             }
             guard opened.st_mode & S_IFMT == S_IFREG, opened.st_uid == getuid(),
-                  opened.st_mode & 0o077 == 0, opened.st_nlink == 1,
-                  opened.st_dev == current.st_dev, opened.st_ino == current.st_ino else {
+                opened.st_mode & 0o077 == 0, opened.st_nlink == 1,
+                opened.st_dev == current.st_dev, opened.st_ino == current.st_ino
+            else {
                 throw SupervisorUploadFileError.invalidFile
             }
             guard unlinkat(directory, name, 0) == 0 else { throw posixError() }
@@ -110,7 +112,8 @@ final class SupervisorUploadFile: @unchecked Sendable {
         var opened = stat()
         var current = stat()
         if fstat(fd, &opened) == 0,
-           fstatat(directory.fd, name, &current, AT_SYMLINK_NOFOLLOW) == 0 {
+            fstatat(directory.fd, name, &current, AT_SYMLINK_NOFOLLOW) == 0
+        {
             if opened.st_dev == current.st_dev && opened.st_ino == current.st_ino {
                 if unlinkat(directory.fd, name, 0) != 0 && errno != ENOENT {
                     UnifiedLogging.supervisor.error("unable to remove staged Supervisor upload")
@@ -146,12 +149,14 @@ final class SupervisorUploadFile: @unchecked Sendable {
         var opened = stat()
         var current = stat()
         guard fstat(fd, &opened) == 0,
-              fstatat(directory.fd, name, &current, AT_SYMLINK_NOFOLLOW) == 0 else {
+            fstatat(directory.fd, name, &current, AT_SYMLINK_NOFOLLOW) == 0
+        else {
             throw SupervisorUploadDirectory.posixError()
         }
         guard opened.st_mode & S_IFMT == S_IFREG, opened.st_uid == getuid(),
-              opened.st_mode & 0o077 == 0, opened.st_nlink == 1, opened.st_size > 0,
-              opened.st_dev == current.st_dev, opened.st_ino == current.st_ino else {
+            opened.st_mode & 0o077 == 0, opened.st_nlink == 1, opened.st_size > 0,
+            opened.st_dev == current.st_dev, opened.st_ino == current.st_ino
+        else {
             throw SupervisorUploadFileError.invalidFile
         }
         guard fcntl(fd, F_FULLFSYNC) == 0 else { throw SupervisorUploadDirectory.posixError() }
@@ -172,7 +177,8 @@ final class SupervisorUploadFile: @unchecked Sendable {
             throw error
         }
         guard opened.st_mode & S_IFMT == S_IFREG, opened.st_uid == getuid(),
-              opened.st_nlink == 1, opened.st_dev == original.st_dev, opened.st_ino == original.st_ino else {
+            opened.st_nlink == 1, opened.st_dev == original.st_dev, opened.st_ino == original.st_ino
+        else {
             close(reader)
             throw SupervisorUploadFileError.invalidFile
         }

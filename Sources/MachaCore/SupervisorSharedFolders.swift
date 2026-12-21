@@ -9,7 +9,8 @@ enum SupervisorSharedFolders {
         defer { close(root) }
         var rootInfo = stat()
         guard fstat(root, &rootInfo) == 0, rootInfo.st_uid == getuid(),
-              rootInfo.st_mode & 0o077 == 0 else {
+            rootInfo.st_mode & 0o077 == 0
+        else {
             throw SupervisorAppRegistryError.invalidDirectory
         }
         if mkdirat(root, "journal", 0o700) != 0 && errno != EEXIST { throw posixError() }
@@ -25,18 +26,23 @@ enum SupervisorSharedFolders {
         return .share(source: source.path, destination: "/var/log/journal", options: ["ro"])
     }
 
-    static func mount(_ mapping: SupervisorAppMapping, in directory: URL, slug: String? = nil,
-                      origins: SharedFolderOrigins = .default) throws -> Mount {
+    static func mount(
+        _ mapping: SupervisorAppMapping, in directory: URL, slug: String? = nil,
+        origins: SharedFolderOrigins = .default
+    ) throws -> Mount {
         guard SupervisorAppMapping.validDestination(mapping.destination) else {
             throw SupervisorAppRegistryError.invalidRecord
         }
         let source = try prepare(mapping.folder, in: directory, slug: slug, origins: origins)
-        return .share(source: source.path, destination: mapping.destination,
-                      options: mapping.readOnly ? ["ro"] : [])
+        return .share(
+            source: source.path, destination: mapping.destination,
+            options: mapping.readOnly ? ["ro"] : [])
     }
 
-    static func prepare(_ folder: SupervisorAppMapping.Folder, in directory: URL, slug: String? = nil,
-                        origins: SharedFolderOrigins = .default) throws -> URL {
+    static func prepare(
+        _ folder: SupervisorAppMapping.Folder, in directory: URL, slug: String? = nil,
+        origins: SharedFolderOrigins = .default
+    ) throws -> URL {
         guard folder != .data else { throw SupervisorAppRuntimeError.unavailable }
         if let configured = sharedFolder(for: folder), let custom = origins.customURL(for: configured) {
             let validated = try MachaPreferences.validateSharedFolderOrigin(custom, for: configured)
@@ -65,7 +71,8 @@ enum SupervisorSharedFolders {
         defer { close(root) }
         var rootInfo = stat()
         guard fstat(root, &rootInfo) == 0, rootInfo.st_uid == getuid(),
-              rootInfo.st_mode & 0o077 == 0 else {
+            rootInfo.st_mode & 0o077 == 0
+        else {
             throw SupervisorAppRegistryError.invalidDirectory
         }
         if folder == .config || folder == .homeAssistantConfig {
@@ -81,7 +88,8 @@ enum SupervisorSharedFolders {
             for fd in [backups, local] {
                 var info = stat()
                 guard fstat(fd, &info) == 0, info.st_uid == getuid(),
-                      info.st_mode & 0o077 == 0 else {
+                    info.st_mode & 0o077 == 0
+                else {
                     throw SupervisorAppRegistryError.invalidDirectory
                 }
             }
@@ -93,7 +101,8 @@ enum SupervisorSharedFolders {
             defer { close(ssl) }
             var sslInfo = stat()
             guard fstat(ssl, &sslInfo) == 0, sslInfo.st_uid == getuid(),
-                  sslInfo.st_mode & 0o077 == 0 else {
+                sslInfo.st_mode & 0o077 == 0
+            else {
                 throw SupervisorAppRegistryError.invalidDirectory
             }
             return directory.appendingPathComponent("ssl", isDirectory: true)
@@ -118,8 +127,8 @@ enum SupervisorSharedFolders {
             guard fsync(addonsFD) == 0, fsync(root) == 0 else { throw posixError() }
             return directory.appendingPathComponent("addons/local", isDirectory: true)
         }
-        let publicConfig = folder == .allAppConfigs || folder == .allAddonConfigs ||
-            folder == .appConfig || folder == .addonConfig
+        let publicConfig =
+            folder == .allAppConfigs || folder == .allAddonConfigs || folder == .appConfig || folder == .addonConfig
         let name = publicConfig ? "app_configs" : folder.rawValue
         if mkdirat(root, name, 0o700) != 0 && errno != EEXIST { throw posixError() }
         let fd = openat(root, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -142,7 +151,8 @@ enum SupervisorSharedFolders {
                 throw SupervisorAppRegistryError.invalidDirectory
             }
             guard fsync(fd) == 0, fsync(root) == 0 else { throw posixError() }
-            return directory.appendingPathComponent(name, isDirectory: true).appendingPathComponent(slug, isDirectory: true)
+            return directory.appendingPathComponent(name, isDirectory: true).appendingPathComponent(
+                slug, isDirectory: true)
         }
         guard fsync(root) == 0 else { throw posixError() }
         return directory.appendingPathComponent(name, isDirectory: true)

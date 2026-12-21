@@ -1,5 +1,5 @@
-import AppKit
 import AVFoundation
+import AppKit
 import Foundation
 
 enum MicrophonePermissionStatus: Equatable, Sendable {

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
@@ -28,11 +29,12 @@ final class SupervisorBackupStorageTests: XCTestCase {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try SupervisorBackupStorage(directory: directory)
-        let document = Data("""
-        {"slug":"4321abcd","name":"fixture","date":"2026-01-01T00:00:00+00:00",
-         "type":"partial","compressed":true,"protected":false,"folders":["ssl"],
-         "homeassistant":{"version":"2026.12.2","exclude_database":false}}
-        """.utf8)
+        let document = Data(
+            """
+            {"slug":"4321abcd","name":"fixture","date":"2026-01-01T00:00:00+00:00",
+             "type":"partial","compressed":true,"protected":false,"folders":["ssl"],
+             "homeassistant":{"version":"2026.12.2","exclude_database":false}}
+            """.utf8)
         let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: document)
         for location in [SupervisorBackupLocation.local, .cloud] {
             let job = UUID()
@@ -42,9 +44,11 @@ final class SupervisorBackupStorageTests: XCTestCase {
             try Data("fixture".utf8).write(to: archive)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
             let seal = try SupervisorRestorePipeline.seal(output, maximumBytes: 1000)
-            let inspection = SupervisorBackupMetadataInspector.Result(metadata: metadata, document: document, seal: seal)
-            try await store.publishInspected(job: job, provisional: "4321abcd", location: location,
-                                             inspection: inspection, maxArchiveBytes: 1000)
+            let inspection = SupervisorBackupMetadataInspector.Result(
+                metadata: metadata, document: document, seal: seal)
+            try await store.publishInspected(
+                job: job, provisional: "4321abcd", location: location,
+                inspection: inspection, maxArchiveBytes: 1000)
         }
         try await store.expireCloudBackups(olderThan: Date.distantPast)
         let recent = try await store.slugs(location: .cloud)
@@ -82,38 +86,44 @@ final class SupervisorBackupStorageTests: XCTestCase {
         let archive = output.appendingPathComponent("archive.tar")
         try Data("fixture".utf8).write(to: archive)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
-        let document = Data("""
-        {"slug":"4321abcd","name":"fixture","date":"2026-01-01T00:00:00+00:00",
-         "type":"partial","compressed":true,"protected":false,"folders":["ssl"],
-         "homeassistant":{"version":"2026.12.2","exclude_database":false}}
-        """.utf8)
+        let document = Data(
+            """
+            {"slug":"4321abcd","name":"fixture","date":"2026-01-01T00:00:00+00:00",
+             "type":"partial","compressed":true,"protected":false,"folders":["ssl"],
+             "homeassistant":{"version":"2026.12.2","exclude_database":false}}
+            """.utf8)
         let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: document)
         let seal = try SupervisorRestorePipeline.seal(output, maximumBytes: 1000)
         let inspection = SupervisorBackupMetadataInspector.Result(metadata: metadata, document: document, seal: seal)
         try Data("altered".utf8).write(to: archive)
         do {
-            try await store.publishInspected(job: job, provisional: "abcd1234", location: .cloud,
-                                             inspection: inspection, maxArchiveBytes: 1000)
+            try await store.publishInspected(
+                job: job, provisional: "abcd1234", location: .cloud,
+                inspection: inspection, maxArchiveBytes: 1000)
             XCTFail("Published an altered archive")
         } catch SupervisorRestorePipeline.Error.changedArchive {}
         try Data("fixture".utf8).write(to: archive)
         let newSeal = try SupervisorRestorePipeline.seal(output, maximumBytes: 1000)
         let valid = SupervisorBackupMetadataInspector.Result(metadata: metadata, document: document, seal: newSeal)
-        try await store.publishInspected(job: job, provisional: "abcd1234", location: .cloud,
-                                         inspection: valid, maxArchiveBytes: 1000)
+        try await store.publishInspected(
+            job: job, provisional: "abcd1234", location: .cloud,
+            inspection: valid, maxArchiveBytes: 1000)
         let stored = try await store.metadata(slug: "4321abcd", location: .cloud)
         XCTAssertEqual(stored.document, document)
         XCTAssertEqual(stored.size, 7)
         let restoreJob = UUID()
         let restore = try await store.createWorkspace(job: restoreJob, slug: "4321abcd", location: .cloud)
         do {
-            try await store.stageStoredArchive(job: restoreJob, slug: "4321abcd",
-                                               location: .cloud, maxArchiveBytes: 6)
+            try await store.stageStoredArchive(
+                job: restoreJob, slug: "4321abcd",
+                location: .cloud, maxArchiveBytes: 6)
             XCTFail("Staged an archive over the limit")
         } catch SupervisorBackupStorageError.invalidArchive {}
-        XCTAssertFalse(FileManager.default.fileExists(atPath: restore.appendingPathComponent("output/archive.tar").path))
-        try await store.stageStoredArchive(job: restoreJob, slug: "4321abcd",
-                                           location: .cloud, maxArchiveBytes: 7)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: restore.appendingPathComponent("output/archive.tar").path))
+        try await store.stageStoredArchive(
+            job: restoreJob, slug: "4321abcd",
+            location: .cloud, maxArchiveBytes: 7)
         XCTAssertEqual(try Data(contentsOf: restore.appendingPathComponent("output/archive.tar")), Data("fixture".utf8))
     }
 
@@ -133,12 +143,14 @@ final class SupervisorBackupStorageTests: XCTestCase {
         let job = UUID()
         let workspace = try await store.createWorkspace(job: job, slug: "abcd1234", location: .cloud)
         do {
-            try await store.stageUpload(job: job, slug: "abcd1234", location: .local,
-                                        upload: upload, maxArchiveBytes: 200_000)
+            try await store.stageUpload(
+                job: job, slug: "abcd1234", location: .local,
+                upload: upload, maxArchiveBytes: 200_000)
             XCTFail("Accepted the wrong location")
         } catch SupervisorBackupStorageError.invalidManifest {}
-        try await store.stageUpload(job: job, slug: "abcd1234", location: .cloud,
-                                    upload: upload, maxArchiveBytes: 200_000)
+        try await store.stageUpload(
+            job: job, slug: "abcd1234", location: .cloud,
+            upload: upload, maxArchiveBytes: 200_000)
         XCTAssertEqual(try Data(contentsOf: workspace.appendingPathComponent("output/archive.tar")), contents)
         let slugs = try await store.slugs(location: .cloud)
         XCTAssertTrue(slugs.isEmpty)
@@ -182,12 +194,14 @@ final class SupervisorBackupStorageTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let storage = try SupervisorBackupStorage(directory: directory)
         func inspection(_ output: URL, name: String, protected: Bool) throws
-            -> SupervisorBackupMetadataInspector.Result {
-            let document = Data("""
-            {"slug":"4321abcd","name":"\(name)","date":"2026-01-01T00:00:00+00:00",
-             "type":"partial","compressed":true,"protected":\(protected),"folders":["ssl"],
-             "homeassistant":{"version":"2026.12.2","exclude_database":false}}
-            """.utf8)
+            -> SupervisorBackupMetadataInspector.Result
+        {
+            let document = Data(
+                """
+                {"slug":"4321abcd","name":"\(name)","date":"2026-01-01T00:00:00+00:00",
+                 "type":"partial","compressed":true,"protected":\(protected),"folders":["ssl"],
+                 "homeassistant":{"version":"2026.12.2","exclude_database":false}}
+                """.utf8)
             return try SupervisorBackupMetadataInspector.Result(
                 metadata: JSONDecoder().decode(SupervisorBackupMetadata.self, from: document),
                 document: document, seal: SupervisorRestorePipeline.seal(output, maximumBytes: 1000)
@@ -195,8 +209,9 @@ final class SupervisorBackupStorageTests: XCTestCase {
         }
         func stage() async throws -> (UUID, URL) {
             let job = UUID()
-            let workspace = try await storage.createWorkspace(job: job, slug: "abcd1234",
-                                                              location: .cloud)
+            let workspace = try await storage.createWorkspace(
+                job: job, slug: "abcd1234",
+                location: .cloud)
             let output = workspace.appendingPathComponent("output")
             let archive = output.appendingPathComponent("archive.tar")
             try Data("fixture".utf8).write(to: archive)
@@ -209,22 +224,26 @@ final class SupervisorBackupStorageTests: XCTestCase {
         let localArchive = localOutput.appendingPathComponent("archive.tar")
         try Data("fixture".utf8).write(to: localArchive)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: localArchive.path)
-        try await storage.publishInspected(job: localJob, provisional: "abcd1234", location: .local,
-                                           inspection: inspection(localOutput, name: "original", protected: true),
-                                           maxArchiveBytes: 1000)
+        try await storage.publishInspected(
+            job: localJob, provisional: "abcd1234", location: .local,
+            inspection: inspection(localOutput, name: "original", protected: true),
+            maxArchiveBytes: 1000)
         let (conflictJob, conflictOutput) = try await stage()
         do {
-            try await storage.publishInspected(job: conflictJob, provisional: "abcd1234", location: .cloud,
-                                               inspection: inspection(conflictOutput, name: "different",
-                                                                      protected: false),
-                                               maxArchiveBytes: 1000)
+            try await storage.publishInspected(
+                job: conflictJob, provisional: "abcd1234", location: .cloud,
+                inspection: inspection(
+                    conflictOutput, name: "different",
+                    protected: false),
+                maxArchiveBytes: 1000)
             XCTFail("Published conflicting metadata")
         } catch SupervisorBackupStorageError.invalidArchive {}
         try await storage.discardWorkspace(job: conflictJob)
         let (matchingJob, matchingOutput) = try await stage()
-        try await storage.publishInspected(job: matchingJob, provisional: "abcd1234", location: .cloud,
-                                           inspection: inspection(matchingOutput, name: "original", protected: false),
-                                           maxArchiveBytes: 1000)
+        try await storage.publishInspected(
+            job: matchingJob, provisional: "abcd1234", location: .cloud,
+            inspection: inspection(matchingOutput, name: "original", protected: false),
+            maxArchiveBytes: 1000)
         let snapshot = try await storage.metadataSnapshot(slug: "4321abcd")
         XCTAssertEqual(snapshot.count, 2)
     }
@@ -374,10 +393,12 @@ final class SupervisorBackupStorageTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let backupDirectory = directory.appendingPathComponent("backups", isDirectory: true)
         let appsDirectory = directory.appendingPathComponent("apps", isDirectory: true)
-        try FileManager.default.createDirectory(at: backupDirectory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: appsDirectory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: backupDirectory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: appsDirectory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
 
         let apps = try SupervisorAppsEndpoint(directory: appsDirectory)
         do {
@@ -397,8 +418,9 @@ final class SupervisorBackupStorageTests: XCTestCase {
 
     private func makeDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: url, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return url
     }
 }

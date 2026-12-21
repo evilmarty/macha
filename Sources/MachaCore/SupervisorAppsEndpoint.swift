@@ -1,8 +1,8 @@
-import CryptoKit
 import CoreFoundation
+import CryptoKit
 import Foundation
-import os
 import Yams
+import os
 
 enum SupervisorAppsError: LocalizedError {
     case invalidRepository
@@ -43,7 +43,7 @@ actor SupervisorAppsEndpoint {
                     "update_available": updateAvailable,
                     "state": state,
                     "repository": repository,
-                    "icon": icon
+                    "icon": icon,
                 ]
             }
         }
@@ -118,7 +118,7 @@ actor SupervisorAppsEndpoint {
                 "update_available": false,
                 "url": config["url"] ?? NSNull(),
                 "version": NSNull(),
-                "version_latest": version ?? ""
+                "version_latest": version ?? "",
             ]
         }
 
@@ -172,10 +172,11 @@ actor SupervisorAppsEndpoint {
             value["ingress"] = ingress
             value["detached"] = false
             value["hassio_role"] = hassioRole
-            value["long_description"] = file("README.md").flatMap {
-                (try? SupervisorAppsEndpoint.readFile($0, limit: 1_048_576))
-                    .flatMap { String(data: $0, encoding: .utf8) }
-            } ?? NSNull()
+            value["long_description"] =
+                file("README.md").flatMap {
+                    (try? SupervisorAppsEndpoint.readFile($0, limit: 1_048_576))
+                        .flatMap { String(data: $0, encoding: .utf8) }
+                } ?? NSNull()
             value["rating"] = SupervisorAppsEndpoint.securityRating(
                 apparmor: apparmor,
                 ingress: ingress,
@@ -219,30 +220,33 @@ actor SupervisorAppsEndpoint {
         var translations: [String: Any] {
             let folder = root.appendingPathComponent("translations", isDirectory: true)
             guard let values = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
-                  values.isDirectory == true, values.isSymbolicLink != true,
-                  let entries = try? FileManager.default.contentsOfDirectory(
-                      at: folder,
-                      includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
-                      options: [.skipsHiddenFiles]
-                  ) else {
+                values.isDirectory == true, values.isSymbolicLink != true,
+                let entries = try? FileManager.default.contentsOfDirectory(
+                    at: folder,
+                    includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+                    options: [.skipsHiddenFiles]
+                )
+            else {
                 return [:]
             }
             var result: [String: Any] = [:]
             for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 let ext = entry.pathExtension.lowercased()
                 guard ["yaml", "yml", "json"].contains(ext),
-                      let itemValues = try? entry.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                      itemValues.isRegularFile == true, itemValues.isSymbolicLink != true else {
+                    let itemValues = try? entry.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                    itemValues.isRegularFile == true, itemValues.isSymbolicLink != true
+                else {
                     continue
                 }
                 let language = entry.deletingPathExtension().lastPathComponent
                 guard !language.isEmpty, language.utf8.count <= 32,
-                      language.utf8.allSatisfy({
-                          (48...57).contains($0) || (65...90).contains($0) ||
-                              (97...122).contains($0) || $0 == 95 || $0 == 45
-                      }),
-                      let mapping = try? SupervisorAppsEndpoint.readMapping(entry),
-                      JSONSerialization.isValidJSONObject(mapping) else {
+                    language.utf8.allSatisfy({
+                        (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 95
+                            || $0 == 45
+                    }),
+                    let mapping = try? SupervisorAppsEndpoint.readMapping(entry),
+                    JSONSerialization.isValidJSONObject(mapping)
+                else {
                     continue
                 }
                 result[language] = mapping
@@ -253,7 +257,8 @@ actor SupervisorAppsEndpoint {
         func file(_ name: String) -> URL? {
             let url = root.appendingPathComponent(name)
             guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                  values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+                values.isRegularFile == true, values.isSymbolicLink != true
+            else { return nil }
             return url
         }
     }
@@ -321,9 +326,10 @@ actor SupervisorAppsEndpoint {
         var descriptors: [SupervisorAppBackup.Descriptor] = []
         for record in selected {
             let name = (catalogBySlug[record.slug]?.config["name"] as? String) ?? record.slug
-            descriptors.append(try SupervisorAppBackup.Descriptor.from(
-                record: record, name: name, appsDirectory: appsDir, appConfigsDirectory: appConfigsDir
-            ))
+            descriptors.append(
+                try SupervisorAppBackup.Descriptor.from(
+                    record: record, name: name, appsDirectory: appsDir, appConfigsDirectory: appConfigsDir
+                ))
         }
         let customRepos = (try? repositories().filter { $0.slug != Self.officialRepository.slug }.map(\.source)) ?? []
         return BackupSnapshot(descriptors: descriptors, repositories: customRepos)
@@ -334,7 +340,8 @@ actor SupervisorAppsEndpoint {
         var stopped: [String] = []
         for slug in slugs {
             guard let record = try await runtime.registry.get(slug),
-                  record.state == .running || record.state == .starting else { continue }
+                record.state == .running || record.state == .starting
+            else { continue }
             try await runtime.stop(slug)
             stopped.append(slug)
         }
@@ -347,35 +354,42 @@ actor SupervisorAppsEndpoint {
             do {
                 try await runtime.start(slug)
             } catch {
-                UnifiedLogging.supervisor.error("unable to restart app \(slug, privacy: .public) after backup/restore: \(error.localizedDescription, privacy: .public)")
+                UnifiedLogging.supervisor.error(
+                    "unable to restart app \(slug, privacy: .public) after backup/restore: \(error.localizedDescription, privacy: .public)"
+                )
             }
         }
     }
 
-    init(directory: URL,
-         bootID: String = SupervisorHostEndpoint.currentBootID(),
-         runGit: @escaping @Sendable ([String]) async throws -> Void = SupervisorAppsEndpoint.runGit) throws {
+    init(
+        directory: URL,
+        bootID: String = SupervisorHostEndpoint.currentBootID(),
+        runGit: @escaping @Sendable ([String]) async throws -> Void = SupervisorAppsEndpoint.runGit
+    ) throws {
         self.directory = directory
         self.bootID = bootID
         self.runGit = runGit
         stateFile = directory.appendingPathComponent("repositories.plist")
         repositoryDirectory = directory.appendingPathComponent("repositories", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         try FileManager.default.createDirectory(
             at: repositoryDirectory,
             withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
     }
 
-    func attach(runtime: SupervisorAppRuntime, jobs: SupervisorAppJobs, logs: SupervisorAppLogs,
-                ingress: SupervisorIngress? = nil,
-                sharedDirectory: URL? = nil,
-                isPwnedEnabled: (@Sendable () async -> Bool)? = nil,
-                pendingRestartAppSlugs: (@Sendable () async -> Set<String>)? = nil,
-                pwnedLookup: @escaping SupervisorPwnedCheck.RangeLookup = SupervisorPwnedCheck.fetchHIBPRange,
-                notifyPanel: (@Sendable (String, Bool) async throws -> Void)? = nil,
-                report: @escaping @Sendable (String) -> Void = { _ in }) {
+    func attach(
+        runtime: SupervisorAppRuntime, jobs: SupervisorAppJobs, logs: SupervisorAppLogs,
+        ingress: SupervisorIngress? = nil,
+        sharedDirectory: URL? = nil,
+        isPwnedEnabled: (@Sendable () async -> Bool)? = nil,
+        pendingRestartAppSlugs: (@Sendable () async -> Set<String>)? = nil,
+        pwnedLookup: @escaping SupervisorPwnedCheck.RangeLookup = SupervisorPwnedCheck.fetchHIBPRange,
+        notifyPanel: (@Sendable (String, Bool) async throws -> Void)? = nil,
+        report: @escaping @Sendable (String) -> Void = { _ in }
+    ) {
         self.runtime = runtime
         self.appJobs = jobs
         self.appLogs = logs
@@ -406,19 +420,22 @@ actor SupervisorAppsEndpoint {
         try await appJobs?.retryNotifications()
     }
 
-    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async
+        -> SupervisorHTTPResponse
+    {
         guard let url = URLComponents(string: request.target), url.scheme == nil, url.host == nil,
-              url.percentEncodedPath == url.path else {
+            url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid app request")
         }
         let prefix = version == .v2 ? "apps" : "addons"
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        let isDirectAppLog = (parts.count == 3 || parts.count == 4) &&
-            parts[0] == prefix && parts[2] == "logs" &&
-            (parts.count == 3 || ["latest", "follow"].contains(parts[3]))
-        let isBootAppLog = (parts.count == 5 || parts.count == 6) &&
-            parts[0] == prefix && parts[2] == "logs" && parts[3] == "boots" &&
-            (parts.count == 5 || ["latest", "follow"].contains(parts[5]))
+        let isDirectAppLog =
+            (parts.count == 3 || parts.count == 4) && parts[0] == prefix && parts[2] == "logs"
+            && (parts.count == 3 || ["latest", "follow"].contains(parts[3]))
+        let isBootAppLog =
+            (parts.count == 5 || parts.count == 6) && parts[0] == prefix && parts[2] == "logs" && parts[3] == "boots"
+            && (parts.count == 5 || ["latest", "follow"].contains(parts[5]))
         let isAppLog = isDirectAppLog || isBootAppLog
         guard url.query == nil || isAppLog else { return .error(400, "Invalid app request") }
         do {
@@ -478,19 +495,23 @@ actor SupervisorAppsEndpoint {
                 let stats = try await runtime.stats(parts[1])
                 return try json(["result": "ok", "data": stats.json(version: version)])
             }
-            let allowedAppActions = version == .v2
+            let allowedAppActions =
+                version == .v2
                 ? ["rebuild", "uninstall", "start", "stop", "restart", "options"]
                 : ["install", "update", "rebuild", "uninstall", "start", "stop", "restart", "options"]
             if request.method == "POST", parts.count == 3, parts[0] == prefix,
-               allowedAppActions.contains(parts[2]) {
+                allowedAppActions.contains(parts[2])
+            {
                 return await operation(parts[2], slug: parts[1], request: request)
             }
             if request.method == "POST", parts.count == 4, parts[0] == "store", parts[1] == prefix,
-               ["install", "update"].contains(parts[3]) {
+                ["install", "update"].contains(parts[3])
+            {
                 return await operation(parts[3], slug: parts[2], request: request)
             }
             if request.method == "POST", parts.count == 5, parts[0] == "store", parts[1] == prefix,
-               ["install", "update"].contains(parts[3]) {
+                ["install", "update"].contains(parts[3])
+            {
                 return await operation(parts[3], slug: parts[2], requestedVersion: parts[4], request: request)
             }
             if parts == [prefix] {
@@ -507,13 +528,16 @@ actor SupervisorAppsEndpoint {
                 return try json(["result": "ok", "data": [prefix: models]])
             }
             if isAppLog {
-                let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
+                let emptyObject =
+                    (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
                 guard request.method == "GET", request.upload == nil,
-                      request.body.isEmpty || emptyObject else {
+                    request.body.isEmpty || emptyObject
+                else {
                     return .error(400, "Invalid app log request")
                 }
                 guard SupervisorAppRecord.validSlug(parts[1]), let runtime, let appLogs,
-                      try await runtime.registry.get(parts[1]) != nil else {
+                    try await runtime.registry.get(parts[1]) != nil
+                else {
                     return .error(404, "App not found")
                 }
                 let store = try await appLogs.store(for: parts[1])
@@ -531,7 +555,8 @@ actor SupervisorAppsEndpoint {
                 )
             }
             if parts.count == 3, parts[0] == prefix,
-               ["info", "icon", "logo", "documentation", "changelog"].contains(parts[2]) {
+                ["info", "icon", "logo", "documentation", "changelog"].contains(parts[2])
+            {
                 guard request.method == "GET" else { return .error(405, "Method not allowed") }
                 guard validRead(request) else { return .error(400, "Invalid app request") }
                 let slug = parts[1]
@@ -559,12 +584,15 @@ actor SupervisorAppsEndpoint {
                 guard validRead(request) else { return .error(400, "Invalid app request") }
                 let apps = try await loadApps()
                 let records = try await runtime?.registry.all() ?? []
-                return try json(["result": "ok", "data": [
-                    prefix: apps.map { app in
-                        Self.storeModel(app, record: records.first { $0.slug == app.slug }, version: version)
-                    },
-                    "repositories": try repositories().map(\.json)
-                ]])
+                return try json([
+                    "result": "ok",
+                    "data": [
+                        prefix: apps.map { app in
+                            Self.storeModel(app, record: records.first { $0.slug == app.slug }, version: version)
+                        },
+                        "repositories": try repositories().map(\.json),
+                    ],
+                ])
             }
             if parts == ["store", "reload"] {
                 guard request.method == "POST" else { return .error(405, "Method not allowed") }
@@ -578,9 +606,14 @@ actor SupervisorAppsEndpoint {
                 guard validRead(request) else { return .error(400, "Invalid app request") }
                 let apps = try await loadApps()
                 let records = try await runtime?.registry.all() ?? []
-                return try json(["result": "ok", "data": [prefix: apps.map { app in
-                    Self.storeModel(app, record: records.first { $0.slug == app.slug }, version: version)
-                }]])
+                return try json([
+                    "result": "ok",
+                    "data": [
+                        prefix: apps.map { app in
+                            Self.storeModel(app, record: records.first { $0.slug == app.slug }, version: version)
+                        }
+                    ],
+                ])
             }
             if parts.count >= 3, parts[1] == prefix {
                 guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -589,9 +622,10 @@ actor SupervisorAppsEndpoint {
                 guard let app = apps.first(where: { $0.slug == parts[2] }) else {
                     return .error(404, "App not found")
                 }
-                if parts.count == 3 ||
-                    (parts.count == 4 &&
-                     !["availability", "changelog", "documentation", "icon", "logo"].contains(parts[3])) {
+                if parts.count == 3
+                    || (parts.count == 4
+                        && !["availability", "changelog", "documentation", "icon", "logo"].contains(parts[3]))
+                {
                     let record = try await runtime?.registry.get(app.slug)
                     var details = app.details
                     for (key, value) in Self.storeModel(app, record: record, version: version) { details[key] = value }
@@ -623,7 +657,8 @@ actor SupervisorAppsEndpoint {
                     return try json(["result": "ok", "data": try repositories().map(\.json)])
                 case "POST":
                     guard validPost(request),
-                          let value = try? JSONDecoder().decode(AddRepository.self, from: request.body) else {
+                        let value = try? JSONDecoder().decode(AddRepository.self, from: request.body)
+                    else {
                         return .error(400, "Invalid repository request")
                     }
                     _ = try await addRepository(value.repository)
@@ -677,7 +712,8 @@ actor SupervisorAppsEndpoint {
             }
             return .error(500, error.localizedDescription)
         } catch {
-            UnifiedLogging.supervisor.error("unable to read app repository data: \(error.localizedDescription, privacy: .public)")
+            UnifiedLogging.supervisor.error(
+                "unable to read app repository data: \(error.localizedDescription, privacy: .public)")
             return .error(500, "Unable to read app repository data")
         }
     }
@@ -685,7 +721,6 @@ actor SupervisorAppsEndpoint {
     private struct AddRepository: Decodable {
         let repository: String
     }
-
 
     func supervisorSummary() async throws -> Summary {
         let repos = try repositories().map { Summary.Repository(name: $0.name, slug: $0.slug) }
@@ -744,7 +779,6 @@ actor SupervisorAppsEndpoint {
         }
     }
 
-
     func installedApps() async -> [InstalledApp] {
         guard let runtime else { return [] }
         do {
@@ -762,13 +796,15 @@ actor SupervisorAppsEndpoint {
         return try SupervisorAppDefinition(slug: app.slug, configuration: app.config, sourceDirectory: app.root)
     }
 
-    func selfInfo(for record: SupervisorAppRecord, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
+    func selfInfo(for record: SupervisorAppRecord, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse
+    {
         do {
             let app = try await loadApps().first(where: { $0.slug == record.slug })
             let details = try await installedDetails(record, app: app, version: version)
             return try json(["result": "ok", "data": details])
         } catch {
-            UnifiedLogging.supervisor.error("unable to load app information: \(error.localizedDescription, privacy: .public)")
+            UnifiedLogging.supervisor.error(
+                "unable to load app information: \(error.localizedDescription, privacy: .public)")
             return .error(500, "Unable to load app information")
         }
     }

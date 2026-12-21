@@ -1,9 +1,11 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class BackupGzipReaderTests: XCTestCase {
-    private let fixture = "H4sIAAAAAAAA/+3UQQ6CMBCFYdaeghMgRcrC2zSCgiltQjHGGO9uZScxYSEUE/9vM929SV6mperVNlpW6hV5PkxvPD+8i0LuolguvNfg4nrV+cgQWT+ofPV/sObYnC6d6htrkptq9awZk/0L+d6/yPJURnGQTv68/7rS2u7jq+10uVl7GQRX27ZSzjX+CkyfnJ0182dM///Z6P6FFBn3H8L9sfYGAAAAAAAAAAAAAADgW0+Kv3tJACgAAA=="
+    private let fixture =
+        "H4sIAAAAAAAA/+3UQQ6CMBCFYdaeghMgRcrC2zSCgiltQjHGGO9uZScxYSEUE/9vM929SV6mperVNlpW6hV5PkxvPD+8i0LuolguvNfg4nrV+cgQWT+ofPV/sObYnC6d6htrkptq9awZk/0L+d6/yPJURnGQTv68/7rS2u7jq+10uVl7GQRX27ZSzjX+CkyfnJ0182dM///Z6P6FFBn3H8L9sfYGAAAAAAAAAAAAAADgW0+Kv3tJACgAAA=="
 
     private func expand(_ data: Data, limit: Int64) throws -> Data {
         var position = 0

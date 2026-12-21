@@ -1,13 +1,15 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
 final class SupervisorBackupListingEndpointTests: XCTestCase {
     func testListsAndDescribesActualBackupLocations() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let storage = try SupervisorBackupStorage(directory: directory)
         try await publish(storage: storage, location: .local, protected: false)
@@ -56,11 +58,12 @@ final class SupervisorBackupListingEndpointTests: XCTestCase {
 
     func testCloudOnlyBackupExcludedFromListingButAccessibleViaInfo() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let storage = try SupervisorBackupStorage(directory: directory)
-        let payload = Data(repeating: 0x41, count: 1_572_864) // 1.5 MiB
+        let payload = Data(repeating: 0x41, count: 1_572_864)  // 1.5 MiB
         try await publish(storage: storage, slug: "1111aaaa", location: .cloud, protected: true, payload: payload)
         let endpoint = SupervisorBackupListingEndpoint(storage: storage)
 
@@ -82,8 +85,9 @@ final class SupervisorBackupListingEndpointTests: XCTestCase {
 
     func testConflictingLocationDoesNotAffectExistingListing() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let storage = try SupervisorBackupStorage(directory: directory)
         try await publish(storage: storage, location: .local, protected: false)
@@ -95,26 +99,30 @@ final class SupervisorBackupListingEndpointTests: XCTestCase {
         XCTAssertEqual(response.status, 200)
     }
 
-    private func publish(storage: SupervisorBackupStorage, slug: String = "abcd1234",
-                         location: SupervisorBackupLocation, protected: Bool,
-                         name: String = "fixture", payload: Data = Data("fixture".utf8)) async throws {
+    private func publish(
+        storage: SupervisorBackupStorage, slug: String = "abcd1234",
+        location: SupervisorBackupLocation, protected: Bool,
+        name: String = "fixture", payload: Data = Data("fixture".utf8)
+    ) async throws {
         let job = UUID()
         let workspace = try await storage.createWorkspace(job: job, slug: slug, location: location)
         let output = workspace.appendingPathComponent("output")
         let archive = output.appendingPathComponent("archive.tar")
         try payload.write(to: archive)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
-        let document = Data("""
-        {"slug":"\(slug)","name":"\(name)","date":"2026-01-01T00:00:00+00:00",
-         "type":"partial","compressed":true,"protected":\(protected),"folders":["ssl"],
-         "homeassistant":{"version":"2026.12.2","exclude_database":false},"extra":{"automatic":true}}
-        """.utf8)
+        let document = Data(
+            """
+            {"slug":"\(slug)","name":"\(name)","date":"2026-01-01T00:00:00+00:00",
+             "type":"partial","compressed":true,"protected":\(protected),"folders":["ssl"],
+             "homeassistant":{"version":"2026.12.2","exclude_database":false},"extra":{"automatic":true}}
+            """.utf8)
         let metadata = try JSONDecoder().decode(SupervisorBackupMetadata.self, from: document)
         let maxBytes = UInt64(max(1000, payload.count + 1000))
         let seal = try SupervisorRestorePipeline.seal(output, maximumBytes: maxBytes)
         let inspection = SupervisorBackupMetadataInspector.Result(metadata: metadata, document: document, seal: seal)
-        try await storage.publishInspected(job: job, provisional: slug, location: location,
-                                           inspection: inspection, maxArchiveBytes: maxBytes)
+        try await storage.publishInspected(
+            job: job, provisional: slug, location: location,
+            inspection: inspection, maxArchiveBytes: maxBytes)
     }
 
     private func request(_ target: String) -> SupervisorHTTPRequest {

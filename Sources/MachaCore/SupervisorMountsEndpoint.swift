@@ -77,7 +77,8 @@ struct SupervisorMount: Codable, Equatable, Sendable {
                 throw SupervisorMountsError.invalidMount("Invalid mount port")
             }
             guard let share, !share.isEmpty, !share.contains(".."), !share.hasPrefix("/"),
-                  path == nil, uuid == nil, filesystem == nil else {
+                path == nil, uuid == nil, filesystem == nil
+            else {
                 throw SupervisorMountsError.invalidMount("CIFS mount requires a valid share")
             }
             if let version, !Self.supportedCIFSVersions.contains(version) {
@@ -91,14 +92,16 @@ struct SupervisorMount: Codable, Equatable, Sendable {
                 throw SupervisorMountsError.invalidMount("Invalid mount port")
             }
             guard let path, path.hasPrefix("/"), !path.contains(".."),
-                  share == nil, username == nil, password == nil, version == nil,
-                  uuid == nil, filesystem == nil else {
+                share == nil, username == nil, password == nil, version == nil,
+                uuid == nil, filesystem == nil
+            else {
                 throw SupervisorMountsError.invalidMount("NFS mount requires an absolute path")
             }
         case .disk:
             guard let uuid, !uuid.isEmpty,
-                  server == nil, share == nil, path == nil, port == nil,
-                  username == nil, password == nil, version == nil else {
+                server == nil, share == nil, path == nil, port == nil,
+                username == nil, password == nil, version == nil
+            else {
                 throw SupervisorMountsError.invalidMount("Disk mount requires a valid volume UUID")
             }
         }
@@ -173,14 +176,17 @@ struct SystemSupervisorMountDriver: SupervisorMountDriver {
             }
             let server = mount.server ?? ""
             let hostPart = mount.port.map { "\(server):\($0)" } ?? server
-            let encodedShare = (mount.share ?? "").addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? (mount.share ?? "")
+            let encodedShare =
+                (mount.share ?? "").addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? (mount.share ?? "")
             arguments += ["//\(authority)\(hostPart)/\(encodedShare)", mountPoint.path]
         case .nfs:
             executable = "/sbin/mount_nfs"
             var opts: [String] = ["resvport"]
             if mount.readOnly { opts.append("rdonly") }
             if let port = mount.port { opts.append("port=\(port)") }
-            arguments += ["-o", opts.joined(separator: ","), "\(mount.server ?? ""):\(mount.path ?? "/")", mountPoint.path]
+            arguments += [
+                "-o", opts.joined(separator: ","), "\(mount.server ?? ""):\(mount.path ?? "/")", mountPoint.path,
+            ]
         case .disk:
             return
         }
@@ -362,12 +368,13 @@ actor SupervisorMountsEndpoint {
             if mount.type == .disk {
                 if let partition = resolveDiskPartition(for: mount, in: disks) {
                     states[mount.name] = .active
-                    results.append(ActiveSharedMount(
-                        name: mount.name,
-                        usage: usage,
-                        url: partition.mountURL,
-                        readOnly: mount.readOnly || partition.readOnly
-                    ))
+                    results.append(
+                        ActiveSharedMount(
+                            name: mount.name,
+                            usage: usage,
+                            url: partition.mountURL,
+                            readOnly: mount.readOnly || partition.readOnly
+                        ))
                 } else {
                     states[mount.name] = states[mount.name] == .failed ? .failed : .inactive
                 }
@@ -375,12 +382,13 @@ actor SupervisorMountsEndpoint {
                 let target = mountPoint(for: mount.name)
                 if await driver.isMounted(at: target) {
                     states[mount.name] = .active
-                    results.append(ActiveSharedMount(
-                        name: mount.name,
-                        usage: usage,
-                        url: target,
-                        readOnly: mount.readOnly
-                    ))
+                    results.append(
+                        ActiveSharedMount(
+                            name: mount.name,
+                            usage: usage,
+                            url: target,
+                            readOnly: mount.readOnly
+                        ))
                 }
             }
         }
@@ -394,8 +402,9 @@ actor SupervisorMountsEndpoint {
 
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target), url.query == nil,
-              url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target), url.query == nil,
+            url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid mount request")
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
@@ -606,7 +615,8 @@ actor SupervisorMountsEndpoint {
         }
         let allowedKeys: Set<String> = ["default_backup_mount"]
         guard Set(object.keys).isSubset(of: allowedKeys),
-              object.keys.contains("default_backup_mount") else {
+            object.keys.contains("default_backup_mount")
+        else {
             return .error(400, "Invalid mount options")
         }
         let value = object["default_backup_mount"]
@@ -657,15 +667,17 @@ actor SupervisorMountsEndpoint {
             name = provided
         }
         guard let rawType = object["type"] as? String,
-              let type = SupervisorMount.MountType(rawValue: rawType),
-              let rawUsage = object["usage"] as? String,
-              let usage = SupervisorMount.Usage(rawValue: rawUsage) else {
+            let type = SupervisorMount.MountType(rawValue: rawType),
+            let rawUsage = object["usage"] as? String,
+            let usage = SupervisorMount.Usage(rawValue: rawUsage)
+        else {
             throw SupervisorMountsError.invalidMount("Mount type and usage are required")
         }
         var readOnly = false
         if let rawReadOnly = object["read_only"], !(rawReadOnly is NSNull) {
             guard let num = rawReadOnly as? NSNumber,
-                  CFGetTypeID(num) == CFBooleanGetTypeID() else {
+                CFGetTypeID(num) == CFBooleanGetTypeID()
+            else {
                 throw SupervisorMountsError.invalidMount("Invalid read_only flag")
             }
             readOnly = num.boolValue
@@ -722,8 +734,9 @@ actor SupervisorMountsEndpoint {
         var port: UInt16?
         if let rawPort = object["port"], !(rawPort is NSNull) {
             guard let num = rawPort as? NSNumber,
-                  CFGetTypeID(num) != CFBooleanGetTypeID(),
-                  let intVal = Int(exactly: num), (1...65535).contains(intVal) else {
+                CFGetTypeID(num) != CFBooleanGetTypeID(),
+                let intVal = Int(exactly: num), (1...65535).contains(intVal)
+            else {
                 throw SupervisorMountsError.invalidMount("Invalid port")
             }
             port = UInt16(intVal)

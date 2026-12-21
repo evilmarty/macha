@@ -18,7 +18,7 @@ struct SupervisorHardwareEndpoint: Sendable {
                 "subsystem": subsystem,
                 "by_id": byID ?? NSNull(),
                 "attributes": attributes,
-                "children": children
+                "children": children,
             ]
         }
 
@@ -51,9 +51,10 @@ struct SupervisorHardwareEndpoint: Sendable {
 
     func response(to request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil, url.query == nil,
-              url.fragment == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target),
+            url.scheme == nil, url.host == nil, url.query == nil,
+            url.fragment == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid hardware request")
         }
 
@@ -66,8 +67,8 @@ struct SupervisorHardwareEndpoint: Sendable {
                 "result": "ok",
                 "data": [
                     "devices": devices.map(\.json),
-                    "drives": [[String: Any]]()
-                ]
+                    "drives": [[String: Any]](),
+                ],
             ])
         case "/hardware/audio":
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -78,16 +79,17 @@ struct SupervisorHardwareEndpoint: Sendable {
                 "data": [
                     "audio": [
                         "input": audio.inputs,
-                        "output": audio.outputs
+                        "output": audio.outputs,
                     ]
-                ]
+                ],
             ])
         default:
             return .error(404, "Not Found")
         }
     }
 
-    static func systemSerialDevices(in devDirectory: URL = URL(fileURLWithPath: "/dev", isDirectory: true)) -> [Device] {
+    static func systemSerialDevices(in devDirectory: URL = URL(fileURLWithPath: "/dev", isDirectory: true)) -> [Device]
+    {
         HostUSBSerialDevices.discover(in: devDirectory).map(Device.from)
     }
 

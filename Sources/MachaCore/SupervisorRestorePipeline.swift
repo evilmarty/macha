@@ -99,14 +99,16 @@ enum SupervisorRestorePipeline {
             throw Error.recoveryRequired("Restore workspace creation requires reconciliation.")
         }
         do {
-            try await storage.stageStoredArchive(job: job.id, slug: slug, location: options.location,
-                                                 maxArchiveBytes: maxArchiveBytes)
+            try await storage.stageStoredArchive(
+                job: job.id, slug: slug, location: options.location,
+                maxArchiveBytes: maxArchiveBytes)
             let output = workspace.appendingPathComponent("output", isDirectory: true)
             let inspection = try SupervisorBackupMetadataInspector.inspect(
                 workspace: output, maxArchiveBytes: maxArchiveBytes)
             guard inspection.metadata.protected == metadata.protected,
-                  inspection.seal.size == stored.size,
-                  try SupervisorBackupMetadata.compatible(stored.document, inspection.document) else {
+                inspection.seal.size == stored.size,
+                try SupervisorBackupMetadata.compatible(stored.document, inspection.document)
+            else {
                 throw Error.changedArchive
             }
             let archive = try await validate(
@@ -131,16 +133,18 @@ enum SupervisorRestorePipeline {
                 restoreFolders = Set(options.folders)
                 restoreAddons = Set(options.addons)
             }
-            try archive.checkScope(restoreHomeAssistant: restoreHomeAssistant,
-                                   restoreDatabase: restoreDatabase,
-                                   folders: restoreFolders,
-                                   addons: restoreAddons)
+            try archive.checkScope(
+                restoreHomeAssistant: restoreHomeAssistant,
+                restoreDatabase: restoreDatabase,
+                folders: restoreFolders,
+                addons: restoreAddons)
             try Task.checkCancellation()
-            return PreparedArchive(archive: archive,
-                                   restoreHomeAssistant: restoreHomeAssistant,
-                                   restoreDatabase: restoreDatabase,
-                                   restoreFolders: restoreFolders,
-                                   restoreAddons: restoreAddons)
+            return PreparedArchive(
+                archive: archive,
+                restoreHomeAssistant: restoreHomeAssistant,
+                restoreDatabase: restoreDatabase,
+                restoreFolders: restoreFolders,
+                restoreAddons: restoreAddons)
         } catch {
             let original = error
             if case Error.recoveryRequired = original { throw original }
@@ -177,12 +181,13 @@ enum SupervisorRestorePipeline {
             throw Error.unexpectedBackup
         }
         guard try seal(archive, maximumBytes: maxArchiveBytes) == before else { throw Error.changedArchive }
-        return ValidatedArchive(job: job.id, imageDigest: imageDigest, directory: archive,
-                                password: password, maxEntries: maxEntries, maxBytes: maxBytes,
-                                maxArchiveBytes: maxArchiveBytes,
-                                homeassistantPresent: result.homeassistantPresent,
-                                databasePresent: result.databasePresent,
-                                folders: result.folders, addons: result.addons, seal: before)
+        return ValidatedArchive(
+            job: job.id, imageDigest: imageDigest, directory: archive,
+            password: password, maxEntries: maxEntries, maxBytes: maxBytes,
+            maxArchiveBytes: maxArchiveBytes,
+            homeassistantPresent: result.homeassistantPresent,
+            databasePresent: result.databasePresent,
+            folders: result.folders, addons: result.addons, seal: before)
     }
 
     // The caller must hold the lifecycle lock, stop Core (when restoring Core),
@@ -197,12 +202,14 @@ enum SupervisorRestorePipeline {
     ) async throws {
         let imageDigest = try await image.descriptor(for: .current).digest
         guard job.id == validated.job, job.kind == .restore, job.state == .running,
-              imageDigest == validated.imageDigest else { throw Error.invalidJob }
+            imageDigest == validated.imageDigest
+        else { throw Error.invalidJob }
         let requestedFolders = folders ?? (restoreSSL ? [.ssl] : [])
-        try validated.checkScope(restoreHomeAssistant: restoreHomeAssistant,
-                                 restoreDatabase: restoreDatabase,
-                                 folders: requestedFolders,
-                                 addons: addons)
+        try validated.checkScope(
+            restoreHomeAssistant: restoreHomeAssistant,
+            restoreDatabase: restoreDatabase,
+            folders: requestedFolders,
+            addons: addons)
         guard try seal(validated.directory, maximumBytes: validated.maxArchiveBytes) == validated.seal else {
             throw Error.changedArchive
         }
@@ -229,8 +236,9 @@ enum SupervisorRestorePipeline {
         let journal = SupervisorRestoreJournal(directory: directory)
         guard try journal.inspect() == .none else { throw SupervisorRestoreJournalError.recoveryRequired }
         try journal.begin(job: job.id)
-        let candidate = try SupervisorRestoreCandidate.prepare(directory: directory, job: job.id,
-                                                                preserveDatabase: !restoreDatabase)
+        let candidate = try SupervisorRestoreCandidate.prepare(
+            directory: directory, job: job.id,
+            preserveDatabase: !restoreDatabase)
         try await BackupArchiveRestorer.restoreWithTimeout(
             workspace: validated.directory, seal: validated.seal,
             candidate: candidate, sslSource: directory.appendingPathComponent("ssl"),
@@ -285,8 +293,10 @@ enum SupervisorRestorePipeline {
 
     static func validationInput(password: String?, maxEntries: Int, maxBytes: Int64) throws -> Data {
         guard maxEntries > 0, maxBytes >= 0 else { throw Error.invalidLimits }
-        return try JSONEncoder().encode(ValidationRequest(password: password, maxEntries: maxEntries,
-                                                          maxBytes: maxBytes))
+        return try JSONEncoder().encode(
+            ValidationRequest(
+                password: password, maxEntries: maxEntries,
+                maxBytes: maxBytes))
     }
 
     static func seal(_ directory: URL, maximumBytes: UInt64) throws -> Seal {
@@ -304,8 +314,9 @@ enum SupervisorRestorePipeline {
         var before = stat()
         guard fstat(fd, &before) == 0 else { throw posixError() }
         guard before.st_mode & S_IFMT == S_IFREG, before.st_uid == getuid(),
-              before.st_mode & 0o077 == 0, before.st_nlink == 1, before.st_size > 0,
-              UInt64(before.st_size) <= maximumBytes else { throw Error.invalidArchive }
+            before.st_mode & 0o077 == 0, before.st_nlink == 1, before.st_size > 0,
+            UInt64(before.st_size) <= maximumBytes
+        else { throw Error.invalidArchive }
         var hash = SHA256()
         var buffer = [UInt8](repeating: 0, count: 1024 * 1024)
         var countRead: UInt64 = 0
@@ -322,22 +333,25 @@ enum SupervisorRestorePipeline {
         var after = stat()
         var path = stat()
         guard fstat(fd, &after) == 0,
-              fstatat(parent, "archive.tar", &path, AT_SYMLINK_NOFOLLOW) == 0 else {
+            fstatat(parent, "archive.tar", &path, AT_SYMLINK_NOFOLLOW) == 0
+        else {
             throw posixError()
         }
         guard countRead == UInt64(before.st_size),
-              after.st_dev == before.st_dev, after.st_ino == before.st_ino,
-              after.st_size == before.st_size,
-              after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec,
-              after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec,
-              after.st_ctimespec.tv_sec == before.st_ctimespec.tv_sec,
-              after.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec,
-              path.st_dev == before.st_dev, path.st_ino == before.st_ino,
-              path.st_mode & S_IFMT == S_IFREG, path.st_nlink == 1 else {
+            after.st_dev == before.st_dev, after.st_ino == before.st_ino,
+            after.st_size == before.st_size,
+            after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec,
+            after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec,
+            after.st_ctimespec.tv_sec == before.st_ctimespec.tv_sec,
+            after.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec,
+            path.st_dev == before.st_dev, path.st_ino == before.st_ino,
+            path.st_mode & S_IFMT == S_IFREG, path.st_nlink == 1
+        else {
             throw Error.changedArchive
         }
-        return Seal(device: before.st_dev, inode: before.st_ino, size: before.st_size,
-                    digest: hash.finalize())
+        return Seal(
+            device: before.st_dev, inode: before.st_ino, size: before.st_size,
+            digest: hash.finalize())
     }
 
     private static func posixError() -> POSIXError {

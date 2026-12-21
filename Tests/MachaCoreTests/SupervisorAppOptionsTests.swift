@@ -1,16 +1,17 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorAppOptionsTests: XCTestCase {
     func testNestedOptionsAreValidatedAgainstSchema() throws {
         let schema: [String: Any] = [
             "accounts": [["user": "str", "password": "password", "active": "bool?"]],
-            "port": "int(1,65535)", "mode": "list(one|two)", "enabled": "bool"
+            "port": "int(1,65535)", "mode": "list(one|two)", "enabled": "bool",
         ]
         let valid: [String: Any] = [
             "accounts": [["user": "example", "password": "value"]],
-            "port": 1883, "mode": "one", "enabled": true
+            "port": 1883, "mode": "one", "enabled": true,
         ]
         XCTAssertNoThrow(try SupervisorAppOptions.validate(valid, schema: schema))
         var invalid = valid
@@ -36,9 +37,10 @@ final class SupervisorAppOptionsTests: XCTestCase {
     }
 
     func testSchemaMapsOptionsForFrontend() throws {
-        let schema = try XCTUnwrap(SupervisorAppOptions.uiSchema([
-            "password": "password?", "port": "int(1,65535)", "mode": "list(one|two)"
-        ]))
+        let schema = try XCTUnwrap(
+            SupervisorAppOptions.uiSchema([
+                "password": "password?", "port": "int(1,65535)", "mode": "list(one|two)",
+            ]))
         let password = try XCTUnwrap(schema.first { $0["name"] as? String == "password" })
         XCTAssertEqual(password["format"] as? String, "password")
         XCTAssertEqual(password["optional"] as? Bool, true)
@@ -51,7 +53,7 @@ final class SupervisorAppOptionsTests: XCTestCase {
     func testDeviceOptionTypeMapsAndValidates() throws {
         let schema: [String: Any] = [
             "serial": "device(subsystem=tty)",
-            "optional_dev": "device?"
+            "optional_dev": "device?",
         ]
         let ui = try XCTUnwrap(SupervisorAppOptions.uiSchema(schema))
         let serial = try XCTUnwrap(ui.first { $0["name"] as? String == "serial" })
@@ -62,12 +64,14 @@ final class SupervisorAppOptionsTests: XCTestCase {
         XCTAssertEqual(opt["optional"] as? Bool, true)
 
         XCTAssertNoThrow(try SupervisorAppOptions.validate(["serial": "/dev/ttyUSB0"], schema: schema))
-        XCTAssertNoThrow(try SupervisorAppOptions.validate(
-            ["serial": "/dev/ttyUSB0", "optional_dev": "/dev/hidraw0"], schema: schema
-        ))
-        XCTAssertNoThrow(try SupervisorAppOptions.validate(
-            ["serial": "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect-if00"], schema: schema
-        ))
+        XCTAssertNoThrow(
+            try SupervisorAppOptions.validate(
+                ["serial": "/dev/ttyUSB0", "optional_dev": "/dev/hidraw0"], schema: schema
+            ))
+        XCTAssertNoThrow(
+            try SupervisorAppOptions.validate(
+                ["serial": "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect-if00"], schema: schema
+            ))
         XCTAssertThrowsError(try SupervisorAppOptions.validate(["serial": "ttyUSB0"], schema: schema))
         XCTAssertThrowsError(try SupervisorAppOptions.validate(["serial": "/"], schema: schema))
         XCTAssertThrowsError(try SupervisorAppOptions.validate(["serial": "/dev/serial/../etc/passwd"], schema: schema))
@@ -79,19 +83,19 @@ final class SupervisorAppOptionsTests: XCTestCase {
         let secrets: [String: Any] = [
             "api_user": "alice",
             "api_pass": "s3cr3t!",
-            "api_port": 8443
+            "api_port": 8443,
         ]
         let schema: [String: Any] = [
             "user": "str",
             "password": "password",
             "port": "port",
-            "nested": [["token": "password"]]
+            "nested": [["token": "password"]],
         ]
         let options: [String: Any] = [
             "user": "!secret api_user",
             "password": "!secret api_pass",
             "port": "!secret api_port",
-            "nested": [["token": "!secret api_pass"]]
+            "nested": [["token": "!secret api_pass"]],
         ]
         let validated = try SupervisorAppOptions.validate(options, schema: schema) { secrets[$0] }
         XCTAssertEqual(validated["user"] as? String, "!secret api_user")
@@ -110,18 +114,24 @@ final class SupervisorAppOptionsTests: XCTestCase {
         XCTAssertEqual(decoded["password"] as? String, "s3cr3t!")
 
         // Type mismatch on resolved secret fails validation
-        XCTAssertThrowsError(try SupervisorAppOptions.validate(
-            ["user": "!secret api_user", "password": "!secret api_pass", "port": "!secret api_user",
-             "nested": [["token": "!secret api_pass"]]],
-            schema: schema
-        ) { secrets[$0] })
+        XCTAssertThrowsError(
+            try SupervisorAppOptions.validate(
+                [
+                    "user": "!secret api_user", "password": "!secret api_pass", "port": "!secret api_user",
+                    "nested": [["token": "!secret api_pass"]],
+                ],
+                schema: schema
+            ) { secrets[$0] })
 
         // Missing secret fails validation
-        XCTAssertThrowsError(try SupervisorAppOptions.validate(
-            ["user": "!secret missing_key", "password": "!secret api_pass", "port": 8080,
-             "nested": [["token": "ok"]]],
-            schema: schema
-        ) { secrets[$0] })
+        XCTAssertThrowsError(
+            try SupervisorAppOptions.validate(
+                [
+                    "user": "!secret missing_key", "password": "!secret api_pass", "port": 8080,
+                    "nested": [["token": "ok"]],
+                ],
+                schema: schema
+            ) { secrets[$0] })
     }
 
     func testPwnedPasswordExtractionAndRangeCheck() async throws {
@@ -129,12 +139,12 @@ final class SupervisorAppOptionsTests: XCTestCase {
         let schema: [String: Any] = [
             "user": "str",
             "password": "password",
-            "accounts": [["secret": "password"]]
+            "accounts": [["secret": "password"]],
         ]
         let options: [String: Any] = [
             "user": "admin",
             "password": "!secret pw",
-            "accounts": [["secret": "unique-safe-value"]]
+            "accounts": [["secret": "unique-safe-value"]],
         ]
         let passwords = SupervisorAppOptions.passwordValues(in: options, schema: schema) { secrets[$0] }
         XCTAssertEqual(passwords, ["unique-safe-value", "password123"])

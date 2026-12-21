@@ -36,8 +36,9 @@ enum SupervisorDiskUsage {
     static func readVolumeUsage(at url: URL) throws -> VolumeUsage {
         let attributes = try FileManager.default.attributesOfFileSystem(forPath: url.path)
         guard let total = (attributes[.systemSize] as? NSNumber)?.int64Value,
-              let free = (attributes[.systemFreeSize] as? NSNumber)?.int64Value,
-              total >= 0, free >= 0 else {
+            let free = (attributes[.systemFreeSize] as? NSNumber)?.int64Value,
+            total >= 0, free >= 0
+        else {
             throw POSIXError(.EIO)
         }
         return VolumeUsage(totalBytes: total, usedBytes: max(0, total - free))
@@ -53,7 +54,9 @@ enum SupervisorDiskUsage {
         directoryStructure(atPath: url.path, maxDepth: maxDepth)
     }
 
-    private static func directoryStructure(atPath path: String, maxDepth: Int) -> (usedBytes: Int64, children: [DirectoryEntry]) {
+    private static func directoryStructure(atPath path: String, maxDepth: Int) -> (
+        usedBytes: Int64, children: [DirectoryEntry]
+    ) {
         var rootStat = stat()
         guard stat(path, &rootStat) == 0, (rootStat.st_mode & S_IFMT) == S_IFDIR else {
             return (0, [])

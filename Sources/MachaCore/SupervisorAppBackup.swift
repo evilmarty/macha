@@ -46,7 +46,7 @@ enum SupervisorAppBackup {
                 "watchdog": record.watchdog,
                 "protected": record.protected,
                 "system_managed": record.systemManaged,
-                "ingress_panel": record.ingress?.panel ?? false
+                "ingress_panel": record.ingress?.panel ?? false,
             ]
             if let configEntry = record.systemManagedConfigEntry {
                 manifest["system_managed_config_entry"] = configEntry
@@ -59,13 +59,15 @@ enum SupervisorAppBackup {
                 manifest["network"] = network
             }
             let addonJSON = try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys])
-            let volumeURL = appsDirectory
+            let volumeURL =
+                appsDirectory
                 .appendingPathComponent(record.slug, isDirectory: true)
                 .appendingPathComponent("data.ext4")
             let dataVolume = FileManager.default.fileExists(atPath: volumeURL.path) ? volumeURL : nil
             let configURL = appConfigsDirectory.appendingPathComponent(record.slug, isDirectory: true)
             var isDir: ObjCBool = false
-            let configDirectory = FileManager.default.fileExists(atPath: configURL.path, isDirectory: &isDir) && isDir.boolValue
+            let configDirectory =
+                FileManager.default.fileExists(atPath: configURL.path, isDirectory: &isDir) && isDir.boolValue
                 ? configURL
                 : nil
             return Descriptor(
@@ -166,8 +168,9 @@ enum SupervisorAppBackup {
             for (key, value) in rawNetwork {
                 let parts = key.split(separator: "/")
                 guard parts.count == 2,
-                      let guest = UInt16(parts[0]),
-                      let transport = SupervisorAppPort.Transport(rawValue: String(parts[1])) else { continue }
+                    let guest = UInt16(parts[0]),
+                    let transport = SupervisorAppPort.Transport(rawValue: String(parts[1]))
+                else { continue }
                 if let hostInt = value as? Int, hostInt > 0, hostInt <= Int(UInt16.max) {
                     parsed.append(SupervisorAppPort(host: UInt16(hostInt), guest: guest, transport: transport))
                 }
@@ -242,7 +245,8 @@ enum SupervisorAppBackup {
                 guard parentFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
                 defer { close(parentFD) }
                 guard renameat(parentFD, stagedName, parentFD, "data.ext4") == 0,
-                      fsync(parentFD) == 0 else {
+                    fsync(parentFD) == 0
+                else {
                     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                 }
             } catch {
@@ -254,7 +258,9 @@ enum SupervisorAppBackup {
         // Restore public config/ into app_configs/<slug> via atomic swap.
         let extractedConfig = extractedDirectory.appendingPathComponent("config", isDirectory: true)
         var isConfigDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: extractedConfig.path, isDirectory: &isConfigDir), isConfigDir.boolValue {
+        if FileManager.default.fileExists(atPath: extractedConfig.path, isDirectory: &isConfigDir),
+            isConfigDir.boolValue
+        {
             try FileManager.default.createDirectory(
                 at: appConfigsDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
             )

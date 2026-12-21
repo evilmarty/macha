@@ -16,8 +16,10 @@ actor SupervisorAppJobs {
         self.report = report
     }
 
-    func start(_ kind: SupervisorJob.Kind, slug: String,
-               operation: @escaping Operation) async throws -> (SupervisorJob, Task<SupervisorJob, any Error>) {
+    func start(
+        _ kind: SupervisorJob.Kind, slug: String,
+        operation: @escaping Operation
+    ) async throws -> (SupervisorJob, Task<SupervisorJob, any Error>) {
         guard kind.isApp, SupervisorAppRecord.validSlug(slug) else {
             throw SupervisorJobError.invalidTransition
         }
@@ -32,8 +34,10 @@ actor SupervisorAppJobs {
         }
     }
 
-    private func execute(_ job: SupervisorJob, slug: String,
-                         operation: Operation) async throws -> SupervisorJob {
+    private func execute(
+        _ job: SupervisorJob, slug: String,
+        operation: Operation
+    ) async throws -> SupervisorJob {
         let completed: SupervisorJob
         do {
             try await operation()
@@ -50,16 +54,18 @@ actor SupervisorAppJobs {
             } else {
                 do {
                     let failed = try await jobs.fail(job.id, message: "App operation failed.")
-                    do { try await deliver(failed) }
-                    catch { report("App job \(job.id.uuidString.lowercased()) notification will be retried.") }
+                    do { try await deliver(failed) } catch {
+                        report("App job \(job.id.uuidString.lowercased()) notification will be retried.")
+                    }
                 } catch {
                     report("App job \(job.id.uuidString.lowercased()) could not be finalized.")
                 }
             }
             throw original
         }
-        do { try await deliver(completed) }
-        catch { report("App job \(job.id.uuidString.lowercased()) notification will be retried.") }
+        do { try await deliver(completed) } catch {
+            report("App job \(job.id.uuidString.lowercased()) notification will be retried.")
+        }
         return completed
     }
 

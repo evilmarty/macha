@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import MachaCore
 
 private actor SwitchingPorts {
@@ -13,7 +14,8 @@ private actor SwitchingPorts {
 
 final class CoreHTTPPortsTests: XCTestCase {
     func testReadsStableAndPendingPortsIncludingRecoveryFallback() throws {
-        let data = Data(#"{"version":3,"data":{"stable":{"server_port":8123},"pending":{"server_port":18924,"error":null}}}"#.utf8)
+        let data = Data(
+            #"{"version":3,"data":{"stable":{"server_port":8123},"pending":{"server_port":18924,"error":null}}}"#.utf8)
         XCTAssertEqual(try CoreHTTPPorts.candidates(from: data), [8123, 18924])
 
         let custom = Data(#"{"version":3,"data":{"stable":{"server_port":18925},"pending":null}}"#.utf8)
@@ -21,13 +23,15 @@ final class CoreHTTPPortsTests: XCTestCase {
     }
 
     func testIgnoresFailedPendingPortAndRejectsMalformedConfiguration() throws {
-        let failed = Data(#"{"version":3,"data":{"stable":{"server_port":8123},"pending":{"server_port":18924,"error":"apply_failed"}}}"#.utf8)
+        let failed = Data(
+            #"{"version":3,"data":{"stable":{"server_port":8123},"pending":{"server_port":18924,"error":"apply_failed"}}}"#
+                .utf8)
         XCTAssertEqual(try CoreHTTPPorts.candidates(from: failed), [8123])
         for data in [
             Data(#"{"version":3,"data":{"stable":{"server_port":0}}}"#.utf8),
             Data(#"{"version":3,"data":{"stable":{}}}"#.utf8),
             Data(#"{"version":99,"data":{"stable":{"server_port":8123}}}"#.utf8),
-            Data("not json".utf8)
+            Data("not json".utf8),
         ] {
             XCTAssertThrowsError(try CoreHTTPPorts.candidates(from: data))
         }
@@ -35,7 +39,8 @@ final class CoreHTTPPortsTests: XCTestCase {
 
     func testReadsLegacyStoredPorts() throws {
         let versionOne = Data(#"{"version":1,"data":{"server_port":18924}}"#.utf8)
-        let versionTwo = Data(#"{"version":2,"data":{"stable":{"server_port":8123},"pending":{"server_port":18924}}}"#.utf8)
+        let versionTwo = Data(
+            #"{"version":2,"data":{"stable":{"server_port":8123},"pending":{"server_port":18924}}}"#.utf8)
         XCTAssertEqual(try CoreHTTPPorts.candidates(from: versionOne), [18924, 8123])
         XCTAssertEqual(try CoreHTTPPorts.candidates(from: versionTwo), [8123, 18924])
     }

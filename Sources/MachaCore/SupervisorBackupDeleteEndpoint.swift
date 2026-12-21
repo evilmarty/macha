@@ -6,8 +6,9 @@ struct SupervisorBackupDeleteEndpoint: Sendable {
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.method == "DELETE" else { return .error(405, "Method not allowed") }
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target), url.query == nil,
-              url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target), url.query == nil,
+            url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid delete request")
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
@@ -16,12 +17,15 @@ struct SupervisorBackupDeleteEndpoint: Sendable {
         }
         let slug = String(parts[2])
         guard slug.utf8.count == 8,
-              slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else {
             return .error(404, "Backup not found")
         }
         let locations: Set<SupervisorBackupLocation>?
         do {
-            let options = request.body.isEmpty ? Options(location: nil)
+            let options =
+                request.body.isEmpty
+                ? Options(location: nil)
                 : try JSONDecoder().decode(Options.self, from: request.body)
             locations = options.location.map(Set.init)
         } catch {
@@ -50,8 +54,14 @@ struct SupervisorBackupDeleteEndpoint: Sendable {
         private struct Key: CodingKey {
             let stringValue: String
             let intValue: Int?
-            init?(stringValue: String) { self.stringValue = stringValue; intValue = nil }
-            init?(intValue: Int) { self.stringValue = String(intValue); self.intValue = intValue }
+            init?(stringValue: String) {
+                self.stringValue = stringValue
+                intValue = nil
+            }
+            init?(intValue: Int) {
+                self.stringValue = String(intValue)
+                self.intValue = intValue
+            }
         }
 
         init(location: [SupervisorBackupLocation]?) { self.location = location }

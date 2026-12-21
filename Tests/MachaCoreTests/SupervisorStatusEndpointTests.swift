@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
@@ -27,11 +28,13 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         XCTAssertEqual(os["update_available"] as? Bool, false)
         XCTAssertTrue(os["board"] is NSNull)
         XCTAssertEqual(
-            SupervisorStatusEndpoint.hostOperatingSystemString(.init(majorVersion: 26, minorVersion: 2, patchVersion: 0)),
+            SupervisorStatusEndpoint.hostOperatingSystemString(
+                .init(majorVersion: 26, minorVersion: 2, patchVersion: 0)),
             "macOS 26.2"
         )
         XCTAssertEqual(
-            SupervisorStatusEndpoint.hostOperatingSystemString(.init(majorVersion: 15, minorVersion: 3, patchVersion: 1)),
+            SupervisorStatusEndpoint.hostOperatingSystemString(
+                .init(majorVersion: 15, minorVersion: 3, patchVersion: 1)),
             "macOS 15.3.1"
         )
         XCTAssertEqual(
@@ -103,17 +106,19 @@ final class SupervisorStatusEndpointTests: XCTestCase {
 
     func testOptionsAreValidatedBeforeUpdatingStatus() async throws {
         let endpoint = SupervisorStatusEndpoint(timezone: "UTC") { Self.facts }
-        let invalid = await endpoint.response(to: request(
-            "/supervisor/options", method: "POST",
-            body: #"{"timezone":"Australia/Sydney","diagnostics":true}"#
-        ))
+        let invalid = await endpoint.response(
+            to: request(
+                "/supervisor/options", method: "POST",
+                body: #"{"timezone":"Australia/Sydney","diagnostics":true}"#
+            ))
         XCTAssertEqual(invalid.status, 400)
         var info = try await data(endpoint, "/supervisor/info")
         XCTAssertEqual(info["timezone"] as? String, "UTC")
-        let updated = await endpoint.response(to: request(
-            "/supervisor/options", method: "POST",
-            body: #"{"timezone":"Australia/Sydney","country":"AU","diagnostics":false}"#
-        ))
+        let updated = await endpoint.response(
+            to: request(
+                "/supervisor/options", method: "POST",
+                body: #"{"timezone":"Australia/Sydney","country":"AU","diagnostics":false}"#
+            ))
         XCTAssertEqual(updated.status, 200)
         info = try await data(endpoint, "/supervisor/info")
         XCTAssertEqual(info["timezone"] as? String, "Australia/Sydney")
@@ -124,32 +129,39 @@ final class SupervisorStatusEndpointTests: XCTestCase {
 
     func testCoreUpdatesAllOptionsAndPersistsAcrossReload() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("macha-core-opts-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
 
         let endpoint = try SupervisorStatusEndpoint(timezone: "UTC", directory: root) { Self.facts }
-        let update = await endpoint.response(to: request(
-            "/core/options", method: "POST",
-            body: #"{"boot":false,"image":"ghcr.io/custom/core","port":8443,"ssl":true,"watchdog":true,"audio_input":"mic0","audio_output":"spk0","backups_exclude_database":true,"duplicate_log_file":true,"refresh_token":"secret-token"}"#
-        ))
+        let update = await endpoint.response(
+            to: request(
+                "/core/options", method: "POST",
+                body:
+                    #"{"boot":false,"image":"ghcr.io/custom/core","port":8443,"ssl":true,"watchdog":true,"audio_input":"mic0","audio_output":"spk0","backups_exclude_database":true,"duplicate_log_file":true,"refresh_token":"secret-token"}"#
+            ))
         XCTAssertEqual(update.status, 200)
 
-        let invalidTokenType = await endpoint.response(to: request(
-            "/core/options", method: "POST", body: #"{"refresh_token":123}"#
-        ))
+        let invalidTokenType = await endpoint.response(
+            to: request(
+                "/core/options", method: "POST", body: #"{"refresh_token":123}"#
+            ))
         XCTAssertEqual(invalidTokenType.status, 400)
-        let booleanPort = await endpoint.response(to: request(
-            "/core/options", method: "POST", body: #"{"port":true}"#
-        ))
+        let booleanPort = await endpoint.response(
+            to: request(
+                "/core/options", method: "POST", body: #"{"port":true}"#
+            ))
         XCTAssertEqual(booleanPort.status, 400)
-        let emptyImage = await endpoint.response(to: request(
-            "/core/options", method: "POST", body: #"{"image":"   "}"#
-        ))
+        let emptyImage = await endpoint.response(
+            to: request(
+                "/core/options", method: "POST", body: #"{"image":"   "}"#
+            ))
         XCTAssertEqual(emptyImage.status, 400)
-        let unknownKey = await endpoint.response(to: request(
-            "/core/options", method: "POST", body: #"{"unknown":true}"#
-        ))
+        let unknownKey = await endpoint.response(
+            to: request(
+                "/core/options", method: "POST", body: #"{"unknown":true}"#
+            ))
         XCTAssertEqual(unknownKey.status, 400)
 
         let reloaded = try SupervisorStatusEndpoint(timezone: "UTC", directory: root) { Self.facts }
@@ -168,10 +180,11 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         let saved = try SupervisorSetup.readOptions(directory: root)
         XCTAssertEqual(saved.coreRefreshToken, "secret-token")
 
-        let resetNulls = await reloaded.response(to: request(
-            "/core/options", method: "POST",
-            body: #"{"image":null,"audio_input":null,"audio_output":null,"refresh_token":null}"#
-        ))
+        let resetNulls = await reloaded.response(
+            to: request(
+                "/core/options", method: "POST",
+                body: #"{"image":null,"audio_input":null,"audio_output":null,"refresh_token":null}"#
+            ))
         XCTAssertEqual(resetNulls.status, 200)
         let resetInfo = try await data(reloaded, "/core/info")
         XCTAssertEqual(resetInfo["image"] as? String, Self.facts.image)
@@ -196,9 +209,10 @@ final class SupervisorStatusEndpointTests: XCTestCase {
             architecture: "aarch64", port: 8123, ssl: false, diskFree: 1, diskTotal: 3,
             diskUsed: 2, healthy: true, internetAvailable: false,
             addons: [
-                .init(name: "File Editor", slug: "core_configurator", version: "5.8.0",
-                      versionLatest: "5.8.0", updateAvailable: false, state: "started",
-                      repository: "core", icon: true)
+                .init(
+                    name: "File Editor", slug: "core_configurator", version: "5.8.0",
+                    versionLatest: "5.8.0", updateAvailable: false, state: "started",
+                    repository: "core", icon: true)
             ],
             addonsRepositories: [
                 .init(name: "Home Assistant Apps", slug: "core")
@@ -223,21 +237,24 @@ final class SupervisorStatusEndpointTests: XCTestCase {
 
     func testSupervisorAndCoreOptionsPersistAcrossRestarts() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
 
         let first = try SupervisorStatusEndpoint(timezone: "UTC", directory: directory) { Self.facts }
-        let svUpdate = await first.response(to: request(
-            "/supervisor/options", method: "POST",
-            body: #"{"timezone":"Australia/Sydney","country":"AU"}"#
-        ))
+        let svUpdate = await first.response(
+            to: request(
+                "/supervisor/options", method: "POST",
+                body: #"{"timezone":"Australia/Sydney","country":"AU"}"#
+            ))
         XCTAssertEqual(svUpdate.status, 200)
-        let coreUpdate = await first.response(to: request(
-            "/core/options", method: "POST",
-            body: #"{"port":8443,"ssl":true}"#
-        ))
+        let coreUpdate = await first.response(
+            to: request(
+                "/core/options", method: "POST",
+                body: #"{"port":8443,"ssl":true}"#
+            ))
         XCTAssertEqual(coreUpdate.status, 200)
 
         let reloaded = try SupervisorStatusEndpoint(timezone: "UTC", directory: directory) { Self.facts }
@@ -257,7 +274,7 @@ final class SupervisorStatusEndpointTests: XCTestCase {
 
     func testHostInfoPopulatesTimeFields() async throws {
         let fixedDate = Date(timeIntervalSince1970: 1_766_127_892.5)
-        let endpoint = SupervisorStatusEndpoint(timezone: "UTC", now: { fixedDate }) { Self.facts }
+        let endpoint = SupervisorStatusEndpoint(timezone: "UTC", now: { fixedDate }, readFacts: { Self.facts })
         let host = try await data(endpoint, "/host/info")
         XCTAssertEqual(host["timezone"] as? String, "UTC")
         XCTAssertEqual(host["dt_utc"] as? String, "2025-12-19T07:04:52.500Z")
@@ -267,8 +284,9 @@ final class SupervisorStatusEndpointTests: XCTestCase {
 
     func testFullSupervisorOptionsValidationAndPersistence() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         XCTAssertEqual(try SupervisorSetup.prepare(directory: directory), .initialize)
 
@@ -281,37 +299,46 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         let endpoint = try SupervisorStatusEndpoint(
             timezone: "UTC",
             directory: directory,
-            reconcileRepositories: { sources in await recorder.record(sources) }
-        ) { Self.facts }
+            reconcileRepositories: { sources in await recorder.record(sources) },
+            readFacts: { Self.facts }
+        )
 
         // Reject invalid channel, logging, wait_boot, and non-bool feature flag
-        let invalidChannel = await endpoint.response(to: request("/supervisor/options", method: "POST",
-                                                                 body: #"{"channel":"nightly"}"#))
+        let invalidChannel = await endpoint.response(
+            to: request(
+                "/supervisor/options", method: "POST",
+                body: #"{"channel":"nightly"}"#))
         XCTAssertEqual(invalidChannel.status, 400)
-        let invalidLogging = await endpoint.response(to: request("/supervisor/options", method: "POST",
-                                                                 body: #"{"logging":"trace"}"#))
+        let invalidLogging = await endpoint.response(
+            to: request(
+                "/supervisor/options", method: "POST",
+                body: #"{"logging":"trace"}"#))
         XCTAssertEqual(invalidLogging.status, 400)
-        let invalidWaitBoot = await endpoint.response(to: request("/supervisor/options", method: "POST",
-                                                                  body: #"{"wait_boot":0}"#))
+        let invalidWaitBoot = await endpoint.response(
+            to: request(
+                "/supervisor/options", method: "POST",
+                body: #"{"wait_boot":0}"#))
         XCTAssertEqual(invalidWaitBoot.status, 400)
-        let invalidFeatureFlag = await endpoint.response(to: request("/supervisor/options", method: "POST",
-                                                                     body: #"{"feature_flags":{"x":"yes"}}"#))
+        let invalidFeatureFlag = await endpoint.response(
+            to: request(
+                "/supervisor/options", method: "POST",
+                body: #"{"feature_flags":{"x":"yes"}}"#))
         XCTAssertEqual(invalidFeatureFlag.status, 400)
 
         // Update all supported Supervisor options
         let payload = """
-        {
-            "channel": "beta",
-            "logging": "debug",
-            "debug": true,
-            "debug_block": true,
-            "auto_update": true,
-            "detect_blocking_io": true,
-            "feature_flags": {"experimental": true},
-            "wait_boot": 12,
-            "addons_repositories": ["https://github.com/example/repo"]
-        }
-        """
+            {
+                "channel": "beta",
+                "logging": "debug",
+                "debug": true,
+                "debug_block": true,
+                "auto_update": true,
+                "detect_blocking_io": true,
+                "feature_flags": {"experimental": true},
+                "wait_boot": 12,
+                "addons_repositories": ["https://github.com/example/repo"]
+            }
+            """
         let updateRes = await endpoint.response(to: request("/supervisor/options", method: "POST", body: payload))
         XCTAssertEqual(updateRes.status, 200)
         let recordedRepos = await recorder.repos
@@ -342,8 +369,9 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         let jobsDir = dir.appendingPathComponent("jobs", isDirectory: true)
         let backupsDir = dir.appendingPathComponent("backups", isDirectory: true)
         for sub in [logsDir, jobsDir, backupsDir] {
-            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: sub, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
         }
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -362,12 +390,14 @@ final class SupervisorStatusEndpointTests: XCTestCase {
             architecture: "aarch64", port: 9999, ssl: false, diskFree: 1, diskTotal: 3,
             diskUsed: 2, healthy: true, internetAvailable: true,
             addons: [
-                .init(name: "File Editor", slug: "core_configurator", version: "5.8.0",
-                      versionLatest: "5.9.0", updateAvailable: true, state: "started",
-                      repository: "core", icon: true),
-                .init(name: "SSH", slug: "core_ssh", version: "9.0.0",
-                      versionLatest: "9.0.0", updateAvailable: false, state: "started",
-                      repository: "core", icon: false)
+                .init(
+                    name: "File Editor", slug: "core_configurator", version: "5.8.0",
+                    versionLatest: "5.9.0", updateAvailable: true, state: "started",
+                    repository: "core", icon: true),
+                .init(
+                    name: "SSH", slug: "core_ssh", version: "9.0.0",
+                    versionLatest: "9.0.0", updateAvailable: false, state: "started",
+                    repository: "core", icon: false),
             ]
         )
 
@@ -381,8 +411,9 @@ final class SupervisorStatusEndpointTests: XCTestCase {
             timezone: "UTC",
             readSupervisorStats: { fixedStats },
             refreshUpdates: { await counters.incRefresh() },
-            repairSupervisor: { await counters.incRepair() }
-        ) { factsWithUpdates }
+            repairSupervisor: { await counters.incRepair() },
+            readFacts: { factsWithUpdates }
+        )
 
         let router = SupervisorRouter(
             logs: SupervisorLogEndpoint(log: try SupervisorLog(directory: logsDir)),
@@ -506,15 +537,17 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         let capture = Capture()
         let endpoint = SupervisorStatusEndpoint(
             timezone: "UTC",
-            updateSupervisor: { version in try await capture.record(version) }
-        ) { Self.facts }
+            updateSupervisor: { version in try await capture.record(version) },
+            readFacts: { Self.facts }
+        )
 
         // Non-POST rejected
         let getRes = await endpoint.response(to: request("/supervisor/update", method: "GET"))
         XCTAssertEqual(getRes.status, 405)
 
         // Unknown key rejected
-        let badBody = await endpoint.response(to: request("/supervisor/update", method: "POST", body: #"{"foo":"bar"}"#))
+        let badBody = await endpoint.response(
+            to: request("/supervisor/update", method: "POST", body: #"{"foo":"bar"}"#))
         XCTAssertEqual(badBody.status, 400)
 
         // Empty body succeeds
@@ -522,7 +555,8 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         XCTAssertEqual(okEmpty.status, 200)
 
         // Explicit version succeeds
-        let okVersion = await endpoint.response(to: request("/supervisor/update", method: "POST", body: #"{"version":"0.2.0"}"#))
+        let okVersion = await endpoint.response(
+            to: request("/supervisor/update", method: "POST", body: #"{"version":"0.2.0"}"#))
         XCTAssertEqual(okVersion.status, 200)
 
         // Pre-flight update error maps to 400
@@ -544,8 +578,9 @@ final class SupervisorStatusEndpointTests: XCTestCase {
     private func decodeData(_ response: SupervisorHTTPResponse) throws -> [String: Any] {
         XCTAssertEqual(response.status, 200)
         guard case .data(let body) = response.body,
-              let outer = try JSONSerialization.jsonObject(with: body) as? [String: Any],
-              let data = outer["data"] as? [String: Any] else {
+            let outer = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+            let data = outer["data"] as? [String: Any]
+        else {
             throw CocoaError(.fileReadCorruptFile)
         }
         return data
@@ -563,8 +598,9 @@ final class SupervisorStatusEndpointTests: XCTestCase {
         let response = await endpoint.response(to: request(path))
         XCTAssertEqual(response.status, 200)
         guard case .data(let body) = response.body,
-              let outer = try JSONSerialization.jsonObject(with: body) as? [String: Any],
-              let data = outer["data"] as? [String: Any] else {
+            let outer = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+            let data = outer["data"] as? [String: Any]
+        else {
             throw CocoaError(.fileReadCorruptFile)
         }
         return data

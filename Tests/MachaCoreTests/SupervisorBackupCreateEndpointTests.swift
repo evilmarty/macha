@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
@@ -10,16 +11,18 @@ final class SupervisorBackupCreateEndpointTests: XCTestCase {
             func record(_ request: SupervisorBackupRequest) { self.request = request }
         }
         let received = Received()
-        let job = SupervisorJob(id: UUID(), kind: .backup, created: Date(), version: 1,
-                                state: .running, reference: nil, error: nil)
+        let job = SupervisorJob(
+            id: UUID(), kind: .backup, created: Date(), version: 1,
+            state: .running, reference: nil, error: nil)
         let endpoint = SupervisorBackupCreateEndpoint { options in
             await received.record(options)
             return job
         }
-        let body = Data("""
-        {"name":"Fixture","password":"fixture-password","compressed":true,"background":true,
-         "homeassistant":true,"folders":["ssl"],"location":[".local"]}
-        """.utf8)
+        let body = Data(
+            """
+            {"name":"Fixture","password":"fixture-password","compressed":true,"background":true,
+             "homeassistant":true,"folders":["ssl"],"location":[".local"]}
+            """.utf8)
         let response = await endpoint.response(to: request(body))
         XCTAssertEqual(response.status, 200)
         guard case .data(let data) = response.body else { return XCTFail("Expected JSON response") }
@@ -36,8 +39,9 @@ final class SupervisorBackupCreateEndpointTests: XCTestCase {
     }
 
     func testSynchronousBackupReturnsJobIDAndSlug() async throws {
-        let completed = SupervisorJob(id: UUID(), kind: .backup, created: Date(), version: 1,
-                                      state: .succeeded, reference: "abcd1234", error: nil)
+        let completed = SupervisorJob(
+            id: UUID(), kind: .backup, created: Date(), version: 1,
+            state: .succeeded, reference: "abcd1234", error: nil)
         let endpoint = SupervisorBackupCreateEndpoint { options in
             XCTAssertFalse(options.background)
             return completed
@@ -53,13 +57,16 @@ final class SupervisorBackupCreateEndpointTests: XCTestCase {
 
     func testReturnedJobIDIsQueryableViaJobEndpoint() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let createEndpoint = SupervisorBackupCreateEndpoint { _ in try await jobs.start(.backup) }
         let jobEndpoint = SupervisorJobEndpoint(jobs: jobs)
-        let body = Data(#"{"name":"Fixture","compressed":true,"background":true,"homeassistant":true,"folders":["ssl"],"location":[".local"]}"#.utf8)
+        let body = Data(
+            #"{"name":"Fixture","compressed":true,"background":true,"homeassistant":true,"folders":["ssl"],"location":[".local"]}"#
+                .utf8)
         let createResponse = await createEndpoint.response(to: request(body))
         XCTAssertEqual(createResponse.status, 200)
         guard case .data(let data) = createResponse.body else { return XCTFail("Expected JSON response") }
@@ -67,24 +74,27 @@ final class SupervisorBackupCreateEndpointTests: XCTestCase {
         let result = try XCTUnwrap(object["data"] as? [String: Any])
         let jobID = try XCTUnwrap(result["job_id"] as? String)
 
-        let lookup = await jobEndpoint.response(to: SupervisorHTTPRequest(
-            method: "GET", target: "/jobs/\(jobID)", range: nil, body: Data()
-        ))
+        let lookup = await jobEndpoint.response(
+            to: SupervisorHTTPRequest(
+                method: "GET", target: "/jobs/\(jobID)", range: nil, body: Data()
+            ))
         XCTAssertEqual(lookup.status, 200)
     }
 
     func testRejectsUnsupportedScopesAndBusyJobs() async {
         let endpoint = SupervisorBackupCreateEndpoint { _ in throw SupervisorJobError.busy }
-        let unsupported = Data("""
-        {"name":"Fixture","compressed":true,"background":true,
-         "homeassistant":true,"folders":["ssl","bogus"],"location":[".local"]}
-        """.utf8)
+        let unsupported = Data(
+            """
+            {"name":"Fixture","compressed":true,"background":true,
+             "homeassistant":true,"folders":["ssl","bogus"],"location":[".local"]}
+            """.utf8)
         let rejected = await endpoint.response(to: request(unsupported))
         XCTAssertEqual(rejected.status, 400)
-        let valid = Data("""
-        {"name":"Fixture","compressed":true,"background":true,
-         "homeassistant":true,"folders":["ssl","media"],"location":[".local"]}
-        """.utf8)
+        let valid = Data(
+            """
+            {"name":"Fixture","compressed":true,"background":true,
+             "homeassistant":true,"folders":["ssl","media"],"location":[".local"]}
+            """.utf8)
         let busy = await endpoint.response(to: request(valid))
         XCTAssertEqual(busy.status, 409)
     }
@@ -95,16 +105,18 @@ final class SupervisorBackupCreateEndpointTests: XCTestCase {
             func record(_ request: SupervisorBackupRequest) { self.request = request }
         }
         let received = Received()
-        let job = SupervisorJob(id: UUID(), kind: .backup, created: Date(), version: 1,
-                                state: .running, reference: nil, error: nil)
+        let job = SupervisorJob(
+            id: UUID(), kind: .backup, created: Date(), version: 1,
+            state: .running, reference: nil, error: nil)
         let endpoint = SupervisorBackupCreateEndpoint { options in
             await received.record(options)
             return job
         }
-        let body = Data("""
-        {"name":"Manual","compressed":true,"background":true,
-         "homeassistant":true,"folders":["ssl"],"addons":"ALL","location":[".local"]}
-        """.utf8)
+        let body = Data(
+            """
+            {"name":"Manual","compressed":true,"background":true,
+             "homeassistant":true,"folders":["ssl"],"addons":"ALL","location":[".local"]}
+            """.utf8)
         let response = await endpoint.response(to: request(body))
         XCTAssertEqual(response.status, 200)
         let options = await received.request
@@ -120,12 +132,14 @@ final class SupervisorBackupCreateEndpointTests: XCTestCase {
         let capture = Capture()
         let endpoint = SupervisorBackupCreateEndpoint { options in
             await capture.set(options)
-            return SupervisorJob(id: UUID(), kind: .backup, created: Date(), version: 1,
-                                 state: .succeeded, reference: "abcd1234", error: nil)
+            return SupervisorJob(
+                id: UUID(), kind: .backup, created: Date(), version: 1,
+                state: .succeeded, reference: "abcd1234", error: nil)
         }
-        let response = await endpoint.response(to: SupervisorHTTPRequest(
-            method: "POST", target: "/backups/new/full", range: nil, body: Data()
-        ))
+        let response = await endpoint.response(
+            to: SupervisorHTTPRequest(
+                method: "POST", target: "/backups/new/full", range: nil, body: Data()
+            ))
         XCTAssertEqual(response.status, 200)
         let last = await capture.last
         let captured = try XCTUnwrap(last)

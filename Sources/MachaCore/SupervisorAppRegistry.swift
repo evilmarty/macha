@@ -17,7 +17,8 @@ enum SupervisorAppBootConfig: String, Codable, Sendable {
 enum SupervisorAppWatchdog {
     static func validTemplate(_ value: String) -> Bool {
         guard !value.isEmpty, value.utf8.count <= 1024,
-              !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+        else {
             return false
         }
         return resolvedURL(template: value, host: "127.0.0.1", ingressPort: 8099) != nil
@@ -36,10 +37,11 @@ enum SupervisorAppWatchdog {
             expanded.replaceSubrange(start.lowerBound...end, with: String(port))
         }
         guard !expanded.contains("["), !expanded.contains("]"),
-              let components = URLComponents(string: expanded),
-              let scheme = components.scheme?.lowercased(),
-              ["http", "https", "tcp"].contains(scheme),
-              let parsedHost = components.host, !parsedHost.isEmpty else {
+            let components = URLComponents(string: expanded),
+            let scheme = components.scheme?.lowercased(),
+            ["http", "https", "tcp"].contains(scheme),
+            let parsedHost = components.host, !parsedHost.isEmpty
+        else {
             return nil
         }
         if scheme == "tcp", components.port == nil {
@@ -90,8 +92,10 @@ struct SupervisorAppIngress: Codable, Equatable, Sendable {
     let dynamicPort: Bool
     var panel: Bool
 
-    init(port: UInt16, entry: String, admin: Bool, title: String = "",
-         icon: String = "mdi:puzzle", stream: Bool = false, dynamicPort: Bool = false, panel: Bool = false) {
+    init(
+        port: UInt16, entry: String, admin: Bool, title: String = "",
+        icon: String = "mdi:puzzle", stream: Bool = false, dynamicPort: Bool = false, panel: Bool = false
+    ) {
         self.port = port
         self.entry = entry
         self.admin = admin
@@ -137,9 +141,10 @@ struct SupervisorAppMapping: Codable, Equatable, Sendable {
         guard path.hasPrefix("/"), path.utf8.count <= 1024, !path.utf8.contains(0) else { return false }
         let components = path.split(separator: "/", omittingEmptySubsequences: false)
         guard components.count > 1, components.dropFirst().allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
-              let first = components.dropFirst().first,
-              !["proc", "sys", "dev", "run"].contains(first),
-              (data || first != "data") else { return false }
+            let first = components.dropFirst().first,
+            !["proc", "sys", "dev", "run"].contains(first),
+            data || first != "data"
+        else { return false }
         return true
     }
 }
@@ -149,7 +154,7 @@ struct SupervisorAppUlimit: Codable, Equatable, Sendable {
         "RLIMIT_AS", "RLIMIT_CORE", "RLIMIT_CPU", "RLIMIT_DATA",
         "RLIMIT_FSIZE", "RLIMIT_LOCKS", "RLIMIT_MEMLOCK", "RLIMIT_MSGQUEUE",
         "RLIMIT_NICE", "RLIMIT_NOFILE", "RLIMIT_NPROC", "RLIMIT_RSS",
-        "RLIMIT_RTPRIO", "RLIMIT_RTTIME", "RLIMIT_SIGPENDING", "RLIMIT_STACK"
+        "RLIMIT_RTPRIO", "RLIMIT_RTTIME", "RLIMIT_SIGPENDING", "RLIMIT_STACK",
     ]
 
     let name: String
@@ -215,22 +220,24 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
     var declaredServices: [SupervisorAppServiceAccess] { services ?? [] }
     var declaredDiscovery: [String] { discovery ?? [] }
 
-    init(slug: String, image: String, imageDigest: String, version: String, options: Data,
-         optionsSchema: Data? = nil, supervisorAPI: Bool = false, supervisorRole: SupervisorAppRole? = nil,
-         homeAssistantAPI: Bool = false, authAPI: Bool? = nil,
-         services: [SupervisorAppServiceAccess]? = nil,
-         discovery: [String]? = nil,
-         environment: [String: String] = [:], ports: [SupervisorAppPort] = [],
-         ingress: SupervisorAppIngress? = nil,
-         useInit: Bool = true, tmpfs: Bool = false, stdin: Bool = false,
-         ulimits: [SupervisorAppUlimit] = [], journald: Bool = false,
-         realtime: Bool? = nil, uart: Bool? = nil, audio: Bool? = nil,
-         audioInput: String? = nil, audioOutput: String? = nil,
-         mappings: [SupervisorAppMapping]? = nil,
-         boot: SupervisorAppBoot = .manual, bootConfig: SupervisorAppBootConfig = .auto,
-         autoUpdate: Bool = false, watchdog: Bool = false, watchdogURL: String? = nil,
-         protected: Bool = true, systemManaged: Bool = false,
-         systemManagedConfigEntry: String? = nil, state: State) {
+    init(
+        slug: String, image: String, imageDigest: String, version: String, options: Data,
+        optionsSchema: Data? = nil, supervisorAPI: Bool = false, supervisorRole: SupervisorAppRole? = nil,
+        homeAssistantAPI: Bool = false, authAPI: Bool? = nil,
+        services: [SupervisorAppServiceAccess]? = nil,
+        discovery: [String]? = nil,
+        environment: [String: String] = [:], ports: [SupervisorAppPort] = [],
+        ingress: SupervisorAppIngress? = nil,
+        useInit: Bool = true, tmpfs: Bool = false, stdin: Bool = false,
+        ulimits: [SupervisorAppUlimit] = [], journald: Bool = false,
+        realtime: Bool? = nil, uart: Bool? = nil, audio: Bool? = nil,
+        audioInput: String? = nil, audioOutput: String? = nil,
+        mappings: [SupervisorAppMapping]? = nil,
+        boot: SupervisorAppBoot = .manual, bootConfig: SupervisorAppBootConfig = .auto,
+        autoUpdate: Bool = false, watchdog: Bool = false, watchdogURL: String? = nil,
+        protected: Bool = true, systemManaged: Bool = false,
+        systemManagedConfigEntry: String? = nil, state: State
+    ) {
         self.slug = slug
         self.image = image
         self.imageDigest = imageDigest
@@ -270,8 +277,8 @@ struct SupervisorAppRecord: Codable, Equatable, Sendable {
 
     static func validSlug(_ value: String) -> Bool {
         let slug = value.utf8
-        return !slug.isEmpty && slug.count <= 128 && value != "." && value != ".." &&
-            slug.allSatisfy {
+        return !slug.isEmpty && slug.count <= 128 && value != "." && value != ".."
+            && slug.allSatisfy {
                 (48...57).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 || $0 == 46
             }
     }
@@ -314,8 +321,9 @@ actor SupervisorAppRegistry {
 
     // The parent Supervisor must hold its exclusive lock while this registry is open.
     init(directory: URL, onChange: (@Sendable ([SupervisorAppRecord]) -> Void)? = nil) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw Self.posixError() }
         do {
@@ -405,9 +413,9 @@ actor SupervisorAppRegistry {
         if record.state == state { return }
         switch (record.state, state) {
         case (.stopped, .starting), (.interrupted, .starting), (.interrupted, .stopped),
-             (.starting, .running), (.starting, .interrupted),
-             (.running, .stopping), (.running, .interrupted),
-             (.stopping, .stopped), (.stopping, .interrupted):
+            (.starting, .running), (.starting, .interrupted),
+            (.running, .stopping), (.running, .interrupted),
+            (.stopping, .stopped), (.stopping, .interrupted):
             break
         default:
             throw SupervisorAppRegistryError.invalidTransition
@@ -418,10 +426,12 @@ actor SupervisorAppRegistry {
         try save(next)
     }
 
-    func configure(_ slug: String, options: Data? = nil, panel: Bool? = nil,
-                   boot: SupervisorAppBoot? = nil, autoUpdate: Bool? = nil,
-                   watchdog: Bool? = nil, ports: [SupervisorAppPort]? = nil,
-                   audioInput: String?? = nil, audioOutput: String?? = nil) throws {
+    func configure(
+        _ slug: String, options: Data? = nil, panel: Bool? = nil,
+        boot: SupervisorAppBoot? = nil, autoUpdate: Bool? = nil,
+        watchdog: Bool? = nil, ports: [SupervisorAppPort]? = nil,
+        audioInput: String?? = nil, audioOutput: String?? = nil
+    ) throws {
         try ensureAvailable()
         guard var record = apps[slug] else { throw SupervisorAppRegistryError.notFound }
         guard record.state == .stopped || record.state == .interrupted || record.state == .running else {
@@ -492,7 +502,8 @@ actor SupervisorAppRegistry {
     }
 
     private func save(_ next: [String: SupervisorAppRecord]) throws {
-        let data = try PropertyListEncoder().encode(Snapshot(version: 1, apps: next.values.sorted { $0.slug < $1.slug }))
+        let data = try PropertyListEncoder().encode(
+            Snapshot(version: 1, apps: next.values.sorted { $0.slug < $1.slug }))
         guard data.count <= Self.maximumBytes else { throw SupervisorAppRegistryError.invalidRecord }
         let name = ".\(UUID().uuidString.lowercased()).tmp"
         let fd = openat(directoryFD, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -516,7 +527,8 @@ actor SupervisorAppRegistry {
             isOpen = false
             guard closeResult == 0 else { throw Self.posixError() }
             guard renameat(directoryFD, name, directoryFD, Self.stateName) == 0,
-                  fsync(directoryFD) == 0 else { throw Self.posixError() }
+                fsync(directoryFD) == 0
+            else { throw Self.posixError() }
             apps = next
             onChange?(next.values.sorted { $0.slug < $1.slug })
         } catch {
@@ -537,8 +549,9 @@ actor SupervisorAppRegistry {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw posixError() }
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-              info.st_mode & 0o077 == 0, info.st_nlink == 1,
-              info.st_size > 0, info.st_size <= maximumBytes else {
+            info.st_mode & 0o077 == 0, info.st_nlink == 1,
+            info.st_size > 0, info.st_size <= maximumBytes
+        else {
             throw SupervisorAppRegistryError.invalidRecord
         }
         var data = Data()
@@ -564,63 +577,70 @@ actor SupervisorAppRegistry {
 
     static func valid(_ app: SupervisorAppRecord) -> Bool {
         guard SupervisorAppRecord.validSlug(app.slug),
-              app.ingress.map({ ingress in
-                  ingress.port > 0 && ingress.entry.utf8.count <= 1024 &&
-                  ingress.title.utf8.count <= 256 && !ingress.title.unicodeScalars.contains(where: {
-                      CharacterSet.controlCharacters.contains($0)
-                  }) && !ingress.icon.isEmpty && ingress.icon.utf8.count <= 128 &&
-                  ingress.icon.utf8.allSatisfy({ (33...126).contains($0) }) &&
-                  !app.ports.contains(where: { $0.transport == .tcp && $0.guest == ingress.port }) &&
-                  !ingress.entry.hasPrefix("/") && ingress.entry.utf8.allSatisfy({
-                      (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ||
-                          [45, 46, 47, 95, 126].contains($0)
-                  }) &&
-                  ingress.entry.split(separator: "/", omittingEmptySubsequences: false)
-                      .allSatisfy({ $0 != "." && $0 != ".." && !$0.contains("\\") })
-              }) ?? true,
-              !app.image.isEmpty, app.image.utf8.count <= 1024,
-              app.imageDigest.hasPrefix("sha256:"), app.imageDigest.utf8.count == 71,
-              app.imageDigest.dropFirst(7).utf8.allSatisfy({
-                  (48...57).contains($0) || (97...102).contains($0)
-              }),
-              !app.version.isEmpty, app.version.utf8.count <= 256,
-              app.options.count <= 1_048_576,
-              (try? JSONSerialization.jsonObject(with: app.options)) is [String: Any],
-              app.optionsSchema.map({ $0.count <= 1_048_576 &&
-                  (try? JSONSerialization.jsonObject(with: $0)) is [String: Any] }) ?? true,
-              app.environment.count <= 64,
-              app.environment.allSatisfy({ key, value in
-                  !key.isEmpty && key.utf8.count <= 128 &&
-                      !["SUPERVISOR", "SUPERVISOR_API", "SUPERVISOR_SOCKET",
-                        "SUPERVISOR_TOKEN", "HASSIO_TOKEN"].contains(key) &&
-                      key.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) ||
-                          (97...122).contains($0) || $0 == 95 } &&
-                      value.utf8.count <= 4096 && !value.utf8.contains(0)
-              }),
-              app.ports.count <= 64, app.ports.allSatisfy({ $0.host != 0 && $0.guest != 0 }),
-              Set(app.ports.map { "\($0.host)/\($0.transport.rawValue)" }).count == app.ports.count,
-              Set(app.ports.map(\.key)).count == app.ports.count,
-              app.ulimits.count <= 16, app.ulimits.allSatisfy(\.isValid),
-              Set(app.ulimits.map(\.name)).count == app.ulimits.count,
-              (app.mappings?.count ?? 0) <= SupervisorAppMapping.Folder.allCases.count,
-              Set((app.mappings ?? []).map(\.folder)).count == (app.mappings?.count ?? 0),
-              (app.mappings ?? []).allSatisfy({
-                  SupervisorAppMapping.validDestination($0.destination, data: $0.folder == .data)
-              }),
-              app.systemManagedConfigEntry.map({ entry in
-                  app.systemManaged && !entry.isEmpty && entry.utf8.count <= 256 &&
-                      !entry.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
-              }) ?? true,
-              !(app.bootConfig == .manualOnly && app.boot == .auto),
-              app.audioInput.map({ app.usesAudio && HostAudioDeviceInfo.isValidProfileName($0) }) ?? true,
-              app.audioOutput.map({ app.usesAudio && HostAudioDeviceInfo.isValidProfileName($0) }) ?? true,
-              app.watchdogURL.map({ SupervisorAppWatchdog.validTemplate($0) }) ?? true else { return false }
+            app.ingress.map({ ingress in
+                ingress.port > 0 && ingress.entry.utf8.count <= 1024 && ingress.title.utf8.count <= 256
+                    && !ingress.title.unicodeScalars.contains(where: {
+                        CharacterSet.controlCharacters.contains($0)
+                    }) && !ingress.icon.isEmpty && ingress.icon.utf8.count <= 128
+                    && ingress.icon.utf8.allSatisfy({ (33...126).contains($0) })
+                    && !app.ports.contains(where: { $0.transport == .tcp && $0.guest == ingress.port })
+                    && !ingress.entry.hasPrefix("/")
+                    && ingress.entry.utf8.allSatisfy({
+                        (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                            || [45, 46, 47, 95, 126].contains($0)
+                    })
+                    && ingress.entry.split(separator: "/", omittingEmptySubsequences: false)
+                        .allSatisfy({ $0 != "." && $0 != ".." && !$0.contains("\\") })
+            }) ?? true,
+            !app.image.isEmpty, app.image.utf8.count <= 1024,
+            app.imageDigest.hasPrefix("sha256:"), app.imageDigest.utf8.count == 71,
+            app.imageDigest.dropFirst(7).utf8.allSatisfy({
+                (48...57).contains($0) || (97...102).contains($0)
+            }),
+            !app.version.isEmpty, app.version.utf8.count <= 256,
+            app.options.count <= 1_048_576,
+            (try? JSONSerialization.jsonObject(with: app.options)) is [String: Any],
+            app.optionsSchema.map({
+                $0.count <= 1_048_576 && (try? JSONSerialization.jsonObject(with: $0)) is [String: Any]
+            }) ?? true,
+            app.environment.count <= 64,
+            app.environment.allSatisfy({ key, value in
+                !key.isEmpty && key.utf8.count <= 128
+                    && ![
+                        "SUPERVISOR", "SUPERVISOR_API", "SUPERVISOR_SOCKET",
+                        "SUPERVISOR_TOKEN", "HASSIO_TOKEN",
+                    ].contains(key)
+                    && key.utf8.allSatisfy {
+                        (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 95
+                    } && value.utf8.count <= 4096 && !value.utf8.contains(0)
+            }),
+            app.ports.count <= 64, app.ports.allSatisfy({ $0.host != 0 && $0.guest != 0 }),
+            Set(app.ports.map { "\($0.host)/\($0.transport.rawValue)" }).count == app.ports.count,
+            Set(app.ports.map(\.key)).count == app.ports.count,
+            app.ulimits.count <= 16, app.ulimits.allSatisfy(\.isValid),
+            Set(app.ulimits.map(\.name)).count == app.ulimits.count,
+            (app.mappings?.count ?? 0) <= SupervisorAppMapping.Folder.allCases.count,
+            Set((app.mappings ?? []).map(\.folder)).count == (app.mappings?.count ?? 0),
+            (app.mappings ?? []).allSatisfy({
+                SupervisorAppMapping.validDestination($0.destination, data: $0.folder == .data)
+            }),
+            app.systemManagedConfigEntry.map({ entry in
+                app.systemManaged && !entry.isEmpty && entry.utf8.count <= 256
+                    && !entry.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+            }) ?? true,
+            !(app.bootConfig == .manualOnly && app.boot == .auto),
+            app.audioInput.map({ app.usesAudio && HostAudioDeviceInfo.isValidProfileName($0) }) ?? true,
+            app.audioOutput.map({ app.usesAudio && HostAudioDeviceInfo.isValidProfileName($0) }) ?? true,
+            app.watchdogURL.map({ SupervisorAppWatchdog.validTemplate($0) }) ?? true
+        else { return false }
         var paths = (app.mappings ?? []).map(\.destination)
         if !(app.mappings ?? []).contains(where: { $0.folder == .data }) { paths.append("/data") }
         for (index, path) in paths.enumerated() {
-            guard !paths.dropFirst(index + 1).contains(where: {
-                $0 == path || $0.hasPrefix(path + "/") || path.hasPrefix($0 + "/")
-            }) else { return false }
+            guard
+                !paths.dropFirst(index + 1).contains(where: {
+                    $0 == path || $0.hasPrefix(path + "/") || path.hasPrefix($0 + "/")
+                })
+            else { return false }
         }
         return true
     }

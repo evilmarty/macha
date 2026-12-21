@@ -18,8 +18,9 @@ enum BackupMetadataReader {
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_dev == seal.device, info.st_ino == seal.inode,
-              info.st_size == seal.size, info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1 else {
+            info.st_size == seal.size, info.st_mode & S_IFMT == S_IFREG,
+            info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1
+        else {
             throw Error.invalidArchive
         }
         guard let archive = archive_read_new() else { throw Error.invalidArchive }
@@ -42,10 +43,11 @@ enum BackupMetadataReader {
             while name.hasPrefix("./") { name.removeFirst(2) }
             let size = archive_entry_size(entry)
             guard Self.isAllowedOuterMember(name),
-                  names.count < 256,
-                  names.insert(name).inserted,
-                  archive_entry_filetype(entry) == S_IFREG, archive_entry_hardlink(entry) == nil,
-                  size > 0 else {
+                names.count < 256,
+                names.insert(name).inserted,
+                archive_entry_filetype(entry) == S_IFREG, archive_entry_hardlink(entry) == nil,
+                size > 0
+            else {
                 throw Error.invalidArchive
             }
             if name == "backup.json" {
@@ -108,14 +110,15 @@ enum BackupMetadataReader {
     private static func validate(_ data: Data, names: Set<String>) throws -> Data {
         try DuplicateJSONKeys.check(data)
         guard var metadata = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let version = metadata["version"] as? NSNumber, !isBoolean(version), version == 2,
-              let type = metadata["type"] as? String, ["full", "partial"].contains(type),
-              let slug = metadata["slug"] as? String, slug.utf8.count == 8,
-              slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-              let name = metadata["name"] as? String, !name.isEmpty,
-              let date = metadata["date"] as? String, validDate(date),
-              let compressed = metadata["compressed"] as? NSNumber, isBoolean(compressed),
-              let protected = metadata["protected"] as? NSNumber, isBoolean(protected) else {
+            let version = metadata["version"] as? NSNumber, !isBoolean(version), version == 2,
+            let type = metadata["type"] as? String, ["full", "partial"].contains(type),
+            let slug = metadata["slug"] as? String, slug.utf8.count == 8,
+            slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+            let name = metadata["name"] as? String, !name.isEmpty,
+            let date = metadata["date"] as? String, validDate(date),
+            let compressed = metadata["compressed"] as? NSNumber, isBoolean(compressed),
+            let protected = metadata["protected"] as? NSNumber, isBoolean(protected)
+        else {
             throw Error.invalidMetadata
         }
         let hasHomeAssistant: Bool
@@ -152,9 +155,10 @@ enum BackupMetadataReader {
             guard let array = value as? [[String: Any]] else { throw Error.invalidMetadata }
             for item in array {
                 guard let addonSlug = item["slug"] as? String, SupervisorAppRecord.validSlug(addonSlug),
-                      !addonSlugs.contains(addonSlug),
-                      let addonName = item["name"] as? String, !addonName.isEmpty,
-                      let addonVersion = item["version"] as? String, !addonVersion.isEmpty else {
+                    !addonSlugs.contains(addonSlug),
+                    let addonName = item["name"] as? String, !addonName.isEmpty,
+                    let addonVersion = item["version"] as? String, !addonVersion.isEmpty
+                else {
                     throw Error.invalidMetadata
                 }
                 if let size = item["size"], !(size is NSNull) {
@@ -192,11 +196,14 @@ enum BackupMetadataReader {
     }
 
     private static func validDate(_ value: String) -> Bool {
-        let pattern = #"^([0-9]{4})(?:-([0-9]{2})-([0-9]{2})|([0-9]{2})([0-9]{2})|-W([0-9]{2})(?:-([1-7]))?|W([0-9]{2})([1-7])?)(?:[\s\S](.+))?$"#
+        let pattern =
+            #"^([0-9]{4})(?:-([0-9]{2})-([0-9]{2})|([0-9]{2})([0-9]{2})|-W([0-9]{2})(?:-([1-7]))?|W([0-9]{2})([1-7])?)(?:[\s\S](.+))?$"#
         guard let parts = match(pattern, value), let year = parts[0].flatMap(Int.init),
-              year > 0 else { return false }
+            year > 0
+        else { return false }
         if let month = (parts[1] ?? parts[3]).flatMap(Int.init),
-           let day = (parts[2] ?? parts[4]).flatMap(Int.init) {
+            let day = (parts[2] ?? parts[4]).flatMap(Int.init)
+        {
             guard (1...12).contains(month) else { return false }
             let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
             let days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
@@ -213,12 +220,14 @@ enum BackupMetadataReader {
             let weekday = (parts[6] ?? parts[8]).flatMap(Int.init) ?? 1
             components.weekday = weekday % 7 + 1
             guard let date = calendar.date(from: components),
-                  calendar.component(.yearForWeekOfYear, from: date) == year,
-                  calendar.component(.weekOfYear, from: date) == week,
-                  (1...9999).contains(calendar.component(.year, from: date)) else { return false }
+                calendar.component(.yearForWeekOfYear, from: date) == year,
+                calendar.component(.weekOfYear, from: date) == week,
+                (1...9999).contains(calendar.component(.year, from: date))
+            else { return false }
         }
         guard let time = parts[9] else { return true }
-        let patternTime = #"^([0-9]{2})(?::([0-9]{2})(?::([0-9]{2}))?|([0-9]{2})([0-9]{2})?)?(?:[.,][0-9]+)?(Z|[+-].+)?$"#
+        let patternTime =
+            #"^([0-9]{2})(?::([0-9]{2})(?::([0-9]{2}))?|([0-9]{2})([0-9]{2})?)?(?:[.,][0-9]+)?(Z|[+-].+)?$"#
         guard let clock = match(patternTime, time), validClock(clock, start: 0) else { return false }
         guard let zone = clock[5], zone != "Z" else { return true }
         let patternZone = #"^[+-]([0-9]{2})(?::([0-9]{2})(?::([0-9]{2}))?|([0-9]{2})([0-9]{2})?)?(?:[.,][0-9]+)?$"#
@@ -235,8 +244,9 @@ enum BackupMetadataReader {
 
     private static func match(_ pattern: String, _ value: String) -> [String?]? {
         guard let expression = try? NSRegularExpression(pattern: pattern),
-              let result = expression.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
-              let whole = Range(result.range, in: value), whole == value.startIndex..<value.endIndex else {
+            let result = expression.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
+            let whole = Range(result.range, in: value), whole == value.startIndex..<value.endIndex
+        else {
             return nil
         }
         return (1..<result.numberOfRanges).map { index in

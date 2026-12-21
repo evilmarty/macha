@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 private actor AppJobGate {
@@ -33,8 +34,9 @@ private actor AppJobNotifications {
 final class SupervisorAppJobsTests: XCTestCase {
     func testAppJobsAreVisibleAndSerializeWithBackups() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let notifications = AppJobNotifications()
@@ -60,8 +62,9 @@ final class SupervisorAppJobsTests: XCTestCase {
 
     func testAppJobFailureIsRecordedWithoutErrorDetails() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let coordinator = SupervisorAppJobs(jobs: jobs, notify: { _ in }, report: { _ in })

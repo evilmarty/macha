@@ -52,16 +52,18 @@ struct SupervisorBackupMetadata: Decodable, Sendable {
         let left = try decoder.decode(Self.self, from: first)
         let right = try decoder.decode(Self.self, from: second)
         guard let leftDocument = try JSONSerialization.jsonObject(with: first) as? [String: Any],
-              let rightDocument = try JSONSerialization.jsonObject(with: second) as? [String: Any] else {
+            let rightDocument = try JSONSerialization.jsonObject(with: second) as? [String: Any]
+        else {
             throw SupervisorBackupStorageError.invalidManifest
         }
         guard left.slug == right.slug, left.name == right.name, left.date == right.date,
-              left.type == right.type, left.compressed == right.compressed,
-              left.homeassistant?.version == right.homeassistant?.version,
-              left.homeassistant?.excludeDatabase == right.homeassistant?.excludeDatabase,
-              left.folders == right.folders,
-              left.addons == right.addons,
-              left.repositories == right.repositories else { return false }
+            left.type == right.type, left.compressed == right.compressed,
+            left.homeassistant?.version == right.homeassistant?.version,
+            left.homeassistant?.excludeDatabase == right.homeassistant?.excludeDatabase,
+            left.folders == right.folders,
+            left.addons == right.addons,
+            left.repositories == right.repositories
+        else { return false }
         return NSDictionary(dictionary: ["value": leftDocument["extra"] ?? NSNull()])
             .isEqual(to: ["value": rightDocument["extra"] ?? NSNull()])
     }
@@ -84,7 +86,8 @@ enum SupervisorBackupMetadataInspector {
         guard try SupervisorRestorePipeline.seal(workspace, maximumBytes: maxArchiveBytes) == before else {
             throw Error.changedArchive
         }
-        return Result(metadata: try JSONDecoder().decode(SupervisorBackupMetadata.self, from: document),
-                      document: document, seal: before)
+        return Result(
+            metadata: try JSONDecoder().decode(SupervisorBackupMetadata.self, from: document),
+            document: document, seal: before)
     }
 }

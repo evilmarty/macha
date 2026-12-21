@@ -104,8 +104,9 @@ private final class CoreAudioQueueInputStream: AudioInputStream, @unchecked Send
         onData: @escaping @Sendable (Data) -> Void
     ) throws {
         guard sampleSpec.isValid,
-              sampleSpec.format != .alaw,
-              sampleSpec.format != .ulaw else {
+            sampleSpec.format != .alaw,
+            sampleSpec.format != .ulaw
+        else {
             throw HostAudioCaptureError.unsupportedSampleSpec
         }
         self.sampleSpec = sampleSpec

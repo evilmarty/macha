@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class MachaUpdateCheckerTests: XCTestCase {
@@ -28,7 +29,8 @@ final class MachaUpdateCheckerTests: XCTestCase {
     func testCheckerFetchesByChannelAndUsesETag() async throws {
         actor FetchStub {
             var requests: [(url: URL, etag: String?)] = []
-            var nextResult: Result<MachaUpdateChecker.FetchResponse, Error> = .success(.init(statusCode: 200, data: Data()))
+            var nextResult: Result<MachaUpdateChecker.FetchResponse, Error> = .success(
+                .init(statusCode: 200, data: Data()))
 
             func set(_ result: Result<MachaUpdateChecker.FetchResponse, Error>) { nextResult = result }
             func fetch(_ url: URL, etag: String?) throws -> MachaUpdateChecker.FetchResponse {
@@ -44,20 +46,20 @@ final class MachaUpdateCheckerTests: XCTestCase {
         })
 
         let stablePayload = """
-        {
-          "tag_name": "v0.2.0",
-          "draft": false,
-          "prerelease": false,
-          "html_url": "https://github.com/evilmarty/macha/releases/tag/v0.2.0",
-          "assets": [
             {
-              "name": "macHA-0.2.0.zip",
-              "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.2.0/macHA-0.2.0.zip",
-              "digest": "sha256:\(Self.sampleDigest)"
+              "tag_name": "v0.2.0",
+              "draft": false,
+              "prerelease": false,
+              "html_url": "https://github.com/evilmarty/macha/releases/tag/v0.2.0",
+              "assets": [
+                {
+                  "name": "macHA-0.2.0.zip",
+                  "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.2.0/macHA-0.2.0.zip",
+                  "digest": "sha256:\(Self.sampleDigest)"
+                }
+              ]
             }
-          ]
-        }
-        """
+            """
         await stub.set(.success(.init(statusCode: 200, data: Data(stablePayload.utf8), etag: "\"etag-1\"")))
 
         let stable = try await checker.refresh(channel: "stable")
@@ -74,44 +76,44 @@ final class MachaUpdateCheckerTests: XCTestCase {
 
         // Switching to beta channel clears ETag on request and picks highest non-draft release
         let betaPayload = """
-        [
-          {
-            "tag_name": "v0.4.0-alpha.1",
-            "draft": true,
-            "prerelease": true,
-            "assets": [
+            [
               {
-                "name": "macHA-0.4.0-alpha.1.zip",
-                "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.4.0-alpha.1/macHA-0.4.0-alpha.1.zip"
+                "tag_name": "v0.4.0-alpha.1",
+                "draft": true,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "macHA-0.4.0-alpha.1.zip",
+                    "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.4.0-alpha.1/macHA-0.4.0-alpha.1.zip"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v0.3.0-beta.2",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/evilmarty/macha/releases/tag/v0.3.0-beta.2",
+                "assets": [
+                  {
+                    "name": "macHA-0.3.0-beta.2.zip",
+                    "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.3.0-beta.2/macHA-0.3.0-beta.2.zip",
+                    "digest": "sha256:\(Self.sampleDigest)"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v0.2.0",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "macHA-0.2.0.zip",
+                    "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.2.0/macHA-0.2.0.zip"
+                  }
+                ]
               }
             ]
-          },
-          {
-            "tag_name": "v0.3.0-beta.2",
-            "draft": false,
-            "prerelease": true,
-            "html_url": "https://github.com/evilmarty/macha/releases/tag/v0.3.0-beta.2",
-            "assets": [
-              {
-                "name": "macHA-0.3.0-beta.2.zip",
-                "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.3.0-beta.2/macHA-0.3.0-beta.2.zip",
-                "digest": "sha256:\(Self.sampleDigest)"
-              }
-            ]
-          },
-          {
-            "tag_name": "v0.2.0",
-            "draft": false,
-            "prerelease": false,
-            "assets": [
-              {
-                "name": "macHA-0.2.0.zip",
-                "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.2.0/macHA-0.2.0.zip"
-              }
-            ]
-          }
-        ]
-        """
+            """
         await stub.set(.success(.init(statusCode: 200, data: Data(betaPayload.utf8), etag: "\"etag-beta\"")))
         let beta = try await checker.refresh(channel: "beta")
         XCTAssertEqual(beta.version, "0.3.0-beta.2")
@@ -123,29 +125,31 @@ final class MachaUpdateCheckerTests: XCTestCase {
         XCTAssertEqual(fallback?.version, "0.3.0-beta.2")
 
         let history = await stub.history()
-        XCTAssertEqual(history.map(\.url.absoluteString), [
-            "https://api.github.com/repos/evilmarty/macha/releases/latest",
-            "https://api.github.com/repos/evilmarty/macha/releases/latest",
-            "https://api.github.com/repos/evilmarty/macha/releases?per_page=20",
-            "https://api.github.com/repos/evilmarty/macha/releases?per_page=20"
-        ])
+        XCTAssertEqual(
+            history.map(\.url.absoluteString),
+            [
+                "https://api.github.com/repos/evilmarty/macha/releases/latest",
+                "https://api.github.com/repos/evilmarty/macha/releases/latest",
+                "https://api.github.com/repos/evilmarty/macha/releases?per_page=20",
+                "https://api.github.com/repos/evilmarty/macha/releases?per_page=20",
+            ])
         XCTAssertEqual(history.map(\.etag), [nil, "\"etag-1\"", nil, "\"etag-beta\""])
     }
 
     func testCheckerRejectsMissingAssetAndPrereleaseOnStable() async {
         let missingAssetPayload = """
-        {
-          "tag_name": "v0.2.0",
-          "draft": false,
-          "prerelease": false,
-          "assets": [
             {
-              "name": "other.zip",
-              "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.2.0/other.zip"
+              "tag_name": "v0.2.0",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "other.zip",
+                  "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.2.0/other.zip"
+                }
+              ]
             }
-          ]
-        }
-        """
+            """
         let checker = MachaUpdateChecker(fetch: { _, _ in
             .init(statusCode: 200, data: Data(missingAssetPayload.utf8))
         })
@@ -159,18 +163,18 @@ final class MachaUpdateCheckerTests: XCTestCase {
         }
 
         let prereleasePayload = """
-        {
-          "tag_name": "v0.2.0-beta.1",
-          "draft": false,
-          "prerelease": true,
-          "assets": [
             {
-              "name": "macHA-0.2.0-beta.1.zip",
-              "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.2.0-beta.1/macHA-0.2.0-beta.1.zip"
+              "tag_name": "v0.2.0-beta.1",
+              "draft": false,
+              "prerelease": true,
+              "assets": [
+                {
+                  "name": "macHA-0.2.0-beta.1.zip",
+                  "browser_download_url": "https://github.com/evilmarty/macha/releases/download/v0.2.0-beta.1/macHA-0.2.0-beta.1.zip"
+                }
+              ]
             }
-          ]
-        }
-        """
+            """
         let prereleaseChecker = MachaUpdateChecker(fetch: { _, _ in
             .init(statusCode: 200, data: Data(prereleasePayload.utf8))
         })

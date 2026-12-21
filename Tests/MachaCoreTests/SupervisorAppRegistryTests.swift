@@ -1,17 +1,20 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorAppRegistryTests: XCTestCase {
     func testReplaceAndUnregisterAreDurableAndRejectRunningApps() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let original = SupervisorAppRecord(slug: "core_example", image: "example:1",
-                                           imageDigest: "sha256:" + String(repeating: "a", count: 64),
-                                           version: "1", options: Data("{}".utf8), state: .stopped)
-        let replacement = SupervisorAppRecord(slug: original.slug, image: "example:2",
-                                              imageDigest: "sha256:" + String(repeating: "b", count: 64),
-                                              version: "2", options: original.options, state: .stopped)
+        let original = SupervisorAppRecord(
+            slug: "core_example", image: "example:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+            version: "1", options: Data("{}".utf8), state: .stopped)
+        let replacement = SupervisorAppRecord(
+            slug: original.slug, image: "example:2",
+            imageDigest: "sha256:" + String(repeating: "b", count: 64),
+            version: "2", options: original.options, state: .stopped)
         do {
             let registry = try SupervisorAppRegistry(directory: directory)
             try await registry.register(original)
@@ -52,9 +55,10 @@ final class SupervisorAppRegistryTests: XCTestCase {
             func all() -> [[SupervisorAppRecord]] { lock.withLock { snapshots } }
         }
         let collector = Collector()
-        let record = SupervisorAppRecord(slug: "core_example", image: "example:1",
-                                         imageDigest: "sha256:" + String(repeating: "a", count: 64),
-                                         version: "1", options: Data("{}".utf8), state: .stopped)
+        let record = SupervisorAppRecord(
+            slug: "core_example", image: "example:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+            version: "1", options: Data("{}".utf8), state: .stopped)
         let registry = try SupervisorAppRegistry(directory: directory) { collector.append($0) }
         try await registry.register(record)
         try await registry.setState(.starting, for: record.slug)
@@ -71,8 +75,9 @@ final class SupervisorAppRegistryTests: XCTestCase {
 
     func testInstalledAppUIURLResolution() {
         let ingress = InstalledApp(slug: "a0d7b954_vscode", name: "VS Code", state: .running, hasIngress: true)
-        XCTAssertEqual(ingress.uiURL(coreAddress: "http://starscream.local:8123")?.absoluteString,
-                       "http://starscream.local:8123/a0d7b954_vscode")
+        XCTAssertEqual(
+            ingress.uiURL(coreAddress: "http://starscream.local:8123")?.absoluteString,
+            "http://starscream.local:8123/a0d7b954_vscode")
         XCTAssertNil(ingress.uiURL(coreAddress: nil))
 
         let stoppedIngress = InstalledApp(slug: "a0d7b954_vscode", name: "VS Code", state: .stopped, hasIngress: true)
@@ -86,28 +91,33 @@ final class SupervisorAppRegistryTests: XCTestCase {
         XCTAssertEqual(resolvedTemplate, "https://[HOST]:9080/ui")
 
         let webApp = InstalledApp(slug: "core_z2m", name: "Zigbee2MQTT", state: .running, webUI: resolvedTemplate)
-        XCTAssertEqual(webApp.uiURL(coreAddress: "http://starscream.local:8123")?.absoluteString,
-                       "https://starscream.local:9080/ui")
-        XCTAssertEqual(webApp.uiURL(coreAddress: "http://[::1]:8123")?.absoluteString,
-                       "https://[::1]:9080/ui")
-        XCTAssertEqual(webApp.uiURL(coreAddress: nil)?.absoluteString,
-                       "https://127.0.0.1:9080/ui")
+        XCTAssertEqual(
+            webApp.uiURL(coreAddress: "http://starscream.local:8123")?.absoluteString,
+            "https://starscream.local:9080/ui")
+        XCTAssertEqual(
+            webApp.uiURL(coreAddress: "http://[::1]:8123")?.absoluteString,
+            "https://[::1]:9080/ui")
+        XCTAssertEqual(
+            webApp.uiURL(coreAddress: nil)?.absoluteString,
+            "https://127.0.0.1:9080/ui")
 
         // Unmapped port returns nil
-        XCTAssertNil(InstalledApp.resolveWebUITemplate(
-            "http://[HOST]:[PORT:8080]/",
-            ports: [],
-            options: Data("{}".utf8)
-        ))
+        XCTAssertNil(
+            InstalledApp.resolveWebUITemplate(
+                "http://[HOST]:[PORT:8080]/",
+                ports: [],
+                options: Data("{}".utf8)
+            ))
     }
 
     func testPersistsAndRecoversInterruptedApps() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let record = SupervisorAppRecord(slug: "core_example", image: "ghcr.io/example/app:1",
-                                         imageDigest: "sha256:" + String(repeating: "a", count: 64),
-                                         version: "1", options: Data(#"{"enabled":true}"#.utf8),
-                                         state: .stopped)
+        let record = SupervisorAppRecord(
+            slug: "core_example", image: "ghcr.io/example/app:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+            version: "1", options: Data(#"{"enabled":true}"#.utf8),
+            state: .stopped)
         do {
             let registry = try SupervisorAppRegistry(directory: directory)
             try await registry.register(record)
@@ -171,23 +181,26 @@ final class SupervisorAppRegistryTests: XCTestCase {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = try SupervisorAppRegistry(directory: directory)
-        let invalid = SupervisorAppRecord(slug: "../escape", image: "image",
-                                          imageDigest: "sha256:" + String(repeating: "a", count: 64), version: "1",
-                                          options: Data("{}".utf8), state: .stopped)
+        let invalid = SupervisorAppRecord(
+            slug: "../escape", image: "image",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64), version: "1",
+            options: Data("{}".utf8), state: .stopped)
         do {
             try await registry.register(invalid)
             XCTFail("Expected invalid slug to be rejected")
         } catch SupervisorAppRegistryError.invalidRecord {}
-        let invalidOptions = SupervisorAppRecord(slug: "core_test", image: "image",
-                                                 imageDigest: "sha256:" + String(repeating: "a", count: 64), version: "1",
-                                                 options: Data("[]".utf8), state: .stopped)
+        let invalidOptions = SupervisorAppRecord(
+            slug: "core_test", image: "image",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64), version: "1",
+            options: Data("[]".utf8), state: .stopped)
         do {
             try await registry.register(invalidOptions)
             XCTFail("Expected invalid options to be rejected")
         } catch SupervisorAppRegistryError.invalidRecord {}
-        let valid = SupervisorAppRecord(slug: "core_test", image: "image",
-                                        imageDigest: "sha256:" + String(repeating: "a", count: 64), version: "1",
-                                        options: Data("{}".utf8), state: .stopped)
+        let valid = SupervisorAppRecord(
+            slug: "core_test", image: "image",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64), version: "1",
+            options: Data("{}".utf8), state: .stopped)
         try await registry.register(valid)
         do {
             try await registry.setState(.running, for: valid.slug)
@@ -202,9 +215,10 @@ final class SupervisorAppRegistryTests: XCTestCase {
     func testProtectedAndSystemOptionsPersistAndValidate() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let record = SupervisorAppRecord(slug: "core_example", image: "ghcr.io/example/app:1",
-                                         imageDigest: "sha256:" + String(repeating: "a", count: 64),
-                                         version: "1", options: Data("{}".utf8), state: .stopped)
+        let record = SupervisorAppRecord(
+            slug: "core_example", image: "ghcr.io/example/app:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+            version: "1", options: Data("{}".utf8), state: .stopped)
         do {
             let registry = try SupervisorAppRegistry(directory: directory)
             try await registry.register(record)
@@ -231,17 +245,19 @@ final class SupervisorAppRegistryTests: XCTestCase {
     func testBootAutoUpdateAndWatchdogPersistAndValidate() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let autoRecord = SupervisorAppRecord(slug: "core_auto", image: "ghcr.io/example/app:1",
-                                             imageDigest: "sha256:" + String(repeating: "a", count: 64),
-                                             version: "1", options: Data("{}".utf8),
-                                             boot: .manual, bootConfig: .auto,
-                                             watchdogURL: "http://[HOST]:[PORT:8099]/health",
-                                             state: .stopped)
-        let manualOnlyRecord = SupervisorAppRecord(slug: "core_manual", image: "ghcr.io/example/app:1",
-                                                   imageDigest: "sha256:" + String(repeating: "a", count: 64),
-                                                   version: "1", options: Data("{}".utf8),
-                                                   boot: .manual, bootConfig: .manualOnly,
-                                                   state: .stopped)
+        let autoRecord = SupervisorAppRecord(
+            slug: "core_auto", image: "ghcr.io/example/app:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+            version: "1", options: Data("{}".utf8),
+            boot: .manual, bootConfig: .auto,
+            watchdogURL: "http://[HOST]:[PORT:8099]/health",
+            state: .stopped)
+        let manualOnlyRecord = SupervisorAppRecord(
+            slug: "core_manual", image: "ghcr.io/example/app:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+            version: "1", options: Data("{}".utf8),
+            boot: .manual, bootConfig: .manualOnly,
+            state: .stopped)
         do {
             let registry = try SupervisorAppRegistry(directory: directory)
             try await registry.register(autoRecord)
@@ -266,18 +282,19 @@ final class SupervisorAppRegistryTests: XCTestCase {
     func testConfigurePortsAllowsSamePortAcrossTCPAndUDPAndRejectsCollisions() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let record = SupervisorAppRecord(slug: "core_dns", image: "ghcr.io/example/dns:1",
-                                         imageDigest: "sha256:" + String(repeating: "a", count: 64),
-                                         version: "1", options: Data("{}".utf8),
-                                         ports: [.init(host: 53, guest: 53, transport: .tcp)],
-                                         ingress: .init(port: 8099, entry: "", admin: true),
-                                         state: .stopped)
+        let record = SupervisorAppRecord(
+            slug: "core_dns", image: "ghcr.io/example/dns:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+            version: "1", options: Data("{}".utf8),
+            ports: [.init(host: 53, guest: 53, transport: .tcp)],
+            ingress: .init(port: 8099, entry: "", admin: true),
+            state: .stopped)
         let registry = try SupervisorAppRegistry(directory: directory)
         try await registry.register(record)
         let updated: [SupervisorAppPort] = [
             .init(host: 5353, guest: 53, transport: .tcp),
             .init(host: 5353, guest: 53, transport: .udp),
-            .init(host: 8099, guest: 8099, transport: .udp)
+            .init(host: 8099, guest: 8099, transport: .udp),
         ]
         try await registry.configure(record.slug, ports: updated)
         let saved = try await registry.get(record.slug)
@@ -285,18 +302,22 @@ final class SupervisorAppRegistryTests: XCTestCase {
 
         // Duplicate host port on same transport must fail
         do {
-            try await registry.configure(record.slug, ports: [
-                .init(host: 5353, guest: 53, transport: .tcp),
-                .init(host: 5353, guest: 80, transport: .tcp)
-            ])
+            try await registry.configure(
+                record.slug,
+                ports: [
+                    .init(host: 5353, guest: 53, transport: .tcp),
+                    .init(host: 5353, guest: 80, transport: .tcp),
+                ])
             XCTFail("Duplicate host port on TCP should fail")
         } catch SupervisorAppRegistryError.invalidRecord {}
 
         // TCP port matching ingress port must fail
         do {
-            try await registry.configure(record.slug, ports: [
-                .init(host: 8099, guest: 8099, transport: .tcp)
-            ])
+            try await registry.configure(
+                record.slug,
+                ports: [
+                    .init(host: 8099, guest: 8099, transport: .tcp)
+                ])
             XCTFail("TCP guest port colliding with ingress port should fail")
         } catch SupervisorAppRegistryError.invalidRecord {}
     }
@@ -304,15 +325,17 @@ final class SupervisorAppRegistryTests: XCTestCase {
     func testRejectsLinkedStateFile() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        try FileManager.default.createSymbolicLink(atPath: directory.appendingPathComponent("installed.plist").path,
-                                                   withDestinationPath: "/dev/null")
+        try FileManager.default.createSymbolicLink(
+            atPath: directory.appendingPathComponent("installed.plist").path,
+            withDestinationPath: "/dev/null")
         XCTAssertThrowsError(try SupervisorAppRegistry(directory: directory))
     }
 
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return directory
     }
 }

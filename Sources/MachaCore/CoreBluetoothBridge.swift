@@ -131,7 +131,8 @@ enum BLEAdvertisementEncoder {
         let isConnectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue
         let serviceUUIDs = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID])?.map(\.data) ?? []
         let serviceDataMap = advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data] ?? [:]
-        let serviceData = serviceDataMap
+        let serviceData =
+            serviceDataMap
             .sorted { $0.key.uuidString < $1.key.uuidString }
             .map { (uuid: $0.key.data, payload: $0.value) }
         let manufacturerData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
@@ -170,7 +171,7 @@ enum BLEAdvertisementEncoder {
             UInt8((address >> 24) & 0xFF),
             UInt8((address >> 16) & 0xFF),
             UInt8((address >> 8) & 0xFF),
-            UInt8(address & 0xFF)
+            UInt8(address & 0xFF),
         ]
         return bytes.map { String(format: "%02X", $0) }.joined(separator: ":")
     }
@@ -187,7 +188,8 @@ enum BLEAdvertisementEncoder {
     }
 
     static func parseMACAddress(from string: String) -> UInt64? {
-        let cleaned = string
+        let cleaned =
+            string
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: ":", with: "")
             .replacingOccurrences(of: "-", with: "")
@@ -196,7 +198,9 @@ enum BLEAdvertisementEncoder {
     }
 }
 
-final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralManagerDelegate, CBPeripheralDelegate, @unchecked Sendable {
+final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralManagerDelegate, CBPeripheralDelegate,
+    @unchecked Sendable
+{
     private static let privateScanOptionActiveKey = "kCBScanOptionActive"
     private static let privateDeviceAddressKey = "kCBAdvDataDeviceAddress"
     private static let retrieveAddressSelector = NSSelectorFromString("retrieveAddressForPeripheral:")
@@ -291,7 +295,8 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
 
     func stopScanning() {
         queue.async { [self] in
-            let (wasScanning, handler, mode) = state.withLock { locked -> (Bool, (@Sendable (BluetoothScannerEvent) -> Void)?, ESPHomeBluetoothScannerMode) in
+            let (wasScanning, handler, mode) = state.withLock {
+                locked -> (Bool, (@Sendable (BluetoothScannerEvent) -> Void)?, ESPHomeBluetoothScannerMode) in
                 locked.wantsScanning = false
                 let scanning = locked.isScanning
                 locked.isScanning = false
@@ -307,12 +312,13 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
 
     func setScanMode(_ mode: ESPHomeBluetoothScannerMode) {
         queue.async { [self] in
-            let (changed, isScanning, currentState, handler) = state.withLock { locked -> (
-                Bool,
-                Bool,
-                ESPHomeBluetoothScannerState,
-                (@Sendable (BluetoothScannerEvent) -> Void)?
-            ) in
+            let (changed, isScanning, currentState, handler) = state.withLock {
+                locked -> (
+                    Bool,
+                    Bool,
+                    ESPHomeBluetoothScannerState,
+                    (@Sendable (BluetoothScannerEvent) -> Void)?
+                ) in
                 let changed = locked.scannerMode != mode
                 locked.scannerMode = mode
                 return (changed, locked.isScanning, locked.scannerState, locked.eventHandler)
@@ -321,7 +327,7 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
                 manager.stopScan()
                 let options: [String: Any] = [
                     CBCentralManagerScanOptionAllowDuplicatesKey: true,
-                    Self.privateScanOptionActiveKey: mode == .active
+                    Self.privateScanOptionActiveKey: mode == .active,
                 ]
                 manager.scanForPeripherals(withServices: nil, options: options)
             }
@@ -488,7 +494,8 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard let address = addressByPeripheralID[peripheral.identifier],
-              connections[address] != nil else {
+            connections[address] != nil
+        else {
             return
         }
         let mtu = UInt32(peripheral.maximumWriteValueLength(for: .withoutResponse) + 3)
@@ -518,7 +525,8 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard let address = addressByPeripheralID[peripheral.identifier],
-              let connection = connections[address] else {
+            let connection = connections[address]
+        else {
             return
         }
         if let error {
@@ -543,8 +551,9 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
         error: Error?
     ) {
         guard let address = addressByPeripheralID[peripheral.identifier],
-              let connection = connections[address],
-              connection.pendingServiceDiscovery else {
+            let connection = connections[address],
+            connection.pendingServiceDiscovery
+        else {
             return
         }
         connection.pendingCharacteristicDiscoveryCount = max(0, connection.pendingCharacteristicDiscoveryCount - 1)
@@ -564,8 +573,9 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
         error: Error?
     ) {
         guard let address = addressByPeripheralID[peripheral.identifier],
-              let connection = connections[address],
-              connection.pendingServiceDiscovery else {
+            let connection = connections[address],
+            connection.pendingServiceDiscovery
+        else {
             return
         }
         connection.pendingDescriptorDiscoveryCount = max(0, connection.pendingDescriptorDiscoveryCount - 1)
@@ -580,8 +590,9 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
         error: Error?
     ) {
         guard let address = addressByPeripheralID[peripheral.identifier],
-              let connection = connections[address],
-              let handle = connection.handleByCharacteristic[ObjectIdentifier(characteristic)] else {
+            let connection = connections[address],
+            let handle = connection.handleByCharacteristic[ObjectIdentifier(characteristic)]
+        else {
             return
         }
         let wasPendingRead = connection.pendingReadCharacteristicHandles.remove(handle) != nil
@@ -603,8 +614,9 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
         error: Error?
     ) {
         guard let address = addressByPeripheralID[peripheral.identifier],
-              let connection = connections[address],
-              let handle = connection.handleByCharacteristic[ObjectIdentifier(characteristic)] else {
+            let connection = connections[address],
+            let handle = connection.handleByCharacteristic[ObjectIdentifier(characteristic)]
+        else {
             return
         }
         if let error {
@@ -620,8 +632,9 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
         error: Error?
     ) {
         guard let address = addressByPeripheralID[peripheral.identifier],
-              let connection = connections[address],
-              let handle = connection.handleByCharacteristic[ObjectIdentifier(characteristic)] else {
+            let connection = connections[address],
+            let handle = connection.handleByCharacteristic[ObjectIdentifier(characteristic)]
+        else {
             return
         }
         if let error {
@@ -633,8 +646,9 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor descriptor: CBDescriptor, error: Error?) {
         guard let address = addressByPeripheralID[peripheral.identifier],
-              let connection = connections[address],
-              let handle = connection.handleByDescriptor[ObjectIdentifier(descriptor)] else {
+            let connection = connections[address],
+            let handle = connection.handleByDescriptor[ObjectIdentifier(descriptor)]
+        else {
             return
         }
         if let error {
@@ -646,8 +660,9 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor descriptor: CBDescriptor, error: Error?) {
         guard let address = addressByPeripheralID[peripheral.identifier],
-              let connection = connections[address],
-              let handle = connection.handleByDescriptor[ObjectIdentifier(descriptor)] else {
+            let connection = connections[address],
+            let handle = connection.handleByDescriptor[ObjectIdentifier(descriptor)]
+        else {
             return
         }
         if let error {
@@ -728,9 +743,9 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
         _ central: CBCentralManager,
         didDiscover peripheral: CBPeripheral,
         advertisementData: [String: Any],
-        rssi RSSI: NSNumber
+        rssi: NSNumber
     ) {
-        let rssiValue = RSSI.int32Value
+        let rssiValue = rssi.int32Value
         // CoreBluetooth uses 127 to indicate RSSI is unavailable.
         guard rssiValue != 127 else { return }
 
@@ -760,13 +775,14 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
 
     private func reconcileScanning(for central: CBCentralManager) {
         let centralState = central.state
-        let (nextState, mode, handler, shouldStartScan, warning) = state.withLock { locked -> (
-            ESPHomeBluetoothScannerState,
-            ESPHomeBluetoothScannerMode,
-            (@Sendable (BluetoothScannerEvent) -> Void)?,
-            Bool,
-            String?
-        ) in
+        let (nextState, mode, handler, shouldStartScan, warning) = state.withLock {
+            locked -> (
+                ESPHomeBluetoothScannerState,
+                ESPHomeBluetoothScannerMode,
+                (@Sendable (BluetoothScannerEvent) -> Void)?,
+                Bool,
+                String?
+            ) in
             guard locked.wantsScanning else {
                 locked.isScanning = false
                 locked.scannerState = .idle
@@ -781,18 +797,24 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
             case .poweredOff:
                 locked.isScanning = false
                 locked.scannerState = .idle
-                return (.idle, locked.scannerMode, locked.eventHandler, false,
-                        "macOS Bluetooth is powered off; BLE scanning is paused.")
+                return (
+                    .idle, locked.scannerMode, locked.eventHandler, false,
+                    "macOS Bluetooth is powered off; BLE scanning is paused."
+                )
             case .unauthorized:
                 locked.isScanning = false
                 locked.scannerState = .failed
-                return (.failed, locked.scannerMode, locked.eventHandler, false,
-                        "macOS denied Bluetooth permission for macHA. Allow Bluetooth in System Settings > Privacy & Security > Bluetooth.")
+                return (
+                    .failed, locked.scannerMode, locked.eventHandler, false,
+                    "macOS denied Bluetooth permission for macHA. Allow Bluetooth in System Settings > Privacy & Security > Bluetooth."
+                )
             case .unsupported:
                 locked.isScanning = false
                 locked.scannerState = .failed
-                return (.failed, locked.scannerMode, locked.eventHandler, false,
-                        "This Mac does not support Bluetooth Low Energy.")
+                return (
+                    .failed, locked.scannerMode, locked.eventHandler, false,
+                    "This Mac does not support Bluetooth Low Energy."
+                )
             case .resetting, .unknown:
                 locked.isScanning = false
                 locked.scannerState = .starting
@@ -807,7 +829,7 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
         if shouldStartScan {
             let options: [String: Any] = [
                 CBCentralManagerScanOptionAllowDuplicatesKey: true,
-                Self.privateScanOptionActiveKey: mode == .active
+                Self.privateScanOptionActiveKey: mode == .active,
             ]
             central.scanForPeripherals(withServices: nil, options: options)
         }
@@ -839,7 +861,8 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
         }
 
         if central.responds(to: Self.retrieveAddressSelector),
-           let unmanaged = central.perform(Self.retrieveAddressSelector, with: peripheral) {
+            let unmanaged = central.perform(Self.retrieveAddressSelector, with: peripheral)
+        {
             let value = unmanaged.takeUnretainedValue()
             if let data = value as? Data, let parsed = BLEAdvertisementEncoder.parseMACAddress(from: data) {
                 cacheAddress((parsed, 0), for: peripheralID)
@@ -859,7 +882,9 @@ final class CoreBluetoothScanner: NSObject, BluetoothScannerBackend, CBCentralMa
         }
         if shouldWarn {
             let handler = state.withLock { $0.eventHandler }
-            handler?(.warning("Using synthetic BLE MAC addresses because macOS did not expose hardware peripheral addresses."))
+            handler?(
+                .warning(
+                    "Using synthetic BLE MAC addresses because macOS did not expose hardware peripheral addresses."))
         }
         cacheAddress((fallback, 1), for: peripheralID)
         return (fallback, 1)

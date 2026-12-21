@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import Virtualization
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisedCoreConfigurationTests: XCTestCase {

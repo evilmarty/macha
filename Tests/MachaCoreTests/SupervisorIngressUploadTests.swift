@@ -3,6 +3,7 @@ import NIOCore
 import NIOHTTP1
 import NIOPosix
 import XCTest
+
 @testable import MachaCore
 
 final class UploadCapture: @unchecked Sendable {
@@ -66,8 +67,12 @@ final class UploadApp: ChannelInboundHandler, @unchecked Sendable {
                 earlyResponse = true
                 var headers = HTTPHeaders()
                 headers.add(name: "content-length", value: "0")
-                context.write(wrapOutboundOut(.head(HTTPResponseHead(version: .http1_1, status: .forbidden,
-                                                                    headers: headers))), promise: nil)
+                context.write(
+                    wrapOutboundOut(
+                        .head(
+                            HTTPResponseHead(
+                                version: .http1_1, status: .forbidden,
+                                headers: headers))), promise: nil)
                 context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
             }
         case .body(let buffer):
@@ -85,8 +90,12 @@ final class UploadApp: ChannelInboundHandler, @unchecked Sendable {
             buffer.writeString("\(bytes):\(checksum)")
             var headers = HTTPHeaders()
             headers.add(name: "content-length", value: String(buffer.readableBytes))
-            context.write(wrapOutboundOut(.head(HTTPResponseHead(version: .http1_1, status: .ok,
-                                                                headers: headers))), promise: nil)
+            context.write(
+                wrapOutboundOut(
+                    .head(
+                        HTTPResponseHead(
+                            version: .http1_1, status: .ok,
+                            headers: headers))), promise: nil)
             context.write(wrapOutboundOut(.body(.byteBuffer(buffer))), promise: nil)
             context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
         }
@@ -130,8 +139,9 @@ private final class UploadClient: ChannelInboundHandler, @unchecked Sendable {
 final class SupervisorIngressUploadTests: XCTestCase {
     func testAuthenticatedStreamingAndNonStreamingLimits() async throws {
         let directory = URL(fileURLWithPath: "/tmp/macha-upload-\(UUID().uuidString.lowercased())")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         let loop = group.next()
@@ -148,18 +158,22 @@ final class SupervisorIngressUploadTests: XCTestCase {
         let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
         let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         let guest = IngressSocketGuest()
-        let runtime = SupervisorAppRuntime(registry: registry, data: data, launch: { _, _ in guest },
-                                           report: { _ in })
-        let user = SupervisorIngressUser(id: "verified", name: nil, username: nil, groups: [],
-                                         active: true, admin: true)
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data, launch: { _, _ in guest },
+            report: { _ in })
+        let user = SupervisorIngressUser(
+            id: "verified", name: nil, username: nil, groups: [],
+            active: true, admin: true)
         let ingress = SupervisorIngress { id in id == user.id ? user : nil }
         await ingress.attach(runtime)
         var paths: [String: String] = [:]
         for (slug, streaming) in [("stream", true), ("buffered", false)] {
-            let definition = try SupervisorAppDefinition(slug: slug, configuration: [
-                "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
-                "ingress": true, "ingress_stream": streaming, "ingress_port": port
-            ])
+            let definition = try SupervisorAppDefinition(
+                slug: slug,
+                configuration: [
+                    "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+                    "ingress": true, "ingress_stream": streaming, "ingress_port": port,
+                ])
             try await registry.register(definition.record(imageDigest: "sha256:" + String(repeating: "a", count: 64)))
         }
         try await runtime.activate()
@@ -167,15 +181,18 @@ final class SupervisorIngressUploadTests: XCTestCase {
             try await runtime.start(slug)
             let record = try await registry.get(slug)
             let url = try await ingress.url(for: XCTUnwrap(record))
-            paths[slug] = try XCTUnwrap(url).replacingOccurrences(of: "/api/hassio_ingress/", with: "/ingress/")
+            paths[slug] =
+                try XCTUnwrap(url).replacingOccurrences(of: "/api/hassio_ingress/", with: "/ingress/")
                 + "upload?item=one"
         }
-        let sessionResponse = await ingress.response(to: SupervisorHTTPRequest(
-            method: "POST", target: "/ingress/session", range: nil, body: Data(#"{"user_id":"verified"}"#.utf8)
-        ))
+        let sessionResponse = await ingress.response(
+            to: SupervisorHTTPRequest(
+                method: "POST", target: "/ingress/session", range: nil, body: Data(#"{"user_id":"verified"}"#.utf8)
+            ))
         guard case .data(let sessionData) = sessionResponse.body,
-              let json = try JSONSerialization.jsonObject(with: sessionData) as? [String: Any],
-              let info = json["data"] as? [String: Any], let session = info["session"] as? String else {
+            let json = try JSONSerialization.jsonObject(with: sessionData) as? [String: Any],
+            let info = json["data"] as? [String: Any], let session = info["session"] as? String
+        else {
             throw CocoaError(.coderInvalidValue)
         }
         let transport = try await SupervisorHTTPTransport.startPrivateSocket(directory: directory, ingress: ingress) {
@@ -195,15 +212,21 @@ final class SupervisorIngressUploadTests: XCTestCase {
                 headers.add(name: "host", value: "localhost")
                 headers.add(name: "cookie", value: cookie)
                 headers.add(name: "x-remote-user-id", value: "forged")
-                if let length { headers.add(name: "content-length", value: String(length)) }
-                else { headers.add(name: "transfer-encoding", value: "chunked") }
+                if let length {
+                    headers.add(name: "content-length", value: String(length))
+                } else {
+                    headers.add(name: "transfer-encoding", value: "chunked")
+                }
                 return HTTPRequestHead(version: .http1_1, method: .POST, uri: path, headers: headers)
             }
             let streamPath = try XCTUnwrap(paths["stream"])
             let (denied, deniedClient) = try await connect()
-            try await denied.writeAndFlush(HTTPClientRequestPart.head(head(
-                streamPath, cookie: "ingress_session=invalid", length: 20
-            ))).get()
+            try await denied.writeAndFlush(
+                HTTPClientRequestPart.head(
+                    head(
+                        streamPath, cookie: "ingress_session=invalid", length: 20
+                    ))
+            ).get()
             let deniedResponse = try await deniedClient.result.futureResult.get()
             XCTAssertEqual(deniedResponse.0, 401)
             XCTAssertTrue(capture.snapshot().isEmpty)
@@ -212,9 +235,12 @@ final class SupervisorIngressUploadTests: XCTestCase {
             let total = 17 * 1024 * 1024 + 19
             let (channel, client) = try await connect()
             let deadline = loop.scheduleTask(in: .seconds(15)) { channel.close(promise: nil) }
-            try await channel.writeAndFlush(HTTPClientRequestPart.head(head(
-                streamPath, cookie: "ingress_session=\(session); app=value", length: total
-            ))).get()
+            try await channel.writeAndFlush(
+                HTTPClientRequestPart.head(
+                    head(
+                        streamPath, cookie: "ingress_session=\(session); app=value", length: total
+                    ))
+            ).get()
             var first = channel.allocator.buffer(capacity: 19)
             first.writeRepeatingByte(65, count: 19)
             try await channel.writeAndFlush(HTTPClientRequestPart.body(.byteBuffer(first))).get()
@@ -241,9 +267,12 @@ final class SupervisorIngressUploadTests: XCTestCase {
 
             let (chunked, chunkedClient) = try await connect()
             let chunkedDeadline = loop.scheduleTask(in: .seconds(15)) { chunked.close(promise: nil) }
-            try await chunked.writeAndFlush(HTTPClientRequestPart.head(head(
-                streamPath, cookie: "ingress_session=\(session)", length: nil
-            ))).get()
+            try await chunked.writeAndFlush(
+                HTTPClientRequestPart.head(
+                    head(
+                        streamPath, cookie: "ingress_session=\(session)", length: nil
+                    ))
+            ).get()
             var chunk = chunked.allocator.buffer(capacity: 8)
             chunk.writeString("chunked!")
             try await chunked.writeAndFlush(HTTPClientRequestPart.body(.byteBuffer(chunk))).get()
@@ -256,9 +285,12 @@ final class SupervisorIngressUploadTests: XCTestCase {
 
             let (empty, emptyClient) = try await connect()
             let emptyDeadline = loop.scheduleTask(in: .seconds(5)) { empty.close(promise: nil) }
-            try await empty.writeAndFlush(HTTPClientRequestPart.head(head(
-                streamPath, cookie: "ingress_session=\(session)", length: 0
-            ))).get()
+            try await empty.writeAndFlush(
+                HTTPClientRequestPart.head(
+                    head(
+                        streamPath, cookie: "ingress_session=\(session)", length: 0
+                    ))
+            ).get()
             try await empty.writeAndFlush(HTTPClientRequestPart.end(nil)).get()
             let emptyResponse = try await emptyClient.result.futureResult.get()
             emptyDeadline.cancel()
@@ -269,9 +301,12 @@ final class SupervisorIngressUploadTests: XCTestCase {
             let (early, earlyClient) = try await connect()
             let earlyDeadline = loop.scheduleTask(in: .seconds(5)) { early.close(promise: nil) }
             let rejectPath = streamPath.replacingOccurrences(of: "upload?item=one", with: "reject")
-            try await early.writeAndFlush(HTTPClientRequestPart.head(head(
-                rejectPath, cookie: "ingress_session=\(session)", length: total
-            ))).get()
+            try await early.writeAndFlush(
+                HTTPClientRequestPart.head(
+                    head(
+                        rejectPath, cookie: "ingress_session=\(session)", length: total
+                    ))
+            ).get()
             let earlyResponse = try await earlyClient.result.futureResult.get()
             earlyDeadline.cancel()
             XCTAssertEqual(earlyResponse.0, 403)
@@ -279,10 +314,13 @@ final class SupervisorIngressUploadTests: XCTestCase {
 
             let (failed, failedClient) = try await connect()
             let failedDeadline = loop.scheduleTask(in: .seconds(5)) { failed.close(promise: nil) }
-            try await failed.writeAndFlush(HTTPClientRequestPart.head(head(
-                streamPath.replacingOccurrences(of: "upload?item=one", with: "fail"),
-                cookie: "ingress_session=\(session)", length: total
-            ))).get()
+            try await failed.writeAndFlush(
+                HTTPClientRequestPart.head(
+                    head(
+                        streamPath.replacingOccurrences(of: "upload?item=one", with: "fail"),
+                        cookie: "ingress_session=\(session)", length: total
+                    ))
+            ).get()
             let failedResponse = try await failedClient.result.futureResult.get()
             failedDeadline.cancel()
             XCTAssertEqual(failedResponse.0, 502)
@@ -290,10 +328,13 @@ final class SupervisorIngressUploadTests: XCTestCase {
 
             let (cancelled, _) = try await connect()
             let cancelDeadline = loop.scheduleTask(in: .seconds(5)) { cancelled.close(promise: nil) }
-            try await cancelled.writeAndFlush(HTTPClientRequestPart.head(head(
-                streamPath.replacingOccurrences(of: "upload?item=one", with: "cancel"),
-                cookie: "ingress_session=\(session)", length: total
-            ))).get()
+            try await cancelled.writeAndFlush(
+                HTTPClientRequestPart.head(
+                    head(
+                        streamPath.replacingOccurrences(of: "upload?item=one", with: "cancel"),
+                        cookie: "ingress_session=\(session)", length: total
+                    ))
+            ).get()
             var partial = cancelled.allocator.buffer(capacity: 7)
             partial.writeString("partial")
             try await cancelled.writeAndFlush(HTTPClientRequestPart.body(.byteBuffer(partial))).get()
@@ -311,9 +352,12 @@ final class SupervisorIngressUploadTests: XCTestCase {
             cancelDeadline.cancel()
 
             let (buffered, bufferedClient) = try await connect()
-            try await buffered.writeAndFlush(HTTPClientRequestPart.head(head(
-                try XCTUnwrap(paths["buffered"]), cookie: "ingress_session=\(session)", length: total
-            ))).get()
+            try await buffered.writeAndFlush(
+                HTTPClientRequestPart.head(
+                    head(
+                        try XCTUnwrap(paths["buffered"]), cookie: "ingress_session=\(session)", length: total
+                    ))
+            ).get()
             let bufferedResponse = try await bufferedClient.result.futureResult.get()
             XCTAssertEqual(bufferedResponse.0, 413)
             try? await buffered.close().get()

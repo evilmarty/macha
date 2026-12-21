@@ -1,6 +1,7 @@
 import Clibsodium
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SecureTarReaderTests: XCTestCase {
@@ -8,7 +9,7 @@ final class SecureTarReaderTests: XCTestCase {
     private let fixtures = [
         "AAECAwQFBgcICQoLDA0OD0PD8zNs1YDBdoPJad9iF2GPj7fzTG3Efc59t2RgNQeQYbMXZqm7Lu8poBx3Lo1wqA==",
         "U2VjdXJlVGFyAgAAAAAAAAAAAAAAAAAmAAAAAAAAAABaraarIArQwTPvZqtwiOJRTsiPbIL1m3Mulx6V7WdYbdzf2SsKgNFv4ZHqI2XxC+1Xy5SU/c98VRcczuMq4ieA",
-        "U2VjdXJlVGFyAwAAAAAAAAAAAAAAAAAmAAAAAAAAAABVEJpsqYmB8wYcDHSRriqyg0jGKclvnvaAelbsG5Yl0onkrcE13Va72WY0nz+rK1PBox2HoDM4JhgfC+RCWRCe2PY03dTr+2vK5ETO3FC9Il2CtjlRx48+P81xa+yJf1R+sYEvT5q6jqqsLC7xGHwdA4VB5V5RK50f8E3kKMsfNou9mjome4NUsWGGAIEqp1mfu6zlopnqzHRnu8CXapk="
+        "U2VjdXJlVGFyAwAAAAAAAAAAAAAAAAAmAAAAAAAAAABVEJpsqYmB8wYcDHSRriqyg0jGKclvnvaAelbsG5Yl0onkrcE13Va72WY0nz+rK1PBox2HoDM4JhgfC+RCWRCe2PY03dTr+2vK5ETO3FC9Il2CtjlRx48+P81xa+yJf1R+sYEvT5q6jqqsLC7xGHwdA4VB5V5RK50f8E3kKMsfNou9mjome4NUsWGGAIEqp1mfu6zlopnqzHRnu8CXapk=",
     ]
 
     private func decrypt(_ encrypted: Data, password: String = "test-密碼") throws -> Data {
@@ -25,8 +26,9 @@ final class SecureTarReaderTests: XCTestCase {
 
     func testReadsUpstreamEncryptedFormats() throws {
         for fixture in fixtures {
-            XCTAssertEqual(try decrypt(XCTUnwrap(Data(base64Encoded: fixture))),
-                           Data("interoperability fixture for securetar".utf8))
+            XCTAssertEqual(
+                try decrypt(XCTUnwrap(Data(base64Encoded: fixture))),
+                Data("interoperability fixture for securetar".utf8))
         }
     }
 
@@ -52,10 +54,13 @@ final class SecureTarReaderTests: XCTestCase {
     }
 
     func testEmptyPassword() throws {
-        let encoded = "U2VjdXJlVGFyAwAAAAAAAAAAAAAAAAAOAAAAAAAAAAC+QHioVITlNBHDLvgUiGcdTA5rgksYaohbY5t+UcxQfJVupSDVQmYs+S1s7GXJNjkJbUyxjfrOg8vXUFcuIMiV0jh0gbk0N4Zs8ie+itYE5FxIcHWAIxp18vVxTFa7GZUCs8I9ggTCcYFyyljdcE5Un+t4QavNmZiFfxDG9M9LtfyF7Ro2ODY="
-        XCTAssertEqual(try decrypt(XCTUnwrap(Data(base64Encoded: encoded)), password: ""),
-                       Data("empty-password".utf8))
-        let empty = "U2VjdXJlVGFyAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAATEdUP2QKMzdBiH+d8v69LNUuUcv0AELUIG6iu8ieg971sR5oX2PGLL57IPbyYT1PUXpFvsSNhg5P7pJmdKalRy4I3WzlsmaRFgCBV3jbW9svRZDZP7l6Z5XwHLb93Q3JSA0CSk5DNuAofnHjzYPRV8mhn94VzZXin"
+        let encoded =
+            "U2VjdXJlVGFyAwAAAAAAAAAAAAAAAAAOAAAAAAAAAAC+QHioVITlNBHDLvgUiGcdTA5rgksYaohbY5t+UcxQfJVupSDVQmYs+S1s7GXJNjkJbUyxjfrOg8vXUFcuIMiV0jh0gbk0N4Zs8ie+itYE5FxIcHWAIxp18vVxTFa7GZUCs8I9ggTCcYFyyljdcE5Un+t4QavNmZiFfxDG9M9LtfyF7Ro2ODY="
+        XCTAssertEqual(
+            try decrypt(XCTUnwrap(Data(base64Encoded: encoded)), password: ""),
+            Data("empty-password".utf8))
+        let empty =
+            "U2VjdXJlVGFyAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAATEdUP2QKMzdBiH+d8v69LNUuUcv0AELUIG6iu8ieg971sR5oX2PGLL57IPbyYT1PUXpFvsSNhg5P7pJmdKalRy4I3WzlsmaRFgCBV3jbW9svRZDZP7l6Z5XwHLb93Q3JSA0CSk5DNuAofnHjzYPRV8mhn94VzZXin"
         XCTAssertEqual(try decrypt(XCTUnwrap(Data(base64Encoded: empty)), password: ""), Data())
     }
 
@@ -67,9 +72,9 @@ final class SecureTarReaderTests: XCTestCase {
             }
         }
         let initialization = bytes(
-            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" +
-            "796076394d331783363fc8db6a9a532da5a3cdf009d93b6f802468661d6c1397" +
-            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647"
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+                + "796076394d331783363fc8db6a9a532da5a3cdf009d93b6f802468661d6c1397"
+                + "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647"
         )
         let key = bytes("6e26907b1bb08df1e31c8bf9cdc0a81f25fbdac18884692e67d2c6c01632c59c")
         var state = crypto_secretstream_xchacha20poly1305_state()
@@ -84,10 +89,13 @@ final class SecureTarReaderTests: XCTestCase {
             let plaintext = [UInt8](repeating: 42, count: count)
             var ciphertext = [UInt8](repeating: 0, count: count + 17)
             var length: UInt64 = 0
-            let tag = final ? crypto_secretstream_xchacha20poly1305_tag_final() :
-                crypto_secretstream_xchacha20poly1305_tag_message()
-            XCTAssertEqual(crypto_secretstream_xchacha20poly1305_push(
-                &state, &ciphertext, &length, plaintext, UInt64(count), nil, 0, tag), 0)
+            let tag =
+                final
+                ? crypto_secretstream_xchacha20poly1305_tag_final()
+                : crypto_secretstream_xchacha20poly1305_tag_message()
+            XCTAssertEqual(
+                crypto_secretstream_xchacha20poly1305_push(
+                    &state, &ciphertext, &length, plaintext, UInt64(count), nil, 0, tag), 0)
             XCTAssertEqual(length, UInt64(ciphertext.count))
             result.append(contentsOf: ciphertext)
         }

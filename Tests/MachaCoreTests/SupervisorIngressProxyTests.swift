@@ -3,6 +3,7 @@ import NIOCore
 import NIOHTTP1
 import NIOPosix
 import XCTest
+
 @testable import MachaCore
 
 private final class IngressTestServer: ChannelInboundHandler, Sendable {
@@ -14,8 +15,12 @@ private final class IngressTestServer: ChannelInboundHandler, Sendable {
         if head.uri == "/no-content" {
             var headers = HTTPHeaders()
             headers.add(name: "x-custom-resp", value: "ok")
-            context.write(wrapOutboundOut(.head(HTTPResponseHead(version: .http1_1, status: .noContent,
-                                                                headers: headers))), promise: nil)
+            context.write(
+                wrapOutboundOut(
+                    .head(
+                        HTTPResponseHead(
+                            version: .http1_1, status: .noContent,
+                            headers: headers))), promise: nil)
             context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
             return
         }
@@ -25,8 +30,12 @@ private final class IngressTestServer: ChannelInboundHandler, Sendable {
             var headers = HTTPHeaders()
             headers.add(name: "content-length", value: String(chunk.count * totalChunks))
             headers.add(name: "content-type", value: "application/octet-stream")
-            context.write(wrapOutboundOut(.head(HTTPResponseHead(version: .http1_1, status: .ok,
-                                                                headers: headers))), promise: nil)
+            context.write(
+                wrapOutboundOut(
+                    .head(
+                        HTTPResponseHead(
+                            version: .http1_1, status: .ok,
+                            headers: headers))), promise: nil)
             for _ in 0..<totalChunks {
                 var buffer = context.channel.allocator.buffer(capacity: chunk.count)
                 buffer.writeBytes(chunk)
@@ -43,7 +52,7 @@ private final class IngressTestServer: ChannelInboundHandler, Sendable {
             "accept_language": head.headers["accept-language"].first ?? "",
             "x_csrf_token": head.headers["x-csrf-token"].first ?? "",
             "x_custom": head.headers["x-custom-header"].first ?? "",
-            "supervisor_token": head.headers["x-supervisor-token"].first ?? ""
+            "supervisor_token": head.headers["x-supervisor-token"].first ?? "",
         ]
         let bytes = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
         var buffer = context.channel.allocator.buffer(capacity: bytes.count)
@@ -54,8 +63,12 @@ private final class IngressTestServer: ChannelInboundHandler, Sendable {
         headers.add(name: "location", value: "http://127.0.0.1:1/should-not-follow")
         headers.add(name: "access-control-allow-origin", value: "*")
         headers.add(name: "x-app-header", value: "preserved")
-        context.write(wrapOutboundOut(.head(HTTPResponseHead(version: .http1_1, status: .found,
-                                                            headers: headers))), promise: nil)
+        context.write(
+            wrapOutboundOut(
+                .head(
+                    HTTPResponseHead(
+                        version: .http1_1, status: .found,
+                        headers: headers))), promise: nil)
         if head.method != .HEAD {
             context.write(wrapOutboundOut(.body(.byteBuffer(buffer))), promise: nil)
         }
@@ -83,17 +96,20 @@ final class SupervisorIngressProxyTests: XCTestCase {
         }.bind(host: "127.0.0.1", port: 0).get()
         do {
             let port = try XCTUnwrap(listener.localAddress?.port.flatMap(UInt16.init(exactly:)))
-            let user = SupervisorIngressUser(id: "verified", name: nil, username: nil, groups: [],
-                                             active: true, admin: true)
+            let user = SupervisorIngressUser(
+                id: "verified", name: nil, username: nil, groups: [],
+                active: true, admin: true)
             let request = SupervisorHTTPRequest(
                 method: "GET", target: "/ingress/token/", range: nil, body: Data(),
-                forwardHeaders: ["cookie": "ingress_session=secret; app_cookie=value",
-                                 "x-remote-user-id": "forged",
-                                 "x-supervisor-token": "leaked",
-                                 "authorization": "Bearer app-secret",
-                                 "accept-language": "en-US",
-                                 "x-csrf-token": "csrf-123",
-                                 "x-custom-header": "custom-val"]
+                forwardHeaders: [
+                    "cookie": "ingress_session=secret; app_cookie=value",
+                    "x-remote-user-id": "forged",
+                    "x-supervisor-token": "leaked",
+                    "authorization": "Bearer app-secret",
+                    "accept-language": "en-US",
+                    "x-csrf-token": "csrf-123",
+                    "x-custom-header": "custom-val",
+                ]
             )
             let response = try await SupervisorIngressProxy().forward(
                 request, address: "127.0.0.1", port: port, path: "/", query: nil, token: "token", user: user

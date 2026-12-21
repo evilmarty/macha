@@ -8,8 +8,9 @@ struct SupervisorBackupLifecycleEndpoint: Sendable {
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target), url.query == nil,
-              url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target), url.query == nil,
+            url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid backup request")
         }
         switch url.path {
@@ -28,7 +29,8 @@ struct SupervisorBackupLifecycleEndpoint: Sendable {
 
     private func options(_ request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard let object = Self.decodeJSONObject(request.body),
-              object.keys.allSatisfy({ $0 == "days_until_stale" }) else {
+            object.keys.allSatisfy({ $0 == "days_until_stale" })
+        else {
             return .error(400, "Unsupported backup options")
         }
         if let rawDays = object["days_until_stale"] {
@@ -64,7 +66,8 @@ struct SupervisorBackupLifecycleEndpoint: Sendable {
             timeout = SupervisorBackupFreezeController.defaultTimeout
         } else {
             guard let object = Self.decodeJSONObject(request.body),
-                  object.keys.allSatisfy({ $0 == "timeout" }) else {
+                object.keys.allSatisfy({ $0 == "timeout" })
+            else {
                 return .error(400, "Unsupported backup freeze options")
             }
             if let rawTimeout = object["timeout"] {
@@ -109,14 +112,16 @@ struct SupervisorBackupLifecycleEndpoint: Sendable {
     }
 
     private static var ok: SupervisorHTTPResponse {
-        SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                               body: Data(#"{"result":"ok","data":{}}"#.utf8))
+        SupervisorHTTPResponse(
+            status: 200, contentType: "application/json",
+            body: Data(#"{"result":"ok","data":{}}"#.utf8))
     }
 
     private static func decodeJSONObject(_ data: Data) -> [String: Any]? {
         guard !data.isEmpty,
-              let value = try? JSONSerialization.jsonObject(with: data),
-              let object = value as? [String: Any] else {
+            let value = try? JSONSerialization.jsonObject(with: data),
+            let object = value as? [String: Any]
+        else {
             return nil
         }
         return object
@@ -129,13 +134,15 @@ struct SupervisorBackupLifecycleEndpoint: Sendable {
 
     private static func positiveInteger(_ value: Any) -> Int? {
         guard let number = value as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID() else {
+            CFGetTypeID(number) != CFBooleanGetTypeID()
+        else {
             return nil
         }
         let doubleValue = number.doubleValue
         guard doubleValue.isFinite, doubleValue >= 1,
-              doubleValue <= Double(Int.max),
-              floor(doubleValue) == doubleValue else {
+            doubleValue <= Double(Int.max),
+            floor(doubleValue) == doubleValue
+        else {
             return nil
         }
         return number.intValue

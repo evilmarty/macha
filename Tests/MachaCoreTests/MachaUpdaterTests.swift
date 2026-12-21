@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class MachaUpdaterTests: XCTestCase {
@@ -17,7 +18,7 @@ final class MachaUpdaterTests: XCTestCase {
         let plist: [String: Any] = [
             "CFBundleIdentifier": bundleIdentifier,
             "CFBundleShortVersionString": version,
-            "CFBundleExecutable": "macha"
+            "CFBundleExecutable": "macha",
         ]
         let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         try plistData.write(to: contentsURL.appendingPathComponent("Info.plist"))
@@ -37,14 +38,21 @@ final class MachaUpdaterTests: XCTestCase {
     }
 
     func testSigningIdentityMatching() {
-        let teamA = MachaSigningIdentity(teamIdentifier: "TEAM123", leafCertificateSHA256: "aaa", signingIdentifier: "app.macha.supervisor")
-        let teamASame = MachaSigningIdentity(teamIdentifier: "TEAM123", leafCertificateSHA256: "bbb", signingIdentifier: "app.macha.supervisor")
-        let teamB = MachaSigningIdentity(teamIdentifier: "TEAM999", leafCertificateSHA256: "aaa", signingIdentifier: "app.macha.supervisor")
-        let certOnly1 = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: "ccc", signingIdentifier: "app.macha.supervisor")
-        let certOnly2 = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: "ccc", signingIdentifier: "app.macha.supervisor")
+        let teamA = MachaSigningIdentity(
+            teamIdentifier: "TEAM123", leafCertificateSHA256: "aaa", signingIdentifier: "app.macha.supervisor")
+        let teamASame = MachaSigningIdentity(
+            teamIdentifier: "TEAM123", leafCertificateSHA256: "bbb", signingIdentifier: "app.macha.supervisor")
+        let teamB = MachaSigningIdentity(
+            teamIdentifier: "TEAM999", leafCertificateSHA256: "aaa", signingIdentifier: "app.macha.supervisor")
+        let certOnly1 = MachaSigningIdentity(
+            teamIdentifier: nil, leafCertificateSHA256: "ccc", signingIdentifier: "app.macha.supervisor")
+        let certOnly2 = MachaSigningIdentity(
+            teamIdentifier: nil, leafCertificateSHA256: "ccc", signingIdentifier: "app.macha.supervisor")
         let unsigned = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: nil)
-        let adHoc = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: nil, isAdHoc: true, signingIdentifier: "app.macha.supervisor")
-        let adHocOtherID = MachaSigningIdentity(teamIdentifier: nil, leafCertificateSHA256: nil, isAdHoc: true, signingIdentifier: "com.other.app")
+        let adHoc = MachaSigningIdentity(
+            teamIdentifier: nil, leafCertificateSHA256: nil, isAdHoc: true, signingIdentifier: "app.macha.supervisor")
+        let adHocOtherID = MachaSigningIdentity(
+            teamIdentifier: nil, leafCertificateSHA256: nil, isAdHoc: true, signingIdentifier: "com.other.app")
 
         XCTAssertTrue(teamA.matches(teamASame))
         XCTAssertFalse(teamA.matches(teamB))
@@ -181,7 +189,8 @@ final class MachaUpdaterTests: XCTestCase {
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: relaunchMarker.path))
 
-        let swappedContent = try String(contentsOf: installedApp.appendingPathComponent("Contents/MacOS/macha"), encoding: .utf8)
+        let swappedContent = try String(
+            contentsOf: installedApp.appendingPathComponent("Contents/MacOS/macha"), encoding: .utf8)
         XCTAssertEqual(swappedContent, "v2")
         XCTAssertFalse(FileManager.default.fileExists(atPath: staged.stagingDirectory.path))
     }

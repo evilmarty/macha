@@ -41,10 +41,11 @@ struct SupervisorMultipartDecoder {
         let bytes = Array(boundary.utf8)
         let allowed = Array("'()+_,-./:=?".utf8)
         guard !bytes.isEmpty, bytes.count <= 70, maximumArchiveBytes > 0,
-              bytes.allSatisfy({
-                  (48...57).contains($0) || (65...90).contains($0)
-                      || (97...122).contains($0) || allowed.contains($0)
-              }) else { throw SupervisorMultipartError.invalidBoundary }
+            bytes.allSatisfy({
+                (48...57).contains($0) || (65...90).contains($0)
+                    || (97...122).contains($0) || allowed.contains($0)
+            })
+        else { throw SupervisorMultipartError.invalidBoundary }
         opening = Data("--\(boundary)\r\n".utf8)
         delimiter = Data("\r\n--\(boundary)".utf8)
         self.maximumArchiveBytes = maximumArchiveBytes
@@ -71,7 +72,8 @@ struct SupervisorMultipartDecoder {
                     return result
                 }
                 guard buffer.distance(from: buffer.startIndex, to: range.lowerBound) <= 8192,
-                      let headers = String(data: buffer[..<range.lowerBound], encoding: .utf8) else {
+                    let headers = String(data: buffer[..<range.lowerBound], encoding: .utf8)
+                else {
                     throw SupervisorMultipartError.headersTooLarge
                 }
                 try Self.validateHeaders(headers)
@@ -135,9 +137,11 @@ struct SupervisorMultipartDecoder {
             }
             let name = String(line[..<separator]).lowercased()
             let value = line[line.index(after: separator)...].trimmingCharacters(in: .whitespaces)
-            guard name.utf8.allSatisfy({
-                (97...122).contains($0) || (48...57).contains($0) || $0 == 45
-            }), fields[name] == nil, !value.contains("\r"), !value.contains("\n") else {
+            guard
+                name.utf8.allSatisfy({
+                    (97...122).contains($0) || (48...57).contains($0) || $0 == 45
+                }), fields[name] == nil, !value.contains("\r"), !value.contains("\n")
+            else {
                 throw SupervisorMultipartError.malformed
             }
             fields[name] = value
@@ -149,9 +153,10 @@ struct SupervisorMultipartDecoder {
             .map { $0.trimmingCharacters(in: .whitespaces) }
         let names = parameters.dropFirst().filter { $0.hasPrefix("name=") && $0.count > 5 }
         guard parameters.first == "form-data", names.count == 1,
-              fields["content-encoding"] == nil, fields["content-transfer-encoding"] == nil,
-              fields["content-length"] == nil,
-              !(fields["content-type"]?.lowercased().hasPrefix("multipart/") ?? false) else {
+            fields["content-encoding"] == nil, fields["content-transfer-encoding"] == nil,
+            fields["content-length"] == nil,
+            !(fields["content-type"]?.lowercased().hasPrefix("multipart/") ?? false)
+        else {
             throw SupervisorMultipartError.malformed
         }
     }

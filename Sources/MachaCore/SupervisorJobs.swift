@@ -72,7 +72,7 @@ actor SupervisorJobs {
         "os_agent",
         "plugins_updated",
         "running",
-        "supervisor_updated"
+        "supervisor_updated",
     ]
 
     private struct OptionsRecord: Codable {
@@ -93,9 +93,11 @@ actor SupervisorJobs {
     private var storageFailed = false
 
     // The caller must durably create this private directory before opening it.
-    init(directory: URL,
-         report: @escaping @Sendable (String) -> Void = { _ in },
-         onProgressChange: @escaping @Sendable (SupervisorJob?) -> Void = { _ in }) throws {
+    init(
+        directory: URL,
+        report: @escaping @Sendable (String) -> Void = { _ in },
+        onProgressChange: @escaping @Sendable (SupervisorJob?) -> Void = { _ in }
+    ) throws {
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw Self.posixError() }
         do {
@@ -122,7 +124,8 @@ actor SupervisorJobs {
                 if name == Self.optionsFilename {
                     let options = try Self.readRecord(OptionsRecord.self, name: name, directoryFD: fd)
                     guard options.version == 1,
-                          options.ignoreConditions.allSatisfy({ Self.supportedConditions.contains($0) }) else {
+                        options.ignoreConditions.allSatisfy({ Self.supportedConditions.contains($0) })
+                    else {
                         throw SupervisorJobError.invalidRecord
                     }
                     loadedOptions = options.ignoreConditions
@@ -137,8 +140,9 @@ actor SupervisorJobs {
                     continue
                 }
                 guard name.hasSuffix(".plist"),
-                      let id = UUID(uuidString: String(name.dropLast(6))),
-                      Self.filename(id) == name else {
+                    let id = UUID(uuidString: String(name.dropLast(6))),
+                    Self.filename(id) == name
+                else {
                     throw SupervisorJobError.invalidRecord
                 }
                 let job = try Self.read(name: name, directoryFD: fd)
@@ -195,8 +199,9 @@ actor SupervisorJobs {
         try ensureAvailable()
         guard !recoveryRequired else { throw SupervisorJobError.recoveryRequired }
         guard activeID == nil, lifecyclePermit == nil else { throw SupervisorJobError.busy }
-        let job = SupervisorJob(id: UUID(), kind: kind, created: Date(), version: 1,
-                                state: .running, reference: nil, error: nil)
+        let job = SupervisorJob(
+            id: UUID(), kind: kind, created: Date(), version: 1,
+            state: .running, reference: nil, error: nil)
         guard jobs[job.id] == nil else { throw SupervisorJobError.invalidRecord }
         try save(job, recovering: false)
         jobs[job.id] = job
@@ -230,14 +235,16 @@ actor SupervisorJobs {
         try ensureAvailable()
         guard !recoveryRequired else { throw SupervisorJobError.recoveryRequired }
         guard activeID == id, jobs[id]?.kind == .restore, jobs[id]?.state == .running,
-              lifecyclePermit == nil else { throw SupervisorJobError.invalidTransition }
+            lifecyclePermit == nil
+        else { throw SupervisorJobError.invalidTransition }
     }
 
     func authorizeCoreUpdateLifecycle(_ id: UUID) throws {
         try ensureAvailable()
         guard !recoveryRequired else { throw SupervisorJobError.recoveryRequired }
         guard activeID == id, jobs[id]?.kind == .coreUpdate, jobs[id]?.state == .running,
-              lifecyclePermit == nil else { throw SupervisorJobError.invalidTransition }
+            lifecyclePermit == nil
+        else { throw SupervisorJobError.invalidTransition }
     }
 
     func updateProgress(_ id: UUID, progress: Int, stage: String? = nil) -> SupervisorJob? {
@@ -386,8 +393,9 @@ actor SupervisorJobs {
     func succeedRestoreForFinalization(_ id: UUID) throws -> SupervisorJob {
         try ensureAvailable()
         guard jobs[id]?.kind == .restore else { throw SupervisorJobError.invalidTransition }
-        return try finish(id, state: .succeeded, reference: nil, error: nil,
-                          recovering: false, holdSlot: true)
+        return try finish(
+            id, state: .succeeded, reference: nil, error: nil,
+            recovering: false, holdSlot: true)
     }
 
     func requireFinalizationRecovery(_ id: UUID) throws {
@@ -440,12 +448,15 @@ actor SupervisorJobs {
     func succeedRestoreAfterRecoveryForFinalization(_ id: UUID) throws -> SupervisorJob {
         try ensureAvailable()
         guard jobs[id]?.kind == .restore else { throw SupervisorJobError.invalidTransition }
-        return try finish(id, state: .succeeded, reference: nil, error: nil,
-                          recovering: true, holdSlot: true)
+        return try finish(
+            id, state: .succeeded, reference: nil, error: nil,
+            recovering: true, holdSlot: true)
     }
 
-    private func finish(_ id: UUID, state: SupervisorJob.State, reference: String?,
-                        error: String?, recovering: Bool, holdSlot: Bool = false) throws -> SupervisorJob {
+    private func finish(
+        _ id: UUID, state: SupervisorJob.State, reference: String?,
+        error: String?, recovering: Bool, holdSlot: Bool = false
+    ) throws -> SupervisorJob {
         try ensureAvailable()
         guard recoveryRequired == recovering else {
             throw recoveryRequired ? SupervisorJobError.recoveryRequired : SupervisorJobError.invalidTransition
@@ -554,7 +565,8 @@ actor SupervisorJobs {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw posixError() }
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-              info.st_mode & 0o077 == 0, info.st_size > 0, info.st_size <= 16_384 else {
+            info.st_mode & 0o077 == 0, info.st_size > 0, info.st_size <= 16_384
+        else {
             throw SupervisorJobError.invalidRecord
         }
         var data = Data()

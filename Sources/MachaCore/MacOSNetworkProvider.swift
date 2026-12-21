@@ -35,12 +35,14 @@ enum MacOSNetworkProvider {
     static func systemInterfaces() -> [SupervisorNetworkEndpoint.Interface] {
         let snapshots = readInterfaceSnapshots()
         guard let preferences = SCPreferencesCreate(nil, "app.macha.supervisor" as CFString, nil),
-              let store = SCDynamicStoreCreate(nil, "app.macha.supervisor" as CFString, nil, nil) else {
+            let store = SCDynamicStoreCreate(nil, "app.macha.supervisor" as CFString, nil, nil)
+        else {
             return fallbackInterfaces(from: snapshots)
         }
         let rawServices: [SCNetworkService]
         if let currentSet = SCNetworkSetCopyCurrent(preferences),
-           let setServices = SCNetworkSetCopyServices(currentSet) as? [SCNetworkService] {
+            let setServices = SCNetworkSetCopyServices(currentSet) as? [SCNetworkService]
+        {
             rawServices = setServices
         } else if let allServices = SCNetworkServiceCopyAll(preferences) as? [SCNetworkService] {
             rawServices = allServices
@@ -56,12 +58,13 @@ enum MacOSNetworkProvider {
         var services: [ServiceSnapshot] = []
         for service in rawServices {
             guard let serviceID = SCNetworkServiceGetServiceID(service) as String?,
-                  let scInterface = SCNetworkServiceGetInterface(service),
-                  let bsdName = SCNetworkInterfaceGetBSDName(scInterface) as String?,
-                  bsdName.hasPrefix("en"),
-                  snapshots[bsdName] != nil,
-                  let rawType = SCNetworkInterfaceGetInterfaceType(scInterface) as String?,
-                  let mappedType = mapInterfaceType(rawType) else {
+                let scInterface = SCNetworkServiceGetInterface(service),
+                let bsdName = SCNetworkInterfaceGetBSDName(scInterface) as String?,
+                bsdName.hasPrefix("en"),
+                snapshots[bsdName] != nil,
+                let rawType = SCNetworkInterfaceGetInterfaceType(scInterface) as String?,
+                let mappedType = mapInterfaceType(rawType)
+            else {
                 continue
             }
 
@@ -74,31 +77,34 @@ enum MacOSNetworkProvider {
             let v4State = readDict(store, key: "State:/Network/Service/\(serviceID)/IPv4")
             let v6Setup = readDict(store, key: "Setup:/Network/Service/\(serviceID)/IPv6")
             let v6State = readDict(store, key: "State:/Network/Service/\(serviceID)/IPv6")
-            let dnsState = readDict(store, key: "State:/Network/Service/\(serviceID)/DNS")
+            let dnsState =
+                readDict(store, key: "State:/Network/Service/\(serviceID)/DNS")
                 ?? readDict(store, key: "Setup:/Network/Service/\(serviceID)/DNS")
 
-            let wifi: SupervisorNetworkEndpoint.WiFiConfig? = mappedType == "wireless"
+            let wifi: SupervisorNetworkEndpoint.WiFiConfig? =
+                mappedType == "wireless"
                 ? readWiFiConfig(interfaceName: bsdName)
                 : nil
 
-            services.append(ServiceSnapshot(
-                serviceID: serviceID,
-                bsdName: bsdName,
-                type: mappedType,
-                enabled: enabled,
-                mac: mac,
-                linkActive: linkActive,
-                ipv4SetupMethod: v4Setup?["ConfigMethod"] as? String,
-                ipv4Addresses: v4State?["Addresses"] as? [String] ?? [],
-                ipv4SubnetMasks: v4State?["SubnetMasks"] as? [String] ?? [],
-                ipv4Router: v4State?["Router"] as? String,
-                ipv6SetupMethod: v6Setup?["ConfigMethod"] as? String,
-                ipv6Addresses: v6State?["Addresses"] as? [String] ?? [],
-                ipv6PrefixLengths: v6State?["PrefixLength"] as? [Int] ?? [],
-                ipv6Router: v6State?["Router"] as? String,
-                dnsServers: dnsState?["ServerAddresses"] as? [String] ?? [],
-                wifi: wifi
-            ))
+            services.append(
+                ServiceSnapshot(
+                    serviceID: serviceID,
+                    bsdName: bsdName,
+                    type: mappedType,
+                    enabled: enabled,
+                    mac: mac,
+                    linkActive: linkActive,
+                    ipv4SetupMethod: v4Setup?["ConfigMethod"] as? String,
+                    ipv4Addresses: v4State?["Addresses"] as? [String] ?? [],
+                    ipv4SubnetMasks: v4State?["SubnetMasks"] as? [String] ?? [],
+                    ipv4Router: v4State?["Router"] as? String,
+                    ipv6SetupMethod: v6Setup?["ConfigMethod"] as? String,
+                    ipv6Addresses: v6State?["Addresses"] as? [String] ?? [],
+                    ipv6PrefixLengths: v6State?["PrefixLength"] as? [Int] ?? [],
+                    ipv6Router: v6State?["Router"] as? String,
+                    dnsServers: dnsState?["ServerAddresses"] as? [String] ?? [],
+                    wifi: wifi
+                ))
         }
 
         if services.isEmpty {
@@ -145,7 +151,8 @@ enum MacOSNetworkProvider {
 
         let resolvedPrimaryBSD: String? = {
             if let primaryServiceID,
-               let match = selectedByBSD.values.first(where: { $0.serviceID == primaryServiceID }) {
+                let match = selectedByBSD.values.first(where: { $0.serviceID == primaryServiceID })
+            {
                 return match.bsdName
             }
             if let primaryBSDName, selectedByBSD[primaryBSDName] != nil {
@@ -182,9 +189,10 @@ enum MacOSNetworkProvider {
                 if !service.ipv4Addresses.isEmpty {
                     return zip(service.ipv4Addresses, service.ipv4SubnetMasks).map { addr, mask in
                         ipv4CIDR(address: addr, netmask: mask)
-                    } + (service.ipv4Addresses.count > service.ipv4SubnetMasks.count
-                        ? service.ipv4Addresses.dropFirst(service.ipv4SubnetMasks.count).map { "\($0)/32" }
-                        : [])
+                    }
+                        + (service.ipv4Addresses.count > service.ipv4SubnetMasks.count
+                            ? service.ipv4Addresses.dropFirst(service.ipv4SubnetMasks.count).map { "\($0)/32" }
+                            : [])
                 }
                 return connected ? (snap?.ipv4Addresses ?? []) : []
             }()
@@ -200,8 +208,10 @@ enum MacOSNetworkProvider {
             }()
 
             let (v4DNS, v6DNS) = splitNameservers(service.dnsServers)
-            let v4Method = mapIPv4Method(service.ipv4SetupMethod, enabled: service.enabled, hasAddresses: !v4Addresses.isEmpty)
-            let v6Method = mapIPv6Method(service.ipv6SetupMethod, enabled: service.enabled, hasAddresses: !v6Addresses.isEmpty)
+            let v4Method = mapIPv4Method(
+                service.ipv4SetupMethod, enabled: service.enabled, hasAddresses: !v4Addresses.isEmpty)
+            let v6Method = mapIPv6Method(
+                service.ipv6SetupMethod, enabled: service.enabled, hasAddresses: !v6Addresses.isEmpty)
 
             return SupervisorNetworkEndpoint.Interface(
                 interface: service.bsdName,
@@ -333,8 +343,9 @@ enum MacOSNetworkProvider {
 
     private static func readWiFiConfig(interfaceName: String) -> SupervisorNetworkEndpoint.WiFiConfig? {
         guard let wifi = CWWiFiClient.shared().interface(withName: interfaceName),
-              wifi.powerOn(),
-              wifi.interfaceMode() != .none else {
+            wifi.powerOn(),
+            wifi.interfaceMode() != .none
+        else {
             return nil
         }
         let rssi = wifi.rssiValue()
@@ -361,13 +372,14 @@ enum MacOSNetworkProvider {
             } else {
                 frequency = 0
             }
-            result.append(.init(
-                mode: network.ibss ? "adhoc" : "infrastructure",
-                ssid: ssid,
-                mac: mac,
-                frequency: frequency,
-                signal: rssiToSignal(network.rssiValue)
-            ))
+            result.append(
+                .init(
+                    mode: network.ibss ? "adhoc" : "infrastructure",
+                    ssid: ssid,
+                    mac: mac,
+                    frequency: frequency,
+                    signal: rssiToSignal(network.rssiValue)
+                ))
         }
         return result
     }
@@ -380,13 +392,15 @@ enum MacOSNetworkProvider {
         from snapshots: [String: InterfaceSnapshot]
     ) -> [SupervisorNetworkEndpoint.Interface] {
         let sortedNames = snapshots.keys.sorted()
-        let primaryName = sortedNames.first(where: { name in
-            guard let snap = snapshots[name] else { return false }
-            return snap.isUp && snap.isRunning && !snap.ipv4Addresses.isEmpty
-        }) ?? sortedNames.first(where: { snap in
-            guard let s = snapshots[snap] else { return false }
-            return s.isUp && s.isRunning
-        })
+        let primaryName =
+            sortedNames.first(where: { name in
+                guard let snap = snapshots[name] else { return false }
+                return snap.isUp && snap.isRunning && !snap.ipv4Addresses.isEmpty
+            })
+            ?? sortedNames.first(where: { snap in
+                guard let s = snapshots[snap] else { return false }
+                return s.isUp && s.isRunning
+            })
 
         return sortedNames.compactMap { name in
             guard let snap = snapshots[name] else { return nil }
@@ -450,12 +464,14 @@ enum MacOSNetworkProvider {
                 if family == AF_LINK, builder.mac == nil {
                     builder.mac = extractMAC(from: addr)
                 } else if family == AF_INET,
-                          let ip = numericAddress(addr, length: socklen_t(MemoryLayout<sockaddr_in>.size)) {
+                    let ip = numericAddress(addr, length: socklen_t(MemoryLayout<sockaddr_in>.size))
+                {
                     let prefix = value.ifa_netmask.map(ipv4PrefixLength) ?? 32
                     let cidr = "\(ip)/\(prefix)"
                     if !builder.ipv4.contains(cidr) { builder.ipv4.append(cidr) }
                 } else if family == AF_INET6,
-                          let ip = numericAddress(addr, length: socklen_t(MemoryLayout<sockaddr_in6>.size)) {
+                    let ip = numericAddress(addr, length: socklen_t(MemoryLayout<sockaddr_in6>.size))
+                {
                     let cleanIP = ip.split(separator: "%", maxSplits: 1).first.map(String.init) ?? ip
                     let prefix = value.ifa_netmask.map(ipv6PrefixLength) ?? 128
                     let cidr = "\(cleanIP)/\(prefix)"
@@ -465,16 +481,20 @@ enum MacOSNetworkProvider {
             builders[name] = builder
         }
 
-        return Dictionary(uniqueKeysWithValues: builders.map { name, b in
-            (name, InterfaceSnapshot(
-                bsdName: name,
-                isUp: b.isUp,
-                isRunning: b.isRunning,
-                mac: b.mac,
-                ipv4Addresses: b.ipv4,
-                ipv6Addresses: b.ipv6
-            ))
-        })
+        return Dictionary(
+            uniqueKeysWithValues: builders.map { name, b in
+                (
+                    name,
+                    InterfaceSnapshot(
+                        bsdName: name,
+                        isUp: b.isUp,
+                        isRunning: b.isRunning,
+                        mac: b.mac,
+                        ipv4Addresses: b.ipv4,
+                        ipv6Addresses: b.ipv6
+                    )
+                )
+            })
     }
 
     private static func numericAddress(_ addr: UnsafeMutablePointer<sockaddr>, length: socklen_t) -> String? {
@@ -513,7 +533,7 @@ final class MacOSNetworkChangeObserver: @unchecked Sendable {
     static let watchedPatterns: [String] = [
         "State:/Network/Global/(IPv4|IPv6|DNS)",
         "State:/Network/Interface/[^/]+/(Link|AirPort)",
-        "(State|Setup):/Network/Service/[^/]+/(IPv4|IPv6|DNS)"
+        "(State|Setup):/Network/Service/[^/]+/(IPv4|IPv6|DNS)",
     ]
 
     private final class CallbackBox: @unchecked Sendable {
@@ -546,8 +566,9 @@ final class MacOSNetworkChangeObserver: @unchecked Sendable {
             box.onChange()
         }
         guard let store = SCDynamicStoreCreate(nil, "app.macha.network-observer" as CFString, callback, &context),
-              SCDynamicStoreSetNotificationKeys(store, nil, Self.watchedPatterns as CFArray),
-              SCDynamicStoreSetDispatchQueue(store, queue) else {
+            SCDynamicStoreSetNotificationKeys(store, nil, Self.watchedPatterns as CFArray),
+            SCDynamicStoreSetDispatchQueue(store, queue)
+        else {
             return nil
         }
         self.store = store

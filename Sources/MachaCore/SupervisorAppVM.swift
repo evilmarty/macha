@@ -16,7 +16,8 @@ struct SupervisorAppVMFactory: Sendable {
     var appLogs: SupervisorAppLogs? = nil
     var sharedDirectory: URL? = nil
     var sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)? = nil
-    var activeSharedMounts: (@Sendable (SupervisorMount.Usage) async -> [SupervisorMountsEndpoint.ActiveSharedMount])? = nil
+    var activeSharedMounts: (@Sendable (SupervisorMount.Usage) async -> [SupervisorMountsEndpoint.ActiveSharedMount])? =
+        nil
     var serialPortConfigurations: (@Sendable () async -> [SerialPortConfiguration])? = nil
     var serialPortRegistry: SerialPortRegistry? = nil
     var timezone: (@Sendable () async -> String)? = nil
@@ -74,7 +75,8 @@ struct SupervisorAppVMFactory: Sendable {
             image = try await store.pull(reference: definition.image, platform: .current)
         }
         guard let config = try await image.config(for: .current).config,
-              !LinuxProcessConfiguration(from: config).arguments.isEmpty else {
+            !LinuxProcessConfiguration(from: config).arguments.isEmpty
+        else {
             throw RuntimeError.imageConfiguration
         }
         _ = try await snapshots.unpack(image)
@@ -84,7 +86,7 @@ struct SupervisorAppVMFactory: Sendable {
 
     static let realtimeDefaultRlimits: [SupervisorAppUlimit] = [
         SupervisorAppUlimit(name: "RLIMIT_RTPRIO", soft: 90, hard: 99),
-        SupervisorAppUlimit(name: "RLIMIT_MEMLOCK", soft: 128 * 1024 * 1024, hard: 128 * 1024 * 1024)
+        SupervisorAppUlimit(name: "RLIMIT_MEMLOCK", soft: 128 * 1024 * 1024, hard: 128 * 1024 * 1024),
     ]
 
     static func applyProcessLimitsAndCapabilities(
@@ -218,15 +220,18 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         guestAddress = address
         let host = guestNetwork.ipv4Gateway.description
         let token = try SupervisorAppGateway.makeToken()
-        let authHandler: SupervisorHTTPTransport.Handler? = if let auth = factory.authHandler {
-            { request in await auth(request, record.slug) }
-        } else { nil }
-        let servicesHandler: SupervisorHTTPTransport.Handler? = if let services = factory.servicesHandler {
-            { request in await services(request, record.slug) }
-        } else { nil }
-        let discoveryHandler: SupervisorHTTPTransport.Handler? = if let discovery = factory.discoveryHandler {
-            { request in await discovery(request, record.slug) }
-        } else { nil }
+        let authHandler: SupervisorHTTPTransport.Handler? =
+            if let auth = factory.authHandler {
+                { request in await auth(request, record.slug) }
+            } else { nil }
+        let servicesHandler: SupervisorHTTPTransport.Handler? =
+            if let services = factory.servicesHandler {
+                { request in await services(request, record.slug) }
+            } else { nil }
+        let discoveryHandler: SupervisorHTTPTransport.Handler? =
+            if let discovery = factory.discoveryHandler {
+                { request in await discovery(request, record.slug) }
+            } else { nil }
         let reserved = try await SupervisorAppGateway.start(
             host: "127.0.0.1", port: 0, guest: address, token: token, slug: record.slug,
             supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole ?? .default,
@@ -248,12 +253,14 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         )
         reservation = reserved
         guard let port = await reserved.port else { throw SupervisorHTTPTransportError.invalidAddress }
-        let keys = ["SUPERVISOR", "SUPERVISOR_API", "SUPERVISOR_SOCKET", "SUPERVISOR_TOKEN", "HASSIO_TOKEN"]
+        let keys =
+            ["SUPERVISOR", "SUPERVISOR_API", "SUPERVISOR_SOCKET", "SUPERVISOR_TOKEN", "HASSIO_TOKEN"]
             + (record.usesAudio ? ["PULSE_SERVER"] : [])
-        let isFileEditor = record.slug == "core_configurator" &&
-            record.image.hasPrefix("ghcr.io/home-assistant/app-configurator:")
+        let isFileEditor =
+            record.slug == "core_configurator" && record.image.hasPrefix("ghcr.io/home-assistant/app-configurator:")
         let timezone = await factory.timezone?()
-        let overridden = keys + Array(record.environment.keys)
+        let overridden =
+            keys + Array(record.environment.keys)
             + (isFileEditor ? ["HC_ALLOWED_NETWORKS"] : [])
             + (timezone != nil && record.environment["TZ"] == nil ? ["TZ"] : [])
         process.environmentVariables.removeAll { item in overridden.contains { item.hasPrefix($0 + "=") } }
@@ -265,13 +272,14 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             .map { "\($0.key)=\($0.value)" }
         let sockDir = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("macha-app-\(UUID().uuidString.prefix(12))", isDirectory: true)
-        try FileManager.default.createDirectory(at: sockDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: sockDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         self.socketDirectory = sockDir
         process.environmentVariables += [
             "SUPERVISOR=\(host):\(port)", "SUPERVISOR_API=http://\(host):\(port)",
             "SUPERVISOR_SOCKET=\(Self.guestSupervisorSocket)",
-            "SUPERVISOR_TOKEN=\(token)", "HASSIO_TOKEN=\(token)"
+            "SUPERVISOR_TOKEN=\(token)", "HASSIO_TOKEN=\(token)",
         ]
         if record.usesAudio {
             process.environmentVariables.append("PULSE_SERVER=unix:\(PulseAudioConfigFiles.guestSocketPath)")
@@ -320,16 +328,18 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 defaultSource: record.audioInput
             ).write(to: pulseClientURL, atomically: true, encoding: .utf8)
             try PulseAudioConfigFiles.asoundConf().write(to: asoundURL, atomically: true, encoding: .utf8)
-            config.mounts.append(.share(
-                source: pulseClientURL.path,
-                destination: PulseAudioConfigFiles.guestPulseClientConfPath,
-                options: ["ro"]
-            ))
-            config.mounts.append(.share(
-                source: asoundURL.path,
-                destination: PulseAudioConfigFiles.guestAsoundConfPath,
-                options: ["ro"]
-            ))
+            config.mounts.append(
+                .share(
+                    source: pulseClientURL.path,
+                    destination: PulseAudioConfigFiles.guestPulseClientConfPath,
+                    options: ["ro"]
+                ))
+            config.mounts.append(
+                .share(
+                    source: asoundURL.path,
+                    destination: PulseAudioConfigFiles.guestAsoundConfPath,
+                    options: ["ro"]
+                ))
             config.sockets.append(
                 UnixSocketConfiguration(
                     source: sockDir.appendingPathComponent("pulse.sock"),
@@ -344,15 +354,19 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         let dataDestination = mappings.first(where: { $0.folder == .data })?.destination ?? "/data"
         config.mounts.append(.block(format: "ext4", source: volume.path, destination: dataDestination, options: []))
         if record.tmpfs {
-            config.mounts.append(.any(type: "tmpfs", source: "tmpfs", destination: "/tmp",
-                                      options: ["mode=1777", "size=65536k"]))
+            config.mounts.append(
+                .any(
+                    type: "tmpfs", source: "tmpfs", destination: "/tmp",
+                    options: ["mode=1777", "size=65536k"]))
         }
         if record.journald {
             if let sharedDirectory = factory.sharedDirectory {
                 config.mounts.append(try SupervisorSharedFolders.journalMount(in: sharedDirectory))
             } else {
-                config.mounts.append(.any(type: "tmpfs", source: "tmpfs", destination: "/var/log/journal",
-                                          options: ["ro", "size=1024k"]))
+                config.mounts.append(
+                    .any(
+                        type: "tmpfs", source: "tmpfs", destination: "/var/log/journal",
+                        options: ["ro", "size=1024k"]))
             }
         }
         let origins = await factory.sharedFolderOrigins?() ?? .default
@@ -360,14 +374,16 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             guard let sharedDirectory = factory.sharedDirectory else {
                 throw SupervisorAppRuntimeError.unavailable
             }
-            config.mounts.append(try SupervisorSharedFolders.mount(
-                mapping, in: sharedDirectory, slug: record.slug, origins: origins
-            ))
-            let mountUsage: SupervisorMount.Usage? = switch mapping.folder {
-            case .media: .media
-            case .share: .share
-            default: nil
-            }
+            config.mounts.append(
+                try SupervisorSharedFolders.mount(
+                    mapping, in: sharedDirectory, slug: record.slug, origins: origins
+                ))
+            let mountUsage: SupervisorMount.Usage? =
+                switch mapping.folder {
+                case .media: .media
+                case .share: .share
+                default: nil
+                }
             if let mountUsage, let activeMounts = await factory.activeSharedMounts?(mountUsage), !activeMounts.isEmpty {
                 let parentDirectory = try SupervisorSharedFolders.prepare(
                     mapping.folder, in: sharedDirectory, slug: record.slug, origins: origins
@@ -375,14 +391,16 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 for sharedMount in activeMounts {
                     try SupervisorSharedFolders.prepareNestedMountpoint(name: sharedMount.name, in: parentDirectory)
                     let readOnly = mapping.readOnly || sharedMount.readOnly
-                    let destination = mapping.destination.hasSuffix("/")
+                    let destination =
+                        mapping.destination.hasSuffix("/")
                         ? "\(mapping.destination)\(sharedMount.name)"
                         : "\(mapping.destination)/\(sharedMount.name)"
-                    config.mounts.append(.share(
-                        source: sharedMount.url.path,
-                        destination: destination,
-                        options: readOnly ? ["ro"] : []
-                    ))
+                    config.mounts.append(
+                        .share(
+                            source: sharedMount.url.path,
+                            destination: destination,
+                            options: readOnly ? ["ro"] : []
+                        ))
                 }
             }
         }
@@ -392,7 +410,8 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             try await attachSerialPorts(configured: configured, record: record, factory: factory, config: &config)
         }
         let baseVMM = VZVirtualMachineManager(kernel: factory.kernel, initialFilesystem: factory.initfs)
-        let vmm: any VirtualMachineManager = serialBridges.isEmpty
+        let vmm: any VirtualMachineManager =
+            serialBridges.isEmpty
             ? baseVMM
             : SerialPortVirtualMachineManager(base: baseVMM, bridges: serialBridges)
         let container = try LinuxContainer(
@@ -415,8 +434,10 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 }
                 let mountpoint = "/run/macha-app-data"
                 try await agent.mkdir(path: mountpoint, all: true, perms: 0o700)
-                try await agent.mount(.init(type: disk.type, source: disk.source,
-                                            destination: mountpoint, options: []))
+                try await agent.mount(
+                    .init(
+                        type: disk.type, source: disk.source,
+                        destination: mountpoint, options: []))
                 do {
                     let options = try await vminit.stat(root: mountpoint, path: "options.json")
                     guard options.mode & UInt32(S_IFMT) == UInt32(S_IFREG) else {
@@ -431,12 +452,15 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                     try await withThrowingTaskGroup(of: Void.self) { group in
                         group.addTask {
                             do {
-                                try await vminit.copy(direction: .copyIn, root: mountpoint,
-                                                       path: "options.json", vsockPort: port, mode: 0o600)
+                                try await vminit.copy(
+                                    direction: .copyIn, root: mountpoint,
+                                    path: "options.json", vsockPort: port, mode: 0o600)
                             } catch {
                                 let original = error
-                                do { try listener.finish() }
-                                catch { throw RuntimeError.cleanup("\(original.localizedDescription); \(error.localizedDescription)") }
+                                do { try listener.finish() } catch {
+                                    throw RuntimeError.cleanup(
+                                        "\(original.localizedDescription); \(error.localizedDescription)")
+                                }
                                 throw original
                             }
                         }
@@ -448,7 +472,9 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                                 let payload: Data
                                 if let sharedDirectory = factory.sharedDirectory {
                                     let secrets = SupervisorAppOptions.loadSecrets(from: sharedDirectory)
-                                    payload = try SupervisorAppOptions.resolveSecrets(in: record.options) { secrets[$0] }
+                                    payload = try SupervisorAppOptions.resolveSecrets(in: record.options) {
+                                        secrets[$0]
+                                    }
                                 } else {
                                     payload = record.options
                                 }
@@ -456,8 +482,10 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                                 try connection.close()
                             } catch {
                                 let original = error
-                                do { try connection.close() }
-                                catch { throw RuntimeError.cleanup("\(original.localizedDescription); \(error.localizedDescription)") }
+                                do { try connection.close() } catch {
+                                    throw RuntimeError.cleanup(
+                                        "\(original.localizedDescription); \(error.localizedDescription)")
+                                }
                                 throw original
                             }
                         }
@@ -466,8 +494,9 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                     try listener.finish()
                 } catch {
                     let original = error
-                    do { try listener.finish() }
-                    catch { throw RuntimeError.cleanup("\(original.localizedDescription); \(error.localizedDescription)") }
+                    do { try listener.finish() } catch {
+                        throw RuntimeError.cleanup("\(original.localizedDescription); \(error.localizedDescription)")
+                    }
                     throw original
                 }
                 try await agent.sync()
@@ -475,8 +504,9 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 try await agent.close()
             } catch {
                 let original = error
-                do { try await agent.close() }
-                catch { throw RuntimeError.cleanup("\(original.localizedDescription); \(error.localizedDescription)") }
+                do { try await agent.close() } catch {
+                    throw RuntimeError.cleanup("\(original.localizedDescription); \(error.localizedDescription)")
+                }
                 throw original
             }
         }
@@ -499,20 +529,24 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         guard !stopping else { throw SupervisorAppRuntimeError.busy }
         guard created, !started, let container else { throw SupervisorAppRuntimeError.notRunning }
         guard let record = startRecord, let factory = startFactory,
-              let host = startHost, let port = startPort, let token = startToken,
-              let address = guestAddress else {
+            let host = startHost, let port = startPort, let token = startToken,
+            let address = guestAddress
+        else {
             throw SupervisorAppRuntimeError.unavailable
         }
         do {
-            let authHandler: SupervisorHTTPTransport.Handler? = if let auth = factory.authHandler {
-                { request in await auth(request, record.slug) }
-            } else { nil }
-            let servicesHandler: SupervisorHTTPTransport.Handler? = if let services = factory.servicesHandler {
-                { request in await services(request, record.slug) }
-            } else { nil }
-            let discoveryHandler: SupervisorHTTPTransport.Handler? = if let discovery = factory.discoveryHandler {
-                { request in await discovery(request, record.slug) }
-            } else { nil }
+            let authHandler: SupervisorHTTPTransport.Handler? =
+                if let auth = factory.authHandler {
+                    { request in await auth(request, record.slug) }
+                } else { nil }
+            let servicesHandler: SupervisorHTTPTransport.Handler? =
+                if let services = factory.servicesHandler {
+                    { request in await services(request, record.slug) }
+                } else { nil }
+            let discoveryHandler: SupervisorHTTPTransport.Handler? =
+                if let discovery = factory.discoveryHandler {
+                    { request in await discovery(request, record.slug) }
+                } else { nil }
             gateway = try await SupervisorAppGateway.start(
                 host: host, port: port, guest: address, token: token, slug: record.slug,
                 supervisorAPI: record.supervisorAPI, supervisorRole: record.supervisorRole ?? .default,
@@ -551,7 +585,8 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             let addresses = record.ports.isEmpty ? [] : try localAddresses()
             for port in record.ports {
                 guard let hostPort = NWEndpoint.Port(rawValue: port.host),
-                      let guestPort = NWEndpoint.Port(rawValue: port.guest) else {
+                    let guestPort = NWEndpoint.Port(rawValue: port.guest)
+                else {
                     throw SupervisorAppRegistryError.invalidRecord
                 }
                 let forwarder = PortForwarder(addresses: addresses, port: hostPort, transport: port.transport)
@@ -564,10 +599,11 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             try Task.checkCancellation()
         } catch {
             let original = error
-            do { try await stop(graceful: false) }
-            catch { throw SupervisorAppRuntimeError.cleanup(
-                "\(original.localizedDescription); \(error.localizedDescription)"
-            ) }
+            do { try await stop(graceful: false) } catch {
+                throw SupervisorAppRuntimeError.cleanup(
+                    "\(original.localizedDescription); \(error.localizedDescription)"
+                )
+            }
             throw original
         }
     }
@@ -597,7 +633,8 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         if let cpu = raw.cpu {
             if let previous = lastCPUSample, cpu.usageUsec >= previous.usageUsec {
                 let elapsed = previous.timestamp.duration(to: now)
-                let elapsedUsec = Double(elapsed.components.seconds) * 1_000_000.0
+                let elapsedUsec =
+                    Double(elapsed.components.seconds) * 1_000_000.0
                     + Double(elapsed.components.attoseconds) / 1_000_000_000_000.0
                 if elapsedUsec > 0 {
                     let delta = Double(cpu.usageUsec - previous.usageUsec)
@@ -614,7 +651,8 @@ private actor SupervisorAppVM: SupervisorAppGuest {
         }
         let memoryUsage = raw.memory?.usageBytes ?? 0
         let memoryLimit = raw.memory?.limitBytes ?? 0
-        let memoryPercent: Double = memoryLimit > 0
+        let memoryPercent: Double =
+            memoryLimit > 0
             ? ((Double(memoryUsage) / Double(memoryLimit)) * 100.0 * 100.0).rounded() / 100.0
             : 0.0
         let nonLoopback = (raw.networks ?? []).filter { $0.interface != "lo" }
@@ -660,8 +698,9 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             } catch { failures.append("API reservation: \(error.localizedDescription)") }
         }
         for forwarder in forwarders {
-            do { try await forwarder.stop() }
-            catch { failures.append("Port forwarding: \(error.localizedDescription)") }
+            do { try await forwarder.stop() } catch {
+                failures.append("Port forwarding: \(error.localizedDescription)")
+            }
         }
         if failures.isEmpty { forwarders.removeAll() }
         if let gateway {
@@ -720,8 +759,9 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             try await container.kill(.kill)
         } catch {
             report?("App could not be stopped after port forwarding failed: \(error.localizedDescription)")
-            do { try await container.stop() }
-            catch { report?("App VM cleanup also failed: \(error.localizedDescription)") }
+            do { try await container.stop() } catch {
+                report?("App VM cleanup also failed: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -757,7 +797,8 @@ private actor SupervisorAppVM: SupervisorAppGuest {
             if let registry = factory.serialPortRegistry {
                 let (claimed, skipped) = await registry.claimAvailable(configured.map(\.devicePath), for: record.slug)
                 for item in skipped {
-                    factory.report("App \(record.slug) skipping serial device \(item.path): already in use by \(item.owner).")
+                    factory.report(
+                        "App \(record.slug) skipping serial device \(item.path): already in use by \(item.owner).")
                 }
                 if !claimed.isEmpty {
                     claimedSerialRegistry = registry
@@ -784,19 +825,21 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 )
                 serialBridges.append(bridge)
                 let guestDevice = "/dev/hvc\(serialBridges.count)"
-                config.mounts.append(.any(
-                    type: "none",
-                    source: guestDevice,
-                    destination: item.devicePath,
-                    options: ["bind"]
-                ))
-                if let byID = hostDeviceInfoByPath[item.devicePath]?.byID {
-                    config.mounts.append(.any(
+                config.mounts.append(
+                    .any(
                         type: "none",
                         source: guestDevice,
-                        destination: byID,
+                        destination: item.devicePath,
                         options: ["bind"]
                     ))
+                if let byID = hostDeviceInfoByPath[item.devicePath]?.byID {
+                    config.mounts.append(
+                        .any(
+                            type: "none",
+                            source: guestDevice,
+                            destination: byID,
+                            options: ["bind"]
+                        ))
                 }
             } catch {
                 if let registry = factory.serialPortRegistry {
@@ -805,7 +848,8 @@ private actor SupervisorAppVM: SupervisorAppGuest {
                 if failOnUnavailable {
                     throw error
                 }
-                factory.report("App \(record.slug) could not open serial device \(item.devicePath): \(error.localizedDescription)")
+                factory.report(
+                    "App \(record.slug) could not open serial device \(item.devicePath): \(error.localizedDescription)")
             }
         }
     }

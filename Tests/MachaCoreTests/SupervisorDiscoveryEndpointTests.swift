@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorDiscoveryEndpointTests: XCTestCase {
@@ -25,7 +26,7 @@ final class SupervisorDiscoveryEndpointTests: XCTestCase {
         // Direct POST (non-app) rejected
         let payload = try JSONSerialization.data(withJSONObject: [
             "service": "mqtt",
-            "config": ["host": "core-mosquitto", "port": 1883]
+            "config": ["host": "core-mosquitto", "port": 1883],
         ])
         let direct = await endpoint.response(to: .init(method: "POST", target: "/discovery", range: nil, body: payload))
         XCTAssertEqual(direct.status, 403)
@@ -69,7 +70,7 @@ final class SupervisorDiscoveryEndpointTests: XCTestCase {
         // Updated config reuses UUID and pushes update
         let updatedPayload = try JSONSerialization.data(withJSONObject: [
             "service": "mqtt",
-            "config": ["host": "core-mosquitto", "port": 8883]
+            "config": ["host": "core-mosquitto", "port": 8883],
         ])
         let postUpdate = await endpoint.response(
             to: .init(method: "POST", target: "/discovery", range: nil, body: updatedPayload),
@@ -102,13 +103,15 @@ final class SupervisorDiscoveryEndpointTests: XCTestCase {
         XCTAssertEqual(servicesMap["deconz"], ["other_app"])
 
         // GET /discovery/{uuid}
-        let getRes = await endpoint.response(to: .init(method: "GET", target: "/discovery/\(uuid)", range: nil, body: Data()))
+        let getRes = await endpoint.response(
+            to: .init(method: "GET", target: "/discovery/\(uuid)", range: nil, body: Data()))
         XCTAssertEqual(getRes.status, 200)
         XCTAssertEqual(try decodeData(getRes)["service"] as? String, "mqtt")
 
         // Persists across restart
         let reloaded = SupervisorDiscoveryEndpoint(directory: dir, installedApps: { apps })
-        let reloadedGet = await reloaded.response(to: .init(method: "GET", target: "/discovery/\(uuid)", range: nil, body: Data()))
+        let reloadedGet = await reloaded.response(
+            to: .init(method: "GET", target: "/discovery/\(uuid)", range: nil, body: Data()))
         XCTAssertEqual(reloadedGet.status, 200)
 
         // Non-owning app cannot delete
@@ -128,31 +131,40 @@ final class SupervisorDiscoveryEndpointTests: XCTestCase {
         XCTAssertEqual(pushesAfterDel.last?.method, "DELETE")
         XCTAssertEqual(pushesAfterDel.last?.target, "/api/hassio_push/discovery/\(uuid)")
 
-        let missing = await endpoint.response(to: .init(method: "GET", target: "/discovery/\(uuid)", range: nil, body: Data()))
+        let missing = await endpoint.response(
+            to: .init(method: "GET", target: "/discovery/\(uuid)", range: nil, body: Data()))
         XCTAssertEqual(missing.status, 404)
     }
 
     func testAppDefinitionDiscoveryParsing() throws {
-        let valid = try SupervisorAppDefinition(slug: "core_mosquitto", configuration: [
-            "arch": ["aarch64"],
-            "version": "1.0.0",
-            "image": "ghcr.io/home-assistant/mosquitto-{arch}",
-            "discovery": ["mqtt", "my_service-1"]
-        ])
+        let valid = try SupervisorAppDefinition(
+            slug: "core_mosquitto",
+            configuration: [
+                "arch": ["aarch64"],
+                "version": "1.0.0",
+                "image": "ghcr.io/home-assistant/mosquitto-{arch}",
+                "discovery": ["mqtt", "my_service-1"],
+            ])
         XCTAssertEqual(valid.discovery, ["mqtt", "my_service-1"])
 
-        XCTAssertThrowsError(try SupervisorAppDefinition(slug: "dup_disc", configuration: [
-            "arch": ["aarch64"],
-            "version": "1.0.0",
-            "image": "ghcr.io/home-assistant/test-{arch}",
-            "discovery": ["mqtt", "mqtt"]
-        ]))
-        XCTAssertThrowsError(try SupervisorAppDefinition(slug: "bad_disc", configuration: [
-            "arch": ["aarch64"],
-            "version": "1.0.0",
-            "image": "ghcr.io/home-assistant/test-{arch}",
-            "discovery": ["bad/service"]
-        ]))
+        XCTAssertThrowsError(
+            try SupervisorAppDefinition(
+                slug: "dup_disc",
+                configuration: [
+                    "arch": ["aarch64"],
+                    "version": "1.0.0",
+                    "image": "ghcr.io/home-assistant/test-{arch}",
+                    "discovery": ["mqtt", "mqtt"],
+                ]))
+        XCTAssertThrowsError(
+            try SupervisorAppDefinition(
+                slug: "bad_disc",
+                configuration: [
+                    "arch": ["aarch64"],
+                    "version": "1.0.0",
+                    "image": "ghcr.io/home-assistant/test-{arch}",
+                    "discovery": ["bad/service"],
+                ]))
     }
 
     func testGatewayEnforcesDiscoveryAccess() async throws {
@@ -199,7 +211,8 @@ final class SupervisorDiscoveryEndpointTests: XCTestCase {
         XCTAssertEqual((resp2 as? HTTPURLResponse)?.statusCode, 403)
     }
 
-    private func makeRecord(slug: String, discovery: [String], state: SupervisorAppRecord.State) -> SupervisorAppRecord {
+    private func makeRecord(slug: String, discovery: [String], state: SupervisorAppRecord.State) -> SupervisorAppRecord
+    {
         SupervisorAppRecord(
             slug: slug,
             image: "ghcr.io/home-assistant/test",
@@ -212,8 +225,10 @@ final class SupervisorDiscoveryEndpointTests: XCTestCase {
     }
 
     private func makeTempDirectory() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("macha-discovery-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "macha-discovery-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         return url
     }
 

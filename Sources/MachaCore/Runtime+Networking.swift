@@ -14,8 +14,9 @@ extension MachaRuntime {
 
     func startBluetoothProxyIfEnabled() async {
         guard bluetoothProxyEnabled,
-              active?.bluetoothProxy == nil,
-              let network = supervisorNetwork else {
+            active?.bluetoothProxy == nil,
+            let network = supervisorNetwork
+        else {
             return
         }
         let identity = BluetoothProxyService.defaultIdentity(directory: directory)
@@ -25,8 +26,9 @@ extension MachaRuntime {
             allowedPeerIP: network.guest,
             identity: identity,
             onWarning: { [supervisorLog] message in
-                do { try supervisorLog.record("Bluetooth proxy: \(message)") }
-                catch { UnifiedLogging.supervisor.warning("Bluetooth proxy: \(message, privacy: .public)") }
+                do { try supervisorLog.record("Bluetooth proxy: \(message)") } catch {
+                    UnifiedLogging.supervisor.warning("Bluetooth proxy: \(message, privacy: .public)")
+                }
             },
             onStatusChange: { [weak self] status in
                 Task { await self?.handleBluetoothProxyStatus(status) }
@@ -44,15 +46,17 @@ extension MachaRuntime {
         } catch {
             let message = "Bluetooth proxy could not start: \(error.localizedDescription)"
             try? supervisorLog.record(message)
-            reportEvent?(.bluetoothProxyStatus(BluetoothProxyStatus(
-                isRunning: false,
-                scannerState: .failed,
-                scannerMode: .passive,
-                connectedClients: 0,
-                activeGATTConnections: 0,
-                maxGATTConnections: 3,
-                lastWarning: error.localizedDescription
-            )))
+            reportEvent?(
+                .bluetoothProxyStatus(
+                    BluetoothProxyStatus(
+                        isRunning: false,
+                        scannerState: .failed,
+                        scannerMode: .passive,
+                        connectedClients: 0,
+                        activeGATTConnections: 0,
+                        maxGATTConnections: 3,
+                        lastWarning: error.localizedDescription
+                    )))
             reportEvent?(.discoveryWarning(message))
         }
     }
@@ -75,7 +79,6 @@ extension MachaRuntime {
         reportEvent?(.bluetoothProxyStatus(.stopped))
         try? supervisorLog.record("Bluetooth proxy stopped.")
     }
-
 
     func configuredPorts() throws -> [UInt16]? {
         let file = try SupervisorConfigurationLayout.configuration(directory: directory)
@@ -135,8 +138,10 @@ extension MachaRuntime {
         try checkStartup(generation)
     }
 
-    func endpointSelection(addresses: [String], vmGateway: String, port: UInt16,
-                                   generation: UUID) async throws -> CoreEndpoints.Selection {
+    func endpointSelection(
+        addresses: [String], vmGateway: String, port: UInt16,
+        generation: UUID
+    ) async throws -> CoreEndpoints.Selection {
         if let hostPortOverride {
             try checkStartup(generation)
             return .init(listenerAddresses: ["127.0.0.1"], urls: ["http://127.0.0.1:\(hostPortOverride)"])
@@ -150,8 +155,10 @@ extension MachaRuntime {
         return result
     }
 
-    func monitorPort(_ initialPort: UInt16, guest: String, addresses: [String],
-                             vmGateway: String, generation: UUID) async {
+    func monitorPort(
+        _ initialPort: UInt16, guest: String, addresses: [String],
+        vmGateway: String, generation: UUID
+    ) async {
         var current = initialPort
         do {
             while true {
@@ -170,10 +177,12 @@ extension MachaRuntime {
                 } else {
                     port = try await waitForActivePort(guest: guest, generation: generation)
                 }
-                let endpoints = try await endpointSelection(addresses: addresses, vmGateway: vmGateway,
-                                                            port: port, generation: generation)
-                try await startForwarder(port: port, guest: guest, addresses: endpoints.listenerAddresses,
-                                         generation: generation)
+                let endpoints = try await endpointSelection(
+                    addresses: addresses, vmGateway: vmGateway,
+                    port: port, generation: generation)
+                try await startForwarder(
+                    port: port, guest: guest, addresses: endpoints.listenerAddresses,
+                    generation: generation)
                 try await waitForHTTP(port: port, generation: generation)
                 try checkStartup(generation)
                 current = port
@@ -188,7 +197,10 @@ extension MachaRuntime {
                 try await stop(graceful: true)
                 report?(.failed("Core's HTTP endpoint failed: \(error.localizedDescription)"))
             } catch let cleanupError {
-                report?(.failed("Core's HTTP endpoint failed: \(error.localizedDescription) Cleanup failed: \(cleanupError.localizedDescription)"))
+                report?(
+                    .failed(
+                        "Core's HTTP endpoint failed: \(error.localizedDescription) Cleanup failed: \(cleanupError.localizedDescription)"
+                    ))
             }
         }
     }

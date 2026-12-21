@@ -33,11 +33,6 @@ enum GuestSpecificationError: LocalizedError, Equatable {
 struct GuestResources: Sendable, Equatable {
     let cpus: UInt16
     let memoryBytes: UInt64
-
-    init(cpus: UInt16, memoryBytes: UInt64) {
-        self.cpus = cpus
-        self.memoryBytes = memoryBytes
-    }
 }
 
 enum GuestOutput: Sendable {
@@ -56,8 +51,10 @@ struct GuestSocketSpecification: Sendable, Equatable {
     let mode: UInt16
     let direction: GuestSocketDirection
 
-    init(source: URL, destination: URL, mode: UInt16 = 0o600,
-         direction: GuestSocketDirection) {
+    init(
+        source: URL, destination: URL, mode: UInt16 = 0o600,
+        direction: GuestSocketDirection
+    ) {
         self.source = source
         self.destination = destination
         self.mode = mode
@@ -74,9 +71,11 @@ struct GuestProcessSpecification: Sendable {
     let stdout: GuestOutput
     let stderr: GuestOutput
 
-    init(arguments: [String], environment: [String: String] = [:], hostname: String,
-         useInit: Bool = true, dropNetAdmin: Bool = false,
-         stdout: GuestOutput = .discard, stderr: GuestOutput = .discard) {
+    init(
+        arguments: [String], environment: [String: String] = [:], hostname: String,
+        useInit: Bool = true, dropNetAdmin: Bool = false,
+        stdout: GuestOutput = .discard, stderr: GuestOutput = .discard
+    ) {
         self.arguments = arguments
         self.environment = environment
         self.hostname = hostname
@@ -98,8 +97,10 @@ struct GuestNetworkSpecification: Sendable, Equatable {
     let gatewayEnvironmentKey: String?
     let isolated: Bool
 
-    init(identifierPrefix: String, dnsEnabled: Bool = true, gatewayEnvironmentKey: String? = nil,
-         isolated: Bool = false) {
+    init(
+        identifierPrefix: String, dnsEnabled: Bool = true, gatewayEnvironmentKey: String? = nil,
+        isolated: Bool = false
+    ) {
         self.identifierPrefix = identifierPrefix
         self.dnsEnabled = dnsEnabled
         self.gatewayEnvironmentKey = gatewayEnvironmentKey
@@ -147,12 +148,14 @@ struct GuestSpecification: Sendable {
     let serialPorts: [GuestSerialPortSpecification]
     let network: GuestNetworkSpecification
 
-    init(identifier: String, imageReference: String, imageDigest: String? = nil,
-         runsDirectory: URL, process: GuestProcessSpecification,
-         resources: GuestResources, mounts: [GuestMountSpecification] = [],
-         sockets: [GuestSocketSpecification] = [],
-         serialPorts: [GuestSerialPortSpecification] = [],
-         network: GuestNetworkSpecification) {
+    init(
+        identifier: String, imageReference: String, imageDigest: String? = nil,
+        runsDirectory: URL, process: GuestProcessSpecification,
+        resources: GuestResources, mounts: [GuestMountSpecification] = [],
+        sockets: [GuestSocketSpecification] = [],
+        serialPorts: [GuestSerialPortSpecification] = [],
+        network: GuestNetworkSpecification
+    ) {
         self.identifier = identifier
         self.imageReference = imageReference
         self.imageDigest = imageDigest
@@ -168,38 +171,42 @@ struct GuestSpecification: Sendable {
     func validate() throws {
         let identifierBytes = identifier.utf8
         guard !identifierBytes.isEmpty, identifierBytes.count <= 128,
-              identifier.utf8.allSatisfy({
-                  (48...57).contains($0) || (65...90).contains($0) ||
-                      (97...122).contains($0) || $0 == 45 || $0 == 95 || $0 == 46
-              }) else {
+            identifier.utf8.allSatisfy({
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+                    || $0 == 46
+            })
+        else {
             throw GuestSpecificationError.invalidIdentifier
         }
         guard !imageReference.isEmpty, imageReference.utf8.count <= 1024,
-              imageReference.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            imageReference.utf8.allSatisfy({ (33...126).contains($0) })
+        else {
             throw GuestSpecificationError.invalidImage
         }
         if let imageDigest {
             guard imageDigest.hasPrefix("sha256:"), imageDigest.utf8.count == 71,
-                  imageDigest.dropFirst(7).utf8.allSatisfy({
-                      (48...57).contains($0) || (97...102).contains($0)
-                  }) else {
+                imageDigest.dropFirst(7).utf8.allSatisfy({
+                    (48...57).contains($0) || (97...102).contains($0)
+                })
+            else {
                 throw GuestSpecificationError.invalidImage
             }
         }
         guard process.arguments.allSatisfy({ !$0.utf8.contains(0) }),
-              !process.hostname.isEmpty, process.hostname.utf8.count <= 128,
-              process.environment.count <= 64,
-              process.environment.allSatisfy({ key, value in
-                  !key.isEmpty && key.utf8.count <= 128 &&
-                  key.utf8.allSatisfy({
-                      (48...57).contains($0) || (65...90).contains($0) ||
-                          (97...122).contains($0) || $0 == 95
-                  }) && value.utf8.count <= 4096 && !value.utf8.contains(0)
-              }) else {
+            !process.hostname.isEmpty, process.hostname.utf8.count <= 128,
+            process.environment.count <= 64,
+            process.environment.allSatisfy({ key, value in
+                !key.isEmpty && key.utf8.count <= 128
+                    && key.utf8.allSatisfy({
+                        (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 95
+                    }) && value.utf8.count <= 4096 && !value.utf8.contains(0)
+            })
+        else {
             throw GuestSpecificationError.invalidProcess
         }
         guard resources.cpus > 0, resources.cpus <= 64,
-              resources.memoryBytes >= 128 * 1024 * 1024 else {
+            resources.memoryBytes >= 128 * 1024 * 1024
+        else {
             throw GuestSpecificationError.invalidResources
         }
         for mount in mounts {
@@ -217,7 +224,8 @@ struct GuestSpecification: Sendable {
                 format = mountFormat
             }
             guard !source.isEmpty, Self.validDestination(destination),
-                  format.map({ $0 == "ext4" }) ?? true else {
+                format.map({ $0 == "ext4" }) ?? true
+            else {
                 throw GuestSpecificationError.invalidMount(destination)
             }
         }
@@ -247,8 +255,9 @@ struct GuestSpecification: Sendable {
         var seenSerialPaths: Set<String> = []
         for port in serialPorts {
             guard SerialPortConfiguration.isValidDevicePath(port.devicePath),
-                  SerialPortConfiguration.isValidBaudRate(port.baudRate),
-                  seenSerialPaths.insert(port.devicePath).inserted else {
+                SerialPortConfiguration.isValidBaudRate(port.baudRate),
+                seenSerialPaths.insert(port.devicePath).inserted
+            else {
                 throw GuestSpecificationError.invalidSerialPort(port.devicePath)
             }
             for alias in port.guestAliases {
@@ -258,11 +267,11 @@ struct GuestSpecification: Sendable {
             }
         }
         guard !network.identifierPrefix.isEmpty,
-              network.identifierPrefix.utf8.count <= 64,
-              network.identifierPrefix.utf8.allSatisfy({
-                  (48...57).contains($0) || (65...90).contains($0) ||
-                      (97...122).contains($0) || $0 == 45 || $0 == 95
-              }) else {
+            network.identifierPrefix.utf8.count <= 64,
+            network.identifierPrefix.utf8.allSatisfy({
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+            })
+        else {
             throw GuestSpecificationError.invalidNetwork
         }
     }
@@ -270,8 +279,7 @@ struct GuestSpecification: Sendable {
     private static func validDestination(_ path: String) -> Bool {
         guard path.hasPrefix("/"), path.utf8.count <= 1024, !path.utf8.contains(0) else { return false }
         let components = path.split(separator: "/", omittingEmptySubsequences: false)
-        return components.count > 1 &&
-            components.dropFirst().allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })
+        return components.count > 1 && components.dropFirst().allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })
     }
 }
 

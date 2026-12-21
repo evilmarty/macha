@@ -32,14 +32,16 @@ actor SupervisorRuntimeSession {
     private let networkObserver: MacOSNetworkChangeObserver?
     private var stopped = false
 
-    private init(jobs: SupervisorJobs, storage: SupervisorBackupStorage, status: SupervisorStatusEndpoint,
-                 service: SupervisorBackupService, apps: SupervisorAppsEndpoint, appRuntime: SupervisorAppRuntime,
-                 mounts: SupervisorMountsEndpoint, resolution: SupervisorResolutionEndpoint,
-                 serialPortRegistry: SerialPortRegistry,
-                 store: ImageStore, image: Image, snapshots: SnapshotManager,
-                 kernel: Kernel, initfs: Mount, socketDirectory: URL,
-                 transport: SupervisorHTTPTransport, coreProxy: SupervisorCoreAPIProxy,
-                 ingress: SupervisorIngress, networkObserver: MacOSNetworkChangeObserver?) {
+    private init(
+        jobs: SupervisorJobs, storage: SupervisorBackupStorage, status: SupervisorStatusEndpoint,
+        service: SupervisorBackupService, apps: SupervisorAppsEndpoint, appRuntime: SupervisorAppRuntime,
+        mounts: SupervisorMountsEndpoint, resolution: SupervisorResolutionEndpoint,
+        serialPortRegistry: SerialPortRegistry,
+        store: ImageStore, image: Image, snapshots: SnapshotManager,
+        kernel: Kernel, initfs: Mount, socketDirectory: URL,
+        transport: SupervisorHTTPTransport, coreProxy: SupervisorCoreAPIProxy,
+        ingress: SupervisorIngress, networkObserver: MacOSNetworkChangeObserver?
+    ) {
         self.jobs = jobs
         self.storage = storage
         self.status = status
@@ -69,7 +71,8 @@ actor SupervisorRuntimeSession {
 
     static func start(
         directory: URL, jobs: SupervisorJobs, storage: SupervisorBackupStorage,
-        log: SupervisorLog, coreLog: SupervisorLog? = nil, status: SupervisorStatusEndpoint, apps: SupervisorAppsEndpoint,
+        log: SupervisorLog, coreLog: SupervisorLog? = nil, status: SupervisorStatusEndpoint,
+        apps: SupervisorAppsEndpoint,
         logMaxBytes: UInt64 = 1_048_576, logGenerations: Int = 3,
         sharedFolderOrigins: (@Sendable () async -> SharedFolderOrigins)? = nil,
         serialPortConfigurations: (@Sendable () async -> [SerialPortConfiguration])? = nil,
@@ -97,8 +100,9 @@ actor SupervisorRuntimeSession {
         }
         let configuration = try SupervisorConfigurationLayout.configuration(directory: directory)
         let uploads = directory.appendingPathComponent("uploads", isDirectory: true)
-        try FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: uploads, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         var template = Array("/tmp/macha-sv-XXXXXXXX".utf8CString)
         guard let path = mkdtemp(&template) else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -188,12 +192,16 @@ actor SupervisorRuntimeSession {
                 restoreNeedsAttention: restoreNeedsAttention
             )
             let appData = try SupervisorAppData(directory: directory.appendingPathComponent("apps/data"))
-            let appLogs = try SupervisorAppLogs(directory: directory.appendingPathComponent("logs"),
-                                                maxBytes: logMaxBytes, generations: logGenerations)
-            let appJobs = SupervisorAppJobs(jobs: jobs, notify: notify, report: { message in
-                do { try log.record(message) }
-                catch { UnifiedLogging.supervisor.error("unable to write app job log") }
-            })
+            let appLogs = try SupervisorAppLogs(
+                directory: directory.appendingPathComponent("logs"),
+                maxBytes: logMaxBytes, generations: logGenerations)
+            let appJobs = SupervisorAppJobs(
+                jobs: jobs, notify: notify,
+                report: { message in
+                    do { try log.record(message) } catch {
+                        UnifiedLogging.supervisor.error("unable to write app job log")
+                    }
+                })
             let serialPortRegistry = SerialPortRegistry()
             let factory = SupervisorAppVMFactory(
                 store: store, snapshots: snapshots, kernel: kernel, initfs: initfs,
@@ -240,25 +248,32 @@ actor SupervisorRuntimeSession {
                     }
                 },
                 report: { message in
-                    do { try log.record(message) }
-                    catch { UnifiedLogging.supervisor.error("unable to write app networking warning") }
+                    do { try log.record(message) } catch {
+                        UnifiedLogging.supervisor.error("unable to write app networking warning")
+                    }
                 },
                 onImagePullProgress: { progress in
                     Task {
-                        _ = await jobs.updateActiveProgress(Int((min(max(progress, 0), 1) * 100).rounded()),
-                                                            stage: "downloading")
+                        _ = await jobs.updateActiveProgress(
+                            Int((min(max(progress, 0), 1) * 100).rounded()),
+                            stage: "downloading")
                     }
                 }
             )
             let appRuntime = SupervisorAppRuntime(
-                registry: registry, data: appData, launch: { record, data in
+                registry: registry, data: appData,
+                launch: { record, data in
                     try await factory.launch(record, data: data)
-                }, resolve: { definition in
+                },
+                resolve: { definition in
                     try await factory.resolve(definition)
-                }, report: { message in
-                    do { try log.record(message) }
-                    catch { UnifiedLogging.supervisor.error("unable to write app runtime warning") }
-                }, onAppStarted: { [weak resolution, weak apps] slug in
+                },
+                report: { message in
+                    do { try log.record(message) } catch {
+                        UnifiedLogging.supervisor.error("unable to write app runtime warning")
+                    }
+                },
+                onAppStarted: { [weak resolution, weak apps] slug in
                     await resolution?.clearAppRestartRequired(slug: slug)
                     if let onAppsChange, let apps {
                         onAppsChange(await apps.installedApps())
@@ -266,20 +281,22 @@ actor SupervisorRuntimeSession {
                 }
             )
             await mounts.setOnSharedMountChange { [weak resolution, weak apps] usages in
-                let affectedFolders: Set<SharedFolder> = Set(usages.compactMap { usage in
-                    switch usage {
-                    case .media: .media
-                    case .share: .share
-                    case .backup: nil
-                    }
-                })
+                let affectedFolders: Set<SharedFolder> = Set(
+                    usages.compactMap { usage in
+                        switch usage {
+                        case .media: .media
+                        case .share: .share
+                        case .backup: nil
+                        }
+                    })
                 guard !affectedFolders.isEmpty else { return }
                 let runningApps = (try? await registry.all()) ?? []
-                let affectedSlugs = Set(runningApps.compactMap { record -> String? in
-                    guard record.state == .running else { return nil }
-                    let folders = SupervisorSharedFolders.sharedFolders(for: record.mappings)
-                    return folders.isDisjoint(with: affectedFolders) ? nil : record.slug
-                })
+                let affectedSlugs = Set(
+                    runningApps.compactMap { record -> String? in
+                        guard record.state == .running else { return nil }
+                        let folders = SupervisorSharedFolders.sharedFolders(for: record.mappings)
+                        return folders.isDisjoint(with: affectedFolders) ? nil : record.slug
+                    })
                 await resolution?.markRestartRequired(core: true, appSlugs: affectedSlugs)
                 onCoreRestartRequired?(true)
                 if let onAppsChange, let apps {
@@ -288,7 +305,8 @@ actor SupervisorRuntimeSession {
             }
             await resolution.setApplySuggestionHandler { [weak resolution, weak appRuntime, weak apps] suggestion in
                 guard suggestion.type == "execute_rebuild", suggestion.context == "system",
-                      let resolution, let appRuntime else { return }
+                    let resolution, let appRuntime
+                else { return }
                 let pendingSlugs = await resolution.pendingRestartAppSlugs()
                 let coreNeedsRestart = await resolution.isCoreRestartRequired()
                 for slug in pendingSlugs.sorted() {
@@ -307,20 +325,24 @@ actor SupervisorRuntimeSession {
                 }
             }
             await ingress.attach(appRuntime)
-            await apps.attach(runtime: appRuntime, jobs: appJobs, logs: appLogs, ingress: ingress,
-                              sharedDirectory: directory,
-                              isPwnedEnabled: { await security.isPwnedEnabled() },
-                              pendingRestartAppSlugs: { await resolution.pendingRestartAppSlugs() },
-                              notifyPanel: { slug, enabled in
-                let request = SupervisorHTTPRequest(method: enabled ? "POST" : "DELETE",
-                                                    target: "/api/hassio_push/panel/\(slug)", range: nil,
-                                                    body: Data())
-                let response = await coreProxy.response(to: request)
-                guard (200..<300).contains(response.status) else { throw SupervisorPanelNotificationError() }
-            }, report: { message in
-                do { try log.record(message) }
-                catch { UnifiedLogging.supervisor.error("unable to write app metadata warning") }
-            })
+            await apps.attach(
+                runtime: appRuntime, jobs: appJobs, logs: appLogs, ingress: ingress,
+                sharedDirectory: directory,
+                isPwnedEnabled: { await security.isPwnedEnabled() },
+                pendingRestartAppSlugs: { await resolution.pendingRestartAppSlugs() },
+                notifyPanel: { slug, enabled in
+                    let request = SupervisorHTTPRequest(
+                        method: enabled ? "POST" : "DELETE",
+                        target: "/api/hassio_push/panel/\(slug)", range: nil,
+                        body: Data())
+                    let response = await coreProxy.response(to: request)
+                    guard (200..<300).contains(response.status) else { throw SupervisorPanelNotificationError() }
+                },
+                report: { message in
+                    do { try log.record(message) } catch {
+                        UnifiedLogging.supervisor.error("unable to write app metadata warning")
+                    }
+                })
             let transport = try await SupervisorHTTPTransport.startPrivateSocket(
                 directory: socketDirectory,
                 uploads: .init(directory: uploads, maximumArchiveBytes: maximumArchiveBytes),
@@ -328,14 +350,15 @@ actor SupervisorRuntimeSession {
             ) { request in
                 await service.router.response(to: request)
             }
-            return SupervisorRuntimeSession(jobs: jobs, storage: storage, status: status, service: service,
-                                            apps: apps, appRuntime: appRuntime,
-                                            mounts: mounts, resolution: resolution,
-                                            serialPortRegistry: serialPortRegistry,
-                                            store: store,
-                                            image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                                            socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy,
-                                            ingress: ingress, networkObserver: networkObserver)
+            return SupervisorRuntimeSession(
+                jobs: jobs, storage: storage, status: status, service: service,
+                apps: apps, appRuntime: appRuntime,
+                mounts: mounts, resolution: resolution,
+                serialPortRegistry: serialPortRegistry,
+                store: store,
+                image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
+                socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy,
+                ingress: ingress, networkObserver: networkObserver)
         } catch {
             networkObserver?.stop()
             await jobs.closeStorage()
@@ -344,7 +367,8 @@ actor SupervisorRuntimeSession {
                 try await coreProxy.stop()
                 try removeSocketDirectory(socketDirectory)
             } catch {
-                throw RuntimeError.cleanup("\(original.localizedDescription) Socket cleanup failed: \(error.localizedDescription)")
+                throw RuntimeError.cleanup(
+                    "\(original.localizedDescription) Socket cleanup failed: \(error.localizedDescription)")
             }
             throw original
         }

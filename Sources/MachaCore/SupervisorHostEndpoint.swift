@@ -56,7 +56,8 @@ struct SupervisorHostEndpoint: Sendable {
         mounts: SupervisorMountsEndpoint? = nil,
         discoverDisks: @escaping @Sendable () -> [HostDisk] = MacOSExternalDiskDiscovery.discover,
         claimedDiskUUIDs: @escaping @Sendable () async -> Set<String> = { [] },
-        readVolumeUsage: @escaping @Sendable (URL) throws -> SupervisorDiskUsage.VolumeUsage = SupervisorDiskUsage.readVolumeUsage,
+        readVolumeUsage: @escaping @Sendable (URL) throws -> SupervisorDiskUsage.VolumeUsage = SupervisorDiskUsage
+            .readVolumeUsage,
         bootID: @escaping @Sendable () -> String = SupervisorHostEndpoint.currentBootID,
         hostname: @escaping @Sendable () -> String = { Host.current().localizedName ?? "macha" },
         isPowerControlEnabled: @escaping @Sendable () async -> Bool = { false },
@@ -91,10 +92,11 @@ struct SupervisorHostEndpoint: Sendable {
         }
         defer { AEDisposeDesc(&target) }
 
-        let eventID: AEEventID = switch action {
-        case .reboot: AEEventID(kAERestart)
-        case .shutdown: AEEventID(kAEShutDown)
-        }
+        let eventID: AEEventID =
+            switch action {
+            case .reboot: AEEventID(kAERestart)
+            case .shutdown: AEEventID(kAEShutDown)
+            }
         var event = AppleEvent()
         let createStatus = AECreateAppleEvent(
             AEEventClass(kCoreEventClass),
@@ -138,11 +140,14 @@ struct SupervisorHostEndpoint: Sendable {
 
     private static let fallbackBootID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
 
-    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async
+        -> SupervisorHTTPResponse
+    {
         guard request.upload == nil,
-              let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil,
-              url.fragment == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target),
+            url.scheme == nil, url.host == nil,
+            url.fragment == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid host request")
         }
         let path = url.path
@@ -219,7 +224,8 @@ struct SupervisorHostEndpoint: Sendable {
 
         // /host/logs/identifiers/{id}[/latest|/follow]
         if parts.count >= 4, parts[2] == "identifiers",
-           parts.count == 4 || (parts.count == 5 && (parts[4] == "latest" || parts[4] == "follow")) {
+            parts.count == 4 || (parts.count == 5 && (parts[4] == "latest" || parts[4] == "follow"))
+        {
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
             let identifier = parts[3]
             guard identifier == Self.defaultIdentifier else {
@@ -230,7 +236,8 @@ struct SupervisorHostEndpoint: Sendable {
 
         // /host/logs/boots/{boot}[/latest|/follow]
         if parts.count >= 4, parts[2] == "boots",
-           parts.count == 4 || (parts.count == 5 && (parts[4] == "latest" || parts[4] == "follow")) {
+            parts.count == 4 || (parts.count == 5 && (parts[4] == "latest" || parts[4] == "follow"))
+        {
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
             let boot = parts[3]
             guard boot == "0" || boot == bootID() else {
@@ -241,7 +248,8 @@ struct SupervisorHostEndpoint: Sendable {
 
         // /host/logs/boots/{boot}/identifiers/{id}[/latest|/follow]
         if parts.count >= 6, parts[2] == "boots", parts[4] == "identifiers",
-           parts.count == 6 || (parts.count == 7 && (parts[6] == "latest" || parts[6] == "follow")) {
+            parts.count == 6 || (parts.count == 7 && (parts[6] == "latest" || parts[6] == "follow"))
+        {
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
             let boot = parts[3]
             guard boot == "0" || boot == bootID() else {
@@ -259,8 +267,9 @@ struct SupervisorHostEndpoint: Sendable {
 
     private func handleOptions(_ request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
         guard !request.body.isEmpty,
-              let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
-              Set(body.keys).isSubset(of: ["hostname"]) else {
+            let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+            Set(body.keys).isSubset(of: ["hostname"])
+        else {
             return .error(400, "Unsupported host options")
         }
         if let rawHostname = body["hostname"] {
@@ -274,7 +283,9 @@ struct SupervisorHostEndpoint: Sendable {
         return json(["result": "ok", "data": [:] as [String: Any]])
     }
 
-    private func handlePowerAction(_ action: HostPowerAction, request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
+    private func handlePowerAction(_ action: HostPowerAction, request: SupervisorHTTPRequest) async
+        -> SupervisorHTTPResponse
+    {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
         guard validPowerActionBody(request.body) else {
             return .error(400, "Invalid host \(action.rawValue) request")
@@ -291,7 +302,8 @@ struct SupervisorHostEndpoint: Sendable {
                 try await performPowerAction(action)
             } catch {
                 await gate.finish()
-                UnifiedLogging.supervisor.error("host \(action.rawValue, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                UnifiedLogging.supervisor.error(
+                    "host \(action.rawValue, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
         }
         return json(["result": "ok", "data": [:] as [String: Any]])
@@ -305,7 +317,7 @@ struct SupervisorHostEndpoint: Sendable {
         return json([
             "result": "ok",
             "data": [
-                "disks": disks.map(\.jsonRepresentation),
+                "disks": disks.map(\.jsonRepresentation)
             ],
         ])
     }
@@ -343,10 +355,17 @@ struct SupervisorHostEndpoint: Sendable {
         let configID = version == .v2 ? "apps_config" : "addons_config"
         let knownPaths: [(id: String, url: URL)] = [
             (dataID, directory.appendingPathComponent("apps/data", isDirectory: true)),
-            (configID, origins.customURL(for: .appConfigs) ?? directory.appendingPathComponent("app_configs", isDirectory: true)),
+            (
+                configID,
+                origins.customURL(for: .appConfigs)
+                    ?? directory.appendingPathComponent("app_configs", isDirectory: true)
+            ),
             ("media", origins.customURL(for: .media) ?? directory.appendingPathComponent("media", isDirectory: true)),
             ("share", origins.customURL(for: .share) ?? directory.appendingPathComponent("share", isDirectory: true)),
-            ("backup", origins.customURL(for: .backup) ?? directory.appendingPathComponent("backups/local", isDirectory: true)),
+            (
+                "backup",
+                origins.customURL(for: .backup) ?? directory.appendingPathComponent("backups/local", isDirectory: true)
+            ),
             ("ssl", origins.customURL(for: .ssl) ?? directory.appendingPathComponent("ssl", isDirectory: true)),
             ("homeassistant", directory.appendingPathComponent("config", isDirectory: true)),
         ]
@@ -457,10 +476,11 @@ struct SupervisorHostEndpoint: Sendable {
     private func parseMaxDepth(_ queryItems: [URLQueryItem]?, defaultValue: Int, minimum: Int) -> Int? {
         guard let queryItems, !queryItems.isEmpty else { return defaultValue }
         guard queryItems.count == 1,
-              queryItems[0].name == "max_depth",
-              let raw = queryItems[0].value,
-              let parsed = Int(raw),
-              parsed >= minimum else {
+            queryItems[0].name == "max_depth",
+            let raw = queryItems[0].value,
+            let parsed = Int(raw),
+            parsed >= minimum
+        else {
             return nil
         }
         return parsed

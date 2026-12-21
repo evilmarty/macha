@@ -30,13 +30,15 @@ func localAddresses(including extraAddress: String? = nil) throws -> [String] {
         let value = entry.pointee
         let flags = Int32(value.ifa_flags)
         guard let address = value.ifa_addr, address.pointee.sa_family == UInt8(AF_INET),
-              flags & IFF_UP != 0, flags & IFF_RUNNING != 0,
-              flags & IFF_POINTOPOINT == 0 else { continue }
+            flags & IFF_UP != 0, flags & IFF_RUNNING != 0,
+            flags & IFF_POINTOPOINT == 0
+        else { continue }
         let isLAN = String(cString: value.ifa_name).hasPrefix("en")
         guard isLAN || extraAddress != nil else { continue }
         var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-        let code = getnameinfo(address, socklen_t(MemoryLayout<sockaddr_in>.size),
-                               &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+        let code = getnameinfo(
+            address, socklen_t(MemoryLayout<sockaddr_in>.size),
+            &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
         guard code == 0 else { throw ForwardError.addressLookup(String(cString: gai_strerror(code))) }
         let hostAddress = String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         if isLAN || hostAddress == extraAddress { addresses.insert(hostAddress) }
@@ -54,8 +56,10 @@ private final class ListenerGate: @unchecked Sendable {
     private let port: UInt16
     private let onFailure: @Sendable (String) -> Void
 
-    init(_ continuation: CheckedContinuation<Void, Error>, port: UInt16,
-         onFailure: @escaping @Sendable (String) -> Void) {
+    init(
+        _ continuation: CheckedContinuation<Void, Error>, port: UInt16,
+        onFailure: @escaping @Sendable (String) -> Void
+    ) {
         self.continuation = continuation
         self.port = port
         self.onFailure = onFailure
@@ -167,9 +171,11 @@ private final class TCPRelay: ActiveRelay, @unchecked Sendable {
     private var completed = 0
     private var cancelled = false
 
-    init(incoming: NWConnection, guest: String, port: NWEndpoint.Port, queue: DispatchQueue,
-         onFailure: @escaping @Sendable (String) -> Void,
-         onClose: @escaping @Sendable (ObjectIdentifier) -> Void) {
+    init(
+        incoming: NWConnection, guest: String, port: NWEndpoint.Port, queue: DispatchQueue,
+        onFailure: @escaping @Sendable (String) -> Void,
+        onClose: @escaping @Sendable (ObjectIdentifier) -> Void
+    ) {
         self.incoming = incoming
         self.outgoing = NWConnection(host: NWEndpoint.Host(guest), port: port, using: .tcp)
         self.queue = queue
@@ -180,8 +186,11 @@ private final class TCPRelay: ActiveRelay, @unchecked Sendable {
     func start() {
         outgoing.stateUpdateHandler = { [weak self] state in
             guard let self, case .waiting = state,
-                  self.outgoing.currentPath?.unsatisfiedReason == .localNetworkDenied else { return }
-            self.onFailure("macOS denied local network access. Allow macHA in System Settings > Privacy & Security > Local Network, then restart Core.")
+                self.outgoing.currentPath?.unsatisfiedReason == .localNetworkDenied
+            else { return }
+            self.onFailure(
+                "macOS denied local network access. Allow macHA in System Settings > Privacy & Security > Local Network, then restart Core."
+            )
             self.cancel()
         }
         incoming.start(queue: queue)
@@ -193,12 +202,20 @@ private final class TCPRelay: ActiveRelay, @unchecked Sendable {
     private func transfer(from source: NWConnection, to destination: NWConnection) {
         source.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [self] data, _, complete, error in
             guard !cancelled else { return }
-            if error != nil { cancel(); return }
+            if error != nil {
+                cancel()
+                return
+            }
             if let data, !data.isEmpty {
-                destination.send(content: data, completion: .contentProcessed { [self] error in
-                    if error != nil { cancel(); return }
-                    if complete { finish(destination) } else { transfer(from: source, to: destination) }
-                })
+                destination.send(
+                    content: data,
+                    completion: .contentProcessed { [self] error in
+                        if error != nil {
+                            cancel()
+                            return
+                        }
+                        if complete { finish(destination) } else { transfer(from: source, to: destination) }
+                    })
             } else if complete {
                 finish(destination)
             } else {
@@ -208,12 +225,16 @@ private final class TCPRelay: ActiveRelay, @unchecked Sendable {
     }
 
     private func finish(_ destination: NWConnection) {
-        destination.send(content: nil, contentContext: .finalMessage, isComplete: true,
-                         completion: .contentProcessed { [self] error in
-            if error != nil { cancel(); return }
-            completed += 1
-            if completed == 2 { cancel() }
-        })
+        destination.send(
+            content: nil, contentContext: .finalMessage, isComplete: true,
+            completion: .contentProcessed { [self] error in
+                if error != nil {
+                    cancel()
+                    return
+                }
+                completed += 1
+                if completed == 2 { cancel() }
+            })
     }
 
     func cancel() {
@@ -234,9 +255,11 @@ private final class UDPRelay: ActiveRelay, @unchecked Sendable {
     private var idleTimer: DispatchWorkItem?
     private var cancelled = false
 
-    init(incoming: NWConnection, guest: String, port: NWEndpoint.Port, queue: DispatchQueue,
-         onFailure: @escaping @Sendable (String) -> Void,
-         onClose: @escaping @Sendable (ObjectIdentifier) -> Void) {
+    init(
+        incoming: NWConnection, guest: String, port: NWEndpoint.Port, queue: DispatchQueue,
+        onFailure: @escaping @Sendable (String) -> Void,
+        onClose: @escaping @Sendable (ObjectIdentifier) -> Void
+    ) {
         self.incoming = incoming
         self.outgoing = NWConnection(host: NWEndpoint.Host(guest), port: port, using: .udp)
         self.queue = queue
@@ -247,8 +270,11 @@ private final class UDPRelay: ActiveRelay, @unchecked Sendable {
     func start() {
         outgoing.stateUpdateHandler = { [weak self] state in
             guard let self, case .waiting = state,
-                  self.outgoing.currentPath?.unsatisfiedReason == .localNetworkDenied else { return }
-            self.onFailure("macOS denied local network access. Allow macHA in System Settings > Privacy & Security > Local Network, then restart Core.")
+                self.outgoing.currentPath?.unsatisfiedReason == .localNetworkDenied
+            else { return }
+            self.onFailure(
+                "macOS denied local network access. Allow macHA in System Settings > Privacy & Security > Local Network, then restart Core."
+            )
             self.cancel()
         }
         incoming.start(queue: queue)
@@ -268,13 +294,21 @@ private final class UDPRelay: ActiveRelay, @unchecked Sendable {
     private func transfer(from source: NWConnection, to destination: NWConnection) {
         source.receiveMessage { [self] data, _, _, error in
             guard !cancelled else { return }
-            if error != nil { cancel(); return }
+            if error != nil {
+                cancel()
+                return
+            }
             resetIdleTimer()
             if let data, !data.isEmpty {
-                destination.send(content: data, completion: .contentProcessed { [self] error in
-                    if error != nil { cancel(); return }
-                    transfer(from: source, to: destination)
-                })
+                destination.send(
+                    content: data,
+                    completion: .contentProcessed { [self] error in
+                        if error != nil {
+                            cancel()
+                            return
+                        }
+                        transfer(from: source, to: destination)
+                    })
             } else {
                 transfer(from: source, to: destination)
             }
@@ -307,8 +341,10 @@ actor PortForwarder {
         self.transport = transport
     }
 
-    func start(guest: String, guestPort: NWEndpoint.Port? = nil,
-               onFailure: @escaping @Sendable (String) -> Void) async throws {
+    func start(
+        guest: String, guestPort: NWEndpoint.Port? = nil,
+        onFailure: @escaping @Sendable (String) -> Void
+    ) async throws {
         let tracker = RelayTracker()
         relayTracker = tracker
         do {
@@ -344,8 +380,11 @@ actor PortForwarder {
             }
         } catch {
             let original = error
-            do { try await stop() }
-            catch { throw ForwardError.listener(port.rawValue, "\(original.localizedDescription) Cleanup also failed: \(error.localizedDescription)") }
+            do { try await stop() } catch {
+                throw ForwardError.listener(
+                    port.rawValue, "\(original.localizedDescription) Cleanup also failed: \(error.localizedDescription)"
+                )
+            }
             throw original
         }
     }

@@ -16,9 +16,11 @@ struct SupervisorHTTPRequest: Sendable {
     let upgrade: String?
     let forwardHeaders: [String: String]
 
-    init(method: String, target: String, range: String?, body: Data,
-         upload: SupervisorUploadFile? = nil, contentType: String? = nil, accept: String? = nil,
-         upgrade: String? = nil, forwardHeaders: [String: String] = [:]) {
+    init(
+        method: String, target: String, range: String?, body: Data,
+        upload: SupervisorUploadFile? = nil, contentType: String? = nil, accept: String? = nil,
+        upgrade: String? = nil, forwardHeaders: [String: String] = [:]
+    ) {
         self.method = method
         self.target = target
         self.range = range
@@ -49,8 +51,10 @@ struct SupervisorHTTPResponse: Sendable {
         self.headers = headers
     }
 
-    init(status: Int, contentType: String?, stream: AsyncThrowingStream<Data, Error>,
-         headers: [String: String] = [:]) {
+    init(
+        status: Int, contentType: String?, stream: AsyncThrowingStream<Data, Error>,
+        headers: [String: String] = [:]
+    ) {
         self.status = status
         self.contentType = contentType
         self.body = .stream(stream)
@@ -63,8 +67,9 @@ struct SupervisorHTTPResponse: Sendable {
             return Self(status: status, contentType: "application/json", body: body)
         } catch {
             UnifiedLogging.supervisor.error("unable to encode Supervisor error response")
-            return Self(status: 500, contentType: "application/json",
-                        body: Data(#"{"result":"error","message":"Internal error"}"#.utf8))
+            return Self(
+                status: 500, contentType: "application/json",
+                body: Data(#"{"result":"error","message":"Internal error"}"#.utf8))
         }
     }
 }
@@ -91,45 +96,57 @@ actor SupervisorHTTPTransport {
     private let connections: SupervisorHTTPConnections
     private let uploadPool: NIOThreadPool?
 
-    private init(group: MultiThreadedEventLoopGroup, listener: any Channel,
-                 connections: SupervisorHTTPConnections, uploadPool: NIOThreadPool?) {
+    private init(
+        group: MultiThreadedEventLoopGroup, listener: any Channel,
+        connections: SupervisorHTTPConnections, uploadPool: NIOThreadPool?
+    ) {
         self.group = group
         self.listener = listener
         self.connections = connections
         self.uploadPool = uploadPool
     }
 
-    static func start(host: String, port: Int, guest: String, token: String,
-                      uploads: UploadConfiguration? = nil,
-                      webSocket: SupervisorAppWebSocketConfiguration? = nil,
-                      handler: @escaping Handler) async throws -> SupervisorHTTPTransport {
+    static func start(
+        host: String, port: Int, guest: String, token: String,
+        uploads: UploadConfiguration? = nil,
+        webSocket: SupervisorAppWebSocketConfiguration? = nil,
+        handler: @escaping Handler
+    ) async throws -> SupervisorHTTPTransport {
         var hostAddress = in_addr()
         var guestAddress = in_addr()
         guard inet_pton(AF_INET, host, &hostAddress) == 1, hostAddress.s_addr != 0,
-              inet_pton(AF_INET, guest, &guestAddress) == 1, guestAddress.s_addr != 0,
-              (0...65535).contains(port) else {
+            inet_pton(AF_INET, guest, &guestAddress) == 1, guestAddress.s_addr != 0,
+            (0...65535).contains(port)
+        else {
             throw SupervisorHTTPTransportError.invalidAddress
         }
         guard token.utf8.count >= 32, token.utf8.count <= 256,
-              token.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            token.utf8.allSatisfy({ (33...126).contains($0) })
+        else {
             throw SupervisorHTTPTransportError.invalidToken
         }
-        return try await start(peer: .guest(address: guest, token: Array(token.utf8),
-                                            authorization: Array(("Bearer " + token).utf8)),
-                               host: host, port: port, socket: nil, uploads: uploads, webSocket: webSocket,
-                               ingress: nil, handler: handler)
+        return try await start(
+            peer: .guest(
+                address: guest, token: Array(token.utf8),
+                authorization: Array(("Bearer " + token).utf8)),
+            host: host, port: port, socket: nil, uploads: uploads, webSocket: webSocket,
+            ingress: nil, handler: handler)
     }
 
-    static func startGuestSocket(path: URL, token: String,
-                                 uploads: UploadConfiguration? = nil,
-                                 webSocket: SupervisorAppWebSocketConfiguration? = nil,
-                                 handler: @escaping Handler) async throws -> SupervisorHTTPTransport {
+    static func startGuestSocket(
+        path: URL, token: String,
+        uploads: UploadConfiguration? = nil,
+        webSocket: SupervisorAppWebSocketConfiguration? = nil,
+        handler: @escaping Handler
+    ) async throws -> SupervisorHTTPTransport {
         guard path.isFileURL, path.path.hasPrefix("/"),
-              path.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else {
+            path.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path)
+        else {
             throw SupervisorHTTPTransportError.invalidAddress
         }
         guard token.utf8.count >= 32, token.utf8.count <= 256,
-              token.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            token.utf8.allSatisfy({ (33...126).contains($0) })
+        else {
             throw SupervisorHTTPTransportError.invalidToken
         }
         let directory = path.deletingLastPathComponent()
@@ -144,17 +161,21 @@ actor SupervisorHTTPTransport {
         guard fstatat(fd, path.lastPathComponent, &existing, AT_SYMLINK_NOFOLLOW) != 0, errno == ENOENT else {
             throw SupervisorHTTPTransportError.invalidSocketDirectory
         }
-        return try await start(peer: .guest(address: nil, token: Array(token.utf8),
-                                            authorization: Array(("Bearer " + token).utf8)),
-                               host: nil, port: nil, socket: path.path,
-                               uploads: uploads, webSocket: webSocket, ingress: nil, handler: handler)
+        return try await start(
+            peer: .guest(
+                address: nil, token: Array(token.utf8),
+                authorization: Array(("Bearer " + token).utf8)),
+            host: nil, port: nil, socket: path.path,
+            uploads: uploads, webSocket: webSocket, ingress: nil, handler: handler)
     }
 
     // The directory must be a private, user-owned direct child of the system
     // temporary directory. Core authenticates this socket by possession.
-    static func startPrivateSocket(directory: URL, uploads: UploadConfiguration? = nil,
-                                   ingress: SupervisorIngress? = nil,
-                                   handler: @escaping Handler) async throws -> SupervisorHTTPTransport {
+    static func startPrivateSocket(
+        directory: URL, uploads: UploadConfiguration? = nil,
+        ingress: SupervisorIngress? = nil,
+        handler: @escaping Handler
+    ) async throws -> SupervisorHTTPTransport {
         guard directory.isFileURL, directory.path.hasPrefix("/") else {
             throw SupervisorHTTPTransportError.invalidSocketDirectory
         }
@@ -163,7 +184,8 @@ actor SupervisorHTTPTransport {
         guard parent == temporary else { throw SupervisorHTTPTransportError.invalidSocketDirectory }
         var parentInfo = stat()
         guard stat(temporary.path, &parentInfo) == 0, parentInfo.st_uid == 0,
-              parentInfo.st_mode & S_IFMT == S_IFDIR, parentInfo.st_mode & S_ISVTX != 0 else {
+            parentInfo.st_mode & S_IFMT == S_IFDIR, parentInfo.st_mode & S_ISVTX != 0
+        else {
             throw SupervisorHTTPTransportError.invalidSocketDirectory
         }
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -181,14 +203,17 @@ actor SupervisorHTTPTransport {
         guard fstatat(fd, "supervisor.sock", &existing, AT_SYMLINK_NOFOLLOW) != 0, errno == ENOENT else {
             throw SupervisorHTTPTransportError.invalidSocketDirectory
         }
-        return try await start(peer: .privateSocket, host: nil, port: nil, socket: socket,
-                               uploads: uploads, webSocket: nil, ingress: ingress, handler: handler)
+        return try await start(
+            peer: .privateSocket, host: nil, port: nil, socket: socket,
+            uploads: uploads, webSocket: nil, ingress: ingress, handler: handler)
     }
 
-    private static func start(peer: SupervisorHTTPPeer, host: String?, port: Int?, socket: String?,
-                              uploads: UploadConfiguration?, webSocket: SupervisorAppWebSocketConfiguration?,
-                              ingress: SupervisorIngress?,
-                              handler: @escaping Handler) async throws -> SupervisorHTTPTransport {
+    private static func start(
+        peer: SupervisorHTTPPeer, host: String?, port: Int?, socket: String?,
+        uploads: UploadConfiguration?, webSocket: SupervisorAppWebSocketConfiguration?,
+        ingress: SupervisorIngress?,
+        handler: @escaping Handler
+    ) async throws -> SupervisorHTTPTransport {
         let ingressWebSocket = ingress.map(SupervisorIngressWebSocketConfiguration.init)
         let uploadDirectory: SupervisorUploadDirectory?
         if let uploads {
@@ -207,22 +232,28 @@ actor SupervisorHTTPTransport {
             let bootstrap = ServerBootstrap(group: group)
                 .serverChannelOption(ChannelOptions.backlog, value: 32)
                 .childChannelOption(ChannelOptions.maxMessagesPerRead, value: 1)
-                .childChannelOption(ChannelOptions.recvAllocator,
-                                    value: FixedSizeRecvByteBufferAllocator(capacity: 64 * 1024))
+                .childChannelOption(
+                    ChannelOptions.recvAllocator,
+                    value: FixedSizeRecvByteBufferAllocator(capacity: 64 * 1024)
+                )
                 .childChannelInitializer { channel in
                     var limits = NIOHTTPDecoderLimitConfiguration()
                     limits.maxHeaderFieldSize = 8192
                     limits.maxHeaderListSize = 16384
                     limits.maxHeaderFieldCount = 64
-                    let connection = SupervisorHTTPConnection(peer: peer, handler: handler,
-                                                              connections: connections, uploads: uploads,
-                                                              uploadDirectory: uploadDirectory, uploadPool: uploadPool,
-                                                              ingress: ingress)
+                    let connection = SupervisorHTTPConnection(
+                        peer: peer, handler: handler,
+                        connections: connections, uploads: uploads,
+                        uploadDirectory: uploadDirectory, uploadPool: uploadPool,
+                        ingress: ingress)
                     let upgrader = webSocket?.upgrader() ?? ingressWebSocket?.upgrader()
                     let upgrade: NIOHTTPServerUpgradeSendableConfiguration? = upgrader.map {
-                        (upgraders: [$0], completionHandler: { context in
-                            context.pipeline.removeHandler(connection, promise: nil)
-                        })
+                        (
+                            upgraders: [$0],
+                            completionHandler: { context in
+                                context.pipeline.removeHandler(connection, promise: nil)
+                            }
+                        )
                     }
                     return channel.pipeline.configureHTTPServerPipeline(
                         withServerUpgrade: upgrade,
@@ -230,7 +261,7 @@ actor SupervisorHTTPTransport {
                     ).flatMapThrowing {
                         try channel.pipeline.syncOperations.addHandlers([
                             IdleStateHandler(readTimeout: .seconds(30)),
-                            connection
+                            connection,
                         ])
                     }
                 }
@@ -247,8 +278,9 @@ actor SupervisorHTTPTransport {
             } else {
                 throw SupervisorHTTPTransportError.invalidAddress
             }
-            return SupervisorHTTPTransport(group: group, listener: listener, connections: connections,
-                                           uploadPool: uploadPool)
+            return SupervisorHTTPTransport(
+                group: group, listener: listener, connections: connections,
+                uploadPool: uploadPool)
         } catch {
             do {
                 try await uploadPool?.shutdownGracefully()
@@ -358,9 +390,11 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
     private let maximumBodySize = 64 * 1024
     private var bodyLimit = 64 * 1024
 
-    init(peer: SupervisorHTTPPeer, handler: @escaping SupervisorHTTPTransport.Handler,
-         connections: SupervisorHTTPConnections, uploads: SupervisorHTTPTransport.UploadConfiguration?,
-         uploadDirectory: SupervisorUploadDirectory?, uploadPool: NIOThreadPool?, ingress: SupervisorIngress?) {
+    init(
+        peer: SupervisorHTTPPeer, handler: @escaping SupervisorHTTPTransport.Handler,
+        connections: SupervisorHTTPConnections, uploads: SupervisorHTTPTransport.UploadConfiguration?,
+        uploadDirectory: SupervisorUploadDirectory?, uploadPool: NIOThreadPool?, ingress: SupervisorIngress?
+    ) {
         self.peer = peer
         self.handler = handler
         self.connections = connections
@@ -430,24 +464,30 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 respond(context.channel, .error(414, "Request target too long"))
                 return
             }
-            let uploadRequest = head.method == .POST
+            let uploadRequest =
+                head.method == .POST
                 && URLComponents(string: head.uri)?.path == "/backups/new/upload"
             let ingressRequest: Bool
             if case .privateSocket = peer {
-                ingressRequest = head.uri.hasPrefix("/ingress/") &&
-                    !["/ingress/session", "/ingress/validate_session", "/ingress/panels"].contains(head.uri)
+                ingressRequest =
+                    head.uri.hasPrefix("/ingress/")
+                    && !["/ingress/session", "/ingress/validate_session", "/ingress/panels"].contains(head.uri)
             } else {
                 ingressRequest = false
             }
             bodyLimit = ingressRequest ? 16 * 1024 * 1024 : maximumBodySize
-            let streamCandidate = ingressRequest && head.method == .POST && ingress != nil
+            let streamCandidate =
+                ingressRequest && head.method == .POST && ingress != nil
                 && !["/ingress/session", "/ingress/validate_session", "/ingress/panels"]
                     .contains(URLComponents(string: head.uri)?.path ?? "")
-            let maximum = uploadRequest ? (uploads?.maximumArchiveBytes ?? 0) + 16384
+            let maximum =
+                uploadRequest
+                ? (uploads?.maximumArchiveBytes ?? 0) + 16384
                 : (streamCandidate ? Int64.max : Int64(bodyLimit))
             let lengths = head.headers["content-length"]
             guard lengths.count <= 1,
-                  lengths.first.map({ Int64($0).map { $0 >= 0 && $0 <= maximum } ?? false }) ?? true else {
+                lengths.first.map({ Int64($0).map { $0 >= 0 && $0 <= maximum } ?? false }) ?? true
+            else {
                 respond(context.channel, .error(413, "Request body too large"))
                 return
             }
@@ -460,7 +500,8 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 return
             }
             guard head.headers["content-type"].count <= 1, head.headers["accept"].count <= 1,
-                  head.headers["upgrade"].count <= 1 else {
+                head.headers["upgrade"].count <= 1
+            else {
                 respond(context.channel, .error(400, "Invalid request headers"))
                 return
             }
@@ -475,8 +516,9 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 }
                 do {
                     let boundary = try SupervisorMultipartDecoder.boundary(from: head.headers["content-type"][0])
-                    let decoder = try SupervisorMultipartDecoder(boundary: boundary,
-                                                                 maximumArchiveBytes: uploads.maximumArchiveBytes)
+                    let decoder = try SupervisorMultipartDecoder(
+                        boundary: boundary,
+                        maximumArchiveBytes: uploads.maximumArchiveBytes)
                     upload = Upload(decoder: decoder, file: try uploadDirectory.create())
                 } catch is SupervisorMultipartError {
                     respond(context.channel, .error(400, "Invalid multipart upload"))
@@ -578,7 +620,7 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
     private static let excludedRequestHeaders: Set<String> = [
         "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
         "te", "trailers", "transfer-encoding", "upgrade", "content-length",
-        "content-type", "accept", "range", "x-supervisor-token", "x-hassio-key"
+        "content-type", "accept", "range", "x-supervisor-token", "x-hassio-key",
     ]
 
     private func makeRequest(_ request: HTTPRequestHead, body: Data) -> SupervisorHTTPRequest {
@@ -599,12 +641,13 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 forwarded[name] = value
             }
         }
-        return SupervisorHTTPRequest(method: request.method.rawValue, target: request.uri,
-                                     range: request.headers["range"].first, body: body,
-                                     contentType: request.headers["content-type"].first,
-                                     accept: request.headers["accept"].first,
-                                     upgrade: request.headers["upgrade"].first,
-                                     forwardHeaders: forwarded)
+        return SupervisorHTTPRequest(
+            method: request.method.rawValue, target: request.uri,
+            range: request.headers["range"].first, body: body,
+            contentType: request.headers["content-type"].first,
+            accept: request.headers["accept"].first,
+            upgrade: request.headers["upgrade"].first,
+            forwardHeaders: forwarded)
     }
 
     private func finishRequest(_ request: HTTPRequestHead, channel: any Channel) {
@@ -617,8 +660,10 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
         }
     }
 
-    private func authorizedIngress(_ destination: SupervisorIngress.Destination,
-                                   message: SupervisorHTTPRequest, channel: any Channel) {
+    private func authorizedIngress(
+        _ destination: SupervisorIngress.Destination,
+        message: SupervisorHTTPRequest, channel: any Channel
+    ) {
         guard channel.isActive, ingressAuthorizing, !finished, let request else { return }
         ingressAuthorizing = false
         let pending = ingressPending
@@ -629,9 +674,11 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 respond(channel, .error(501, "Ingress WebSocket is unavailable"))
                 return
             }
-            let stream = SupervisorIngressUpload(downstream: channel, request: message,
-                                                 contentLength: request.headers["content-length"].first,
-                                                 destination: destination) { [weak self] response in
+            let stream = SupervisorIngressUpload(
+                downstream: channel, request: message,
+                contentLength: request.headers["content-length"].first,
+                destination: destination
+            ) { [weak self] response in
                 guard let self, channel.isActive, !self.finished else { return }
                 self.respond(channel, response)
             }
@@ -646,7 +693,8 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
             stream.connect()
         } else {
             if let length = request.headers["content-length"].first, let size = Int64(length),
-               size > bodyLimit {
+                size > bodyLimit
+            {
                 respond(channel, .error(413, "Request body too large"))
                 return
             }
@@ -704,7 +752,10 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
             let written = await Self.write(response, to: channel, halfClose: drain)
             guard drain, written else { return }
             channel.eventLoop.execute { [weak self] in
-                guard let self else { channel.close(promise: nil); return }
+                guard let self else {
+                    channel.close(promise: nil)
+                    return
+                }
                 self.responseFinished = true
                 if self.inputEnded { channel.close(promise: nil) }
             }
@@ -759,7 +810,8 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
             current.writing = true
             upload = current
             let file = current.file
-            pool.runIfActive(eventLoop: channel.eventLoop) { try file.write(chunk) }.whenComplete { [weak self] result in
+            pool.runIfActive(eventLoop: channel.eventLoop) { try file.write(chunk) }.whenComplete {
+                [weak self] result in
                 guard let self, var current = self.upload, channel.isActive else { return }
                 current.writing = false
                 self.upload = current
@@ -780,8 +832,9 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 case .success:
                     self.finished = true
                     self.upload = nil
-                    let message = SupervisorHTTPRequest(method: request.method.rawValue, target: request.uri,
-                                                        range: nil, body: Data(), upload: file)
+                    let message = SupervisorHTTPRequest(
+                        method: request.method.rawValue, target: request.uri,
+                        range: nil, body: Data(), upload: file)
                     let handler = self.handler
                     self.task = Task {
                         let response = await handler(message)
@@ -798,8 +851,10 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
     }
 
     @discardableResult
-    private static func write(_ response: SupervisorHTTPResponse, to channel: any Channel,
-                              halfClose: Bool = false) async -> Bool {
+    private static func write(
+        _ response: SupervisorHTTPResponse, to channel: any Channel,
+        halfClose: Bool = false
+    ) async -> Bool {
         var headers = HTTPHeaders()
         if let contentType = response.contentType, !contentType.isEmpty {
             headers.add(name: "content-type", value: contentType)
@@ -813,17 +868,20 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
         }
         headers.add(name: "connection", value: "close")
         for (name, value) in response.headers {
-            guard !["content-type", "content-length", "transfer-encoding", "connection"]
-                .contains(name.lowercased()) else {
+            guard
+                !["content-type", "content-length", "transfer-encoding", "connection"]
+                    .contains(name.lowercased())
+            else {
                 UnifiedLogging.supervisor.error("invalid Supervisor response header")
                 channel.close(promise: nil)
                 return false
             }
             headers.add(name: name, value: value)
         }
-        let head = HTTPResponseHead(version: .http1_1,
-                                    status: HTTPResponseStatus(statusCode: response.status),
-                                    headers: headers)
+        let head = HTTPResponseHead(
+            version: .http1_1,
+            status: HTTPResponseStatus(statusCode: response.status),
+            headers: headers)
         do {
             try await channel.writeAndFlush(HTTPServerResponsePart.head(head)).get()
             if !bodyless {

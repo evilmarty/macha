@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
@@ -14,11 +15,12 @@ final class SupervisorBackupImporterTests: XCTestCase {
         try upload.write(Data("fixture".utf8))
         try upload.seal()
         let importer = SupervisorBackupImporter(jobs: jobs, storage: storage, maxArchiveBytes: 1000) { workspace in
-            let document = Data("""
-            {"slug":"4321abcd","name":"fixture","date":"2026-01-01T00:00:00+00:00",
-             "type":"partial","compressed":true,"protected":false,"folders":["ssl"],
-             "homeassistant":{"version":"2026.12.2","exclude_database":false}}
-            """.utf8)
+            let document = Data(
+                """
+                {"slug":"4321abcd","name":"fixture","date":"2026-01-01T00:00:00+00:00",
+                 "type":"partial","compressed":true,"protected":false,"folders":["ssl"],
+                 "homeassistant":{"version":"2026.12.2","exclude_database":false}}
+                """.utf8)
             return try SupervisorBackupMetadataInspector.Result(
                 metadata: JSONDecoder().decode(SupervisorBackupMetadata.self, from: document),
                 document: document, seal: SupervisorRestorePipeline.seal(workspace, maximumBytes: 1000)
@@ -61,9 +63,10 @@ final class SupervisorBackupImporterTests: XCTestCase {
             _ = try await importer.importBackup(upload, location: .local, filename: nil)
             XCTFail("Accepted invalid archive")
         } catch SupervisorBackupStorageError.invalidArchive {}
-        XCTAssertTrue(try FileManager.default.contentsOfDirectory(
-            atPath: backups.appendingPathComponent("work").path
-        ).isEmpty)
+        XCTAssertTrue(
+            try FileManager.default.contentsOfDirectory(
+                atPath: backups.appendingPathComponent("work").path
+            ).isEmpty)
         let next = try await jobs.start(.restore)
         _ = try await jobs.fail(next.id, message: "Finished test.")
     }
@@ -112,9 +115,10 @@ final class SupervisorBackupImporterTests: XCTestCase {
         } catch SupervisorJobError.recoveryRequired {}
         let interrupted = try await jobs.interrupted()
         XCTAssertEqual(interrupted?.kind, .importBackup)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(
-            atPath: backups.appendingPathComponent("work").path
-        ).count, 1)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(
+                atPath: backups.appendingPathComponent("work").path
+            ).count, 1)
         do {
             _ = try await jobs.start(.restore)
             XCTFail("Started another job while recovery was required")
@@ -138,15 +142,17 @@ final class SupervisorBackupImporterTests: XCTestCase {
 
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return directory
     }
 
     private func child(_ name: String, in directory: URL) throws -> URL {
         let result = directory.appendingPathComponent(name)
-        try FileManager.default.createDirectory(at: result, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: result, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return result
     }
 }

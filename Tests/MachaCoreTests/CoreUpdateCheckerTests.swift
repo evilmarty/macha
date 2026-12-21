@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class CoreUpdateCheckerTests: XCTestCase {
@@ -70,11 +71,13 @@ final class CoreUpdateCheckerTests: XCTestCase {
         XCTAssertFalse(internetOffline)
 
         let urls = await stub.urls()
-        XCTAssertEqual(urls.map(\.absoluteString), [
-            "https://version.home-assistant.io/stable.json",
-            "https://version.home-assistant.io/beta.json",
-            "https://version.home-assistant.io/beta.json"
-        ])
+        XCTAssertEqual(
+            urls.map(\.absoluteString),
+            [
+                "https://version.home-assistant.io/stable.json",
+                "https://version.home-assistant.io/beta.json",
+                "https://version.home-assistant.io/beta.json",
+            ])
     }
 
     func testCheckerRejectsUnsupportedMinimumVersionAndBuildsImageRef() async throws {
@@ -100,8 +103,9 @@ final class CoreUpdateCheckerTests: XCTestCase {
 
     func testSupervisorSetupPersistsCoreImageAcrossOptionsSaves() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: dir) }
         XCTAssertEqual(try SupervisorSetup.prepare(directory: dir), .initialize)
 
@@ -131,11 +135,13 @@ final class CoreUpdateCheckerTests: XCTestCase {
             }
         )
         XCTAssertEqual(fetchCalls, 0)
-        XCTAssertEqual(resolution, .init(
-            version: "2026.12.2",
-            reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
-            reuseExistingReference: nil
-        ))
+        XCTAssertEqual(
+            resolution,
+            .init(
+                version: "2026.12.2",
+                reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
+                reuseExistingReference: nil
+            ))
     }
 
     func testStartupCoreResolutionPreservesLegacyStableImageWithoutAutoUpdating() async {
@@ -151,11 +157,13 @@ final class CoreUpdateCheckerTests: XCTestCase {
             }
         )
         XCTAssertEqual(fetchCalls, 0)
-        XCTAssertEqual(fromLabel, .init(
-            version: "2026.12.2",
-            reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
-            reuseExistingReference: "ghcr.io/home-assistant/home-assistant:stable"
-        ))
+        XCTAssertEqual(
+            fromLabel,
+            .init(
+                version: "2026.12.2",
+                reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
+                reuseExistingReference: "ghcr.io/home-assistant/home-assistant:stable"
+            ))
 
         let fromConfigured = await MachaRuntime.resolveStartupCore(
             savedVersion: nil,
@@ -168,11 +176,13 @@ final class CoreUpdateCheckerTests: XCTestCase {
             }
         )
         XCTAssertEqual(fetchCalls, 0)
-        XCTAssertEqual(fromConfigured, .init(
-            version: "2026.12.2",
-            reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
-            reuseExistingReference: "ghcr.io/home-assistant/home-assistant:stable"
-        ))
+        XCTAssertEqual(
+            fromConfigured,
+            .init(
+                version: "2026.12.2",
+                reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
+                reuseExistingReference: "ghcr.io/home-assistant/home-assistant:stable"
+            ))
     }
 
     func testStartupCoreResolutionUsesConfiguredVersionWhenLegacyImageMissing() async {
@@ -188,11 +198,13 @@ final class CoreUpdateCheckerTests: XCTestCase {
             }
         )
         XCTAssertEqual(fetchCalls, 0)
-        XCTAssertEqual(resolution, .init(
-            version: "2026.12.2",
-            reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
-            reuseExistingReference: nil
-        ))
+        XCTAssertEqual(
+            resolution,
+            .init(
+                version: "2026.12.2",
+                reference: "ghcr.io/home-assistant/home-assistant:2026.12.2",
+                reuseExistingReference: nil
+            ))
     }
 
     func testStartupCoreResolutionFetchesLatestOnlyOnFreshInstall() async {
@@ -208,11 +220,13 @@ final class CoreUpdateCheckerTests: XCTestCase {
             }
         )
         XCTAssertEqual(fetchCalls, 1)
-        XCTAssertEqual(freshOnline, .init(
-            version: "2026.12.3",
-            reference: "ghcr.io/home-assistant/home-assistant:2026.12.3",
-            reuseExistingReference: nil
-        ))
+        XCTAssertEqual(
+            freshOnline,
+            .init(
+                version: "2026.12.3",
+                reference: "ghcr.io/home-assistant/home-assistant:2026.12.3",
+                reuseExistingReference: nil
+            ))
 
         let freshOffline = await MachaRuntime.resolveStartupCore(
             savedVersion: nil,
@@ -225,11 +239,13 @@ final class CoreUpdateCheckerTests: XCTestCase {
             }
         )
         XCTAssertEqual(fetchCalls, 2)
-        XCTAssertEqual(freshOffline, .init(
-            version: CoreVersion.minimumSupportedString,
-            reference: "ghcr.io/home-assistant/home-assistant:stable",
-            reuseExistingReference: nil
-        ))
+        XCTAssertEqual(
+            freshOffline,
+            .init(
+                version: CoreVersion.minimumSupportedString,
+                reference: "ghcr.io/home-assistant/home-assistant:stable",
+                reuseExistingReference: nil
+            ))
     }
 
     func testCoreVersionExtractionFromConfigAndImageLabels() throws {
@@ -247,7 +263,9 @@ final class CoreUpdateCheckerTests: XCTestCase {
         XCTAssertNil(MachaRuntime.readConfiguredCoreVersion(in: dir))
 
         XCTAssertEqual(
-            MachaRuntime.coreVersion(fromLabels: ["io.hass.version": "2026.12.2", "org.opencontainers.image.version": "2026.12.1"]),
+            MachaRuntime.coreVersion(fromLabels: [
+                "io.hass.version": "2026.12.2", "org.opencontainers.image.version": "2026.12.1",
+            ]),
             "2026.12.2"
         )
         XCTAssertEqual(

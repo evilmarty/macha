@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - '.github/workflows/ci.yml'
+      - '.swift-format'
+      - '**/*.plist'
       - 'Package.swift'
       - 'Package.resolved'
       - 'Sources/**'
@@ -17,6 +19,8 @@ on:
       - main
     paths:
       - '.github/workflows/ci.yml'
+      - '.swift-format'
+      - '**/*.plist'
       - 'Package.swift'
       - 'Package.resolved'
       - 'Sources/**'
@@ -45,6 +49,17 @@ jobs:
           uname -m
           swift --version
           xcodebuild -version
+
+      - name: Lint plist files
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' file; do
+            plutil -lint "$file"
+          done < <(git ls-files -z '*.plist')
+
+      - name: Lint Swift code
+        run: swift format lint --strict --recursive Sources Tests Package.swift
 
       - name: Run tests
         run: swift test

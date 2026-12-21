@@ -34,30 +34,32 @@ struct SupervisorRouter: Sendable {
     let backupLifecycle: SupervisorBackupLifecycleEndpoint?
     let mounts: SupervisorMountsEndpoint?
 
-    init(logs: SupervisorLogEndpoint, jobs: SupervisorJobEndpoint,
-         downloads: SupervisorBackupDownloadEndpoint, status: SupervisorStatusEndpoint? = nil,
-         apps: SupervisorAppsEndpoint? = nil, ingress: SupervisorIngress? = nil,
-         auth: SupervisorAuthEndpoint? = nil,
-         services: SupervisorServicesEndpoint? = nil,
-         discovery: SupervisorDiscoveryEndpoint? = nil,
-         resolution: SupervisorResolutionEndpoint? = nil,
-         security: SupervisorSecurityEndpoint? = nil,
-         time: SupervisorTimeEndpoint? = nil,
-         host: SupervisorHostEndpoint? = nil,
-         network: SupervisorNetworkEndpoint? = nil,
-         hardware: SupervisorHardwareEndpoint? = nil,
-         platformPlugins: SupervisorPlatformPluginsEndpoint? = nil,
-         coreCheck: SupervisorCoreCheckEndpoint? = nil,
-         coreRestart: SupervisorCoreRestartEndpoint? = nil,
-         coreControl: SupervisorCoreControlEndpoint? = nil,
-         coreLogs: SupervisorLogEndpoint? = nil,
-         listings: SupervisorBackupListingEndpoint? = nil,
-         createBackup: SupervisorBackupCreateEndpoint? = nil,
-         restoreBackup: SupervisorBackupRestoreEndpoint? = nil,
-         uploadBackup: SupervisorBackupUploadEndpoint? = nil,
-         deleteBackup: SupervisorBackupDeleteEndpoint? = nil,
-         backupLifecycle: SupervisorBackupLifecycleEndpoint? = nil,
-         mounts: SupervisorMountsEndpoint? = nil) {
+    init(
+        logs: SupervisorLogEndpoint, jobs: SupervisorJobEndpoint,
+        downloads: SupervisorBackupDownloadEndpoint, status: SupervisorStatusEndpoint? = nil,
+        apps: SupervisorAppsEndpoint? = nil, ingress: SupervisorIngress? = nil,
+        auth: SupervisorAuthEndpoint? = nil,
+        services: SupervisorServicesEndpoint? = nil,
+        discovery: SupervisorDiscoveryEndpoint? = nil,
+        resolution: SupervisorResolutionEndpoint? = nil,
+        security: SupervisorSecurityEndpoint? = nil,
+        time: SupervisorTimeEndpoint? = nil,
+        host: SupervisorHostEndpoint? = nil,
+        network: SupervisorNetworkEndpoint? = nil,
+        hardware: SupervisorHardwareEndpoint? = nil,
+        platformPlugins: SupervisorPlatformPluginsEndpoint? = nil,
+        coreCheck: SupervisorCoreCheckEndpoint? = nil,
+        coreRestart: SupervisorCoreRestartEndpoint? = nil,
+        coreControl: SupervisorCoreControlEndpoint? = nil,
+        coreLogs: SupervisorLogEndpoint? = nil,
+        listings: SupervisorBackupListingEndpoint? = nil,
+        createBackup: SupervisorBackupCreateEndpoint? = nil,
+        restoreBackup: SupervisorBackupRestoreEndpoint? = nil,
+        uploadBackup: SupervisorBackupUploadEndpoint? = nil,
+        deleteBackup: SupervisorBackupDeleteEndpoint? = nil,
+        backupLifecycle: SupervisorBackupLifecycleEndpoint? = nil,
+        mounts: SupervisorMountsEndpoint? = nil
+    ) {
         self.logs = logs
         self.jobs = jobs
         self.downloads = downloads
@@ -101,8 +103,9 @@ struct SupervisorRouter: Sendable {
             return await ingress.response(to: strippedRequest)
         }
         guard let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil,
-              url.percentEncodedPath == url.path else {
+            url.scheme == nil, url.host == nil,
+            url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid request target")
         }
         let version: SupervisorAPIVersion
@@ -121,21 +124,19 @@ struct SupervisorRouter: Sendable {
         }
         if version == .v2 {
             // V1-only legacy routes are not registered on /v2.
-            if versionedPath.hasPrefix("/homeassistant/") ||
-                versionedPath == "/addons" || versionedPath.hasPrefix("/addons/") ||
-                versionedPath == "/store/addons" || versionedPath.hasPrefix("/store/addons/") ||
-                versionedPath.hasPrefix("/network/interface/") ||
-                versionedPath.hasPrefix("/app/") ||
-                versionedPath == "/refresh_updates" ||
-                versionedPath == "/available_updates" ||
-                versionedPath == "/reload_updates" {
+            if versionedPath.hasPrefix("/homeassistant/") || versionedPath == "/addons"
+                || versionedPath.hasPrefix("/addons/") || versionedPath == "/store/addons"
+                || versionedPath.hasPrefix("/store/addons/") || versionedPath.hasPrefix("/network/interface/")
+                || versionedPath.hasPrefix("/app/") || versionedPath == "/refresh_updates"
+                || versionedPath == "/available_updates" || versionedPath == "/reload_updates"
+            {
                 return .error(404, "Not Found")
             }
         } else {
             // V2-only routes are not registered on V1.
-            if versionedPath == "/apps" || versionedPath.hasPrefix("/apps/") ||
-                versionedPath == "/store/apps" || versionedPath.hasPrefix("/store/apps/") ||
-                versionedPath.hasPrefix("/network/interfaces/") {
+            if versionedPath == "/apps" || versionedPath.hasPrefix("/apps/") || versionedPath == "/store/apps"
+                || versionedPath.hasPrefix("/store/apps/") || versionedPath.hasPrefix("/network/interfaces/")
+            {
                 return .error(404, "Not Found")
             }
         }
@@ -160,9 +161,9 @@ struct SupervisorRouter: Sendable {
             normalizedPath = versionedPath
             normalizedRequest = request
         }
-        if normalizedPath == "/addons" || normalizedPath.hasPrefix("/addons/") ||
-            normalizedPath == "/apps" || normalizedPath.hasPrefix("/apps/") ||
-            normalizedPath == "/store" || normalizedPath.hasPrefix("/store/") {
+        if normalizedPath == "/addons" || normalizedPath.hasPrefix("/addons/") || normalizedPath == "/apps"
+            || normalizedPath.hasPrefix("/apps/") || normalizedPath == "/store" || normalizedPath.hasPrefix("/store/")
+        {
             guard let apps else { return .error(503, "Supervisor operation is not available") }
             return await apps.response(to: normalizedRequest, version: version)
         }
@@ -231,11 +232,11 @@ struct SupervisorRouter: Sendable {
             guard let coreLogs else { return .error(503, "Supervisor operation is not available") }
             return coreLogs.response(to: normalizedRequest, logPath: "/core/logs")
         case "/supervisor/ping", "/supervisor/update", "/supervisor/options", "/supervisor/stats",
-             "/supervisor/reload", "/supervisor/restart", "/supervisor/repair",
-             "/available_updates", "/refresh_updates", "/reload_updates",
-             "/core/options",
-             "/info", "/core/info", "/supervisor/info", "/os/info", "/host/info", "/network/info",
-             "/mounts", "/ingress/panels":
+            "/supervisor/reload", "/supervisor/restart", "/supervisor/repair",
+            "/available_updates", "/refresh_updates", "/reload_updates",
+            "/core/options",
+            "/info", "/core/info", "/supervisor/info", "/os/info", "/host/info", "/network/info",
+            "/mounts", "/ingress/panels":
             guard let status else { return .error(503, "Supervisor operation is not available") }
             return await status.response(to: normalizedRequest, version: version)
         case let path where path == "/supervisor/logs" || path.hasPrefix("/supervisor/logs/"):
@@ -256,15 +257,15 @@ struct SupervisorRouter: Sendable {
         case "/backups/new/upload":
             guard let uploadBackup else { return .error(503, "Supervisor operation is not available") }
             return await uploadBackup.response(to: normalizedRequest)
-        case let path where path.hasPrefix("/backups/") &&
-                (path.hasSuffix("/restore/partial") || path.hasSuffix("/restore/full")):
+        case let path
+        where path.hasPrefix("/backups/") && (path.hasSuffix("/restore/partial") || path.hasSuffix("/restore/full")):
             guard let restoreBackup else { return .error(503, "Supervisor operation is not available") }
             return await restoreBackup.response(to: normalizedRequest, version: version)
         case "/backups/options", "/backups/reload", "/backups/freeze", "/backups/thaw":
             guard let backupLifecycle else { return .error(503, "Supervisor operation is not available") }
             return await backupLifecycle.response(to: normalizedRequest)
-        case let path where path == "/backups" || path == "/backups/info" ||
-                (path.hasPrefix("/backups/") && path.hasSuffix("/info")):
+        case let path
+        where path == "/backups" || path == "/backups/info" || (path.hasPrefix("/backups/") && path.hasSuffix("/info")):
             guard let listings else { return .error(503, "Supervisor operation is not available") }
             return await listings.response(to: normalizedRequest, version: version)
         case let path where path.hasPrefix("/backups/") && path.split(separator: "/").count == 2:

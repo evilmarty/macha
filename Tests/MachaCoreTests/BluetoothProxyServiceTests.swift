@@ -1,8 +1,9 @@
 import Foundation
 import NIOCore
 import NIOPosix
-import os
 import XCTest
+import os
+
 @testable import MachaCore
 
 private final class MockBluetoothScanner: BluetoothScannerBackend, @unchecked Sendable {
@@ -31,7 +32,8 @@ private final class MockBluetoothScanner: BluetoothScannerBackend, @unchecked Se
     }
 
     func startScanning() {
-        let (handler, mode) = state.withLock { locked -> ((@Sendable (BluetoothScannerEvent) -> Void)?, ESPHomeBluetoothScannerMode) in
+        let (handler, mode) = state.withLock {
+            locked -> ((@Sendable (BluetoothScannerEvent) -> Void)?, ESPHomeBluetoothScannerMode) in
             locked.startCount += 1
             locked.scannerState = .running
             return (locked.handler, locked.scannerMode)
@@ -40,7 +42,8 @@ private final class MockBluetoothScanner: BluetoothScannerBackend, @unchecked Se
     }
 
     func stopScanning() {
-        let (handler, mode) = state.withLock { locked -> ((@Sendable (BluetoothScannerEvent) -> Void)?, ESPHomeBluetoothScannerMode) in
+        let (handler, mode) = state.withLock {
+            locked -> ((@Sendable (BluetoothScannerEvent) -> Void)?, ESPHomeBluetoothScannerMode) in
             locked.stopCount += 1
             locked.scannerState = .idle
             return (locked.handler, locked.scannerMode)
@@ -49,7 +52,8 @@ private final class MockBluetoothScanner: BluetoothScannerBackend, @unchecked Se
     }
 
     func setScanMode(_ mode: ESPHomeBluetoothScannerMode) {
-        let (handler, currentState) = state.withLock { locked -> ((@Sendable (BluetoothScannerEvent) -> Void)?, ESPHomeBluetoothScannerState) in
+        let (handler, currentState) = state.withLock {
+            locked -> ((@Sendable (BluetoothScannerEvent) -> Void)?, ESPHomeBluetoothScannerState) in
             locked.scannerMode = mode
             return (locked.handler, locked.scannerState)
         }
@@ -58,37 +62,42 @@ private final class MockBluetoothScanner: BluetoothScannerBackend, @unchecked Se
 
     func requestConnectionsFree() {
         let (handler, allocated) = state.withLock { ($0.handler, Array($0.connectedAddresses).sorted()) }
-        handler?(.connectionsFreeChanged(
-            free: maxConnections - UInt32(allocated.count),
-            limit: maxConnections,
-            allocated: allocated
-        ))
+        handler?(
+            .connectionsFreeChanged(
+                free: maxConnections - UInt32(allocated.count),
+                limit: maxConnections,
+                allocated: allocated
+            ))
     }
 
     func connect(address: UInt64) {
-        let (handler, allocated) = state.withLock { locked -> ((@Sendable (BluetoothScannerEvent) -> Void)?, [UInt64]) in
+        let (handler, allocated) = state.withLock {
+            locked -> ((@Sendable (BluetoothScannerEvent) -> Void)?, [UInt64]) in
             locked.connectedAddresses.insert(address)
             return (locked.handler, Array(locked.connectedAddresses).sorted())
         }
         handler?(.connectionChanged(address: address, connected: true, mtu: 185, error: 0))
-        handler?(.connectionsFreeChanged(
-            free: maxConnections - UInt32(allocated.count),
-            limit: maxConnections,
-            allocated: allocated
-        ))
+        handler?(
+            .connectionsFreeChanged(
+                free: maxConnections - UInt32(allocated.count),
+                limit: maxConnections,
+                allocated: allocated
+            ))
     }
 
     func disconnect(address: UInt64) {
-        let (handler, allocated) = state.withLock { locked -> ((@Sendable (BluetoothScannerEvent) -> Void)?, [UInt64]) in
+        let (handler, allocated) = state.withLock {
+            locked -> ((@Sendable (BluetoothScannerEvent) -> Void)?, [UInt64]) in
             locked.connectedAddresses.remove(address)
             return (locked.handler, Array(locked.connectedAddresses).sorted())
         }
         handler?(.connectionChanged(address: address, connected: false, mtu: 0, error: 0))
-        handler?(.connectionsFreeChanged(
-            free: maxConnections - UInt32(allocated.count),
-            limit: maxConnections,
-            allocated: allocated
-        ))
+        handler?(
+            .connectionsFreeChanged(
+                free: maxConnections - UInt32(allocated.count),
+                limit: maxConnections,
+                allocated: allocated
+            ))
     }
 
     func getServices(address: UInt64) {
@@ -192,10 +201,11 @@ final class BluetoothProxyServiceTests: XCTestCase {
 
         let channel = try await ClientBootstrap(group: clientGroup)
             .channelInitializer { channel in
-                channel.pipeline.addHandler(TestClientCollector(
-                    onFrame: { frame in received.withLock { $0.append(frame) } },
-                    onClose: {}
-                ))
+                channel.pipeline.addHandler(
+                    TestClientCollector(
+                        onFrame: { frame in received.withLock { $0.append(frame) } },
+                        onClose: {}
+                    ))
             }
             .connect(host: "127.0.0.1", port: Int(port))
             .get()
@@ -229,7 +239,7 @@ final class BluetoothProxyServiceTests: XCTestCase {
         XCTAssertEqual(scanner.startCount, 1)
 
         let sampleAd = BLEAdvertisement(
-            address: 0x112233445566,
+            address: 0x1122_3344_5566,
             addressType: 0,
             rssi: -61,
             data: Data([0x02, 0x01, 0x06])
@@ -248,7 +258,8 @@ final class BluetoothProxyServiceTests: XCTestCase {
         XCTAssertTrue(frames.contains { $0.messageType == ESPHomeMessageType.helloResponse.rawValue })
         XCTAssertTrue(frames.contains { $0.messageType == ESPHomeMessageType.deviceInfoResponse.rawValue })
         XCTAssertTrue(frames.contains { $0.messageType == ESPHomeMessageType.bluetoothScannerStateResponse.rawValue })
-        XCTAssertTrue(frames.contains { $0.messageType == ESPHomeMessageType.bluetoothLERawAdvertisementsResponse.rawValue })
+        XCTAssertTrue(
+            frames.contains { $0.messageType == ESPHomeMessageType.bluetoothLERawAdvertisementsResponse.rawValue })
 
         try await channel.close()
         for _ in 0..<40 {
@@ -276,10 +287,11 @@ final class BluetoothProxyServiceTests: XCTestCase {
 
         _ = try await ClientBootstrap(group: clientGroup)
             .channelInitializer { channel in
-                channel.pipeline.addHandler(TestClientCollector(
-                    onFrame: { _ in },
-                    onClose: { closed.withLock { $0 = true } }
-                ))
+                channel.pipeline.addHandler(
+                    TestClientCollector(
+                        onFrame: { _ in },
+                        onClose: { closed.withLock { $0 = true } }
+                    ))
             }
             .connect(host: "127.0.0.1", port: Int(port))
             .get()
@@ -313,7 +325,7 @@ final class BluetoothProxyServiceTests: XCTestCase {
         // Build a synthetic mDNS PTR query for _esphomelib._tcp.local
         var query = Data([0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
         query.append(mdnsEncodeDNSName("_esphomelib._tcp.local"))
-        query.append(contentsOf: [0x00, 0x0C, 0x00, 0x01]) // PTR, IN
+        query.append(contentsOf: [0x00, 0x0C, 0x00, 0x01])  // PTR, IN
         XCTAssertTrue(mdnsQueryMatchesLocalService(query, service: service))
 
         // Build an unrelated query
@@ -338,10 +350,11 @@ final class BluetoothProxyServiceTests: XCTestCase {
         let clientGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         let channel = try await ClientBootstrap(group: clientGroup)
             .channelInitializer { channel in
-                channel.pipeline.addHandler(TestClientCollector(
-                    onFrame: { frame in received.withLock { $0.append(frame) } },
-                    onClose: {}
-                ))
+                channel.pipeline.addHandler(
+                    TestClientCollector(
+                        onFrame: { frame in received.withLock { $0.append(frame) } },
+                        onClose: {}
+                    ))
             }
             .connect(host: "127.0.0.1", port: Int(port))
             .get()
@@ -353,7 +366,7 @@ final class BluetoothProxyServiceTests: XCTestCase {
             try await channel.writeAndFlush(buffer)
         }
 
-        let targetAddress: UInt64 = 0xAABBCCDDEEFF
+        let targetAddress: UInt64 = 0xAABB_CCDD_EEFF
 
         var hello = ProtoWriter()
         hello.writeString(field: 1, value: "GATTClient")
@@ -368,18 +381,21 @@ final class BluetoothProxyServiceTests: XCTestCase {
         var connectReq = ProtoWriter()
         connectReq.writeUInt64(field: 1, value: targetAddress)
         connectReq.writeUInt32(field: 2, value: ESPHomeBluetoothDeviceRequestType.connectV3WithoutCache.rawValue)
-        try await send(ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothDeviceRequest.rawValue, payload: connectReq.data))
+        try await send(
+            ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothDeviceRequest.rawValue, payload: connectReq.data))
 
         var servicesReq = ProtoWriter()
         servicesReq.writeUInt64(field: 1, value: targetAddress)
         try await send(
-            ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothGATTGetServicesRequest.rawValue, payload: servicesReq.data)
+            ESPHomeFrame(
+                messageType: ESPHomeMessageType.bluetoothGATTGetServicesRequest.rawValue, payload: servicesReq.data)
         )
 
         var readReq = ProtoWriter()
         readReq.writeUInt64(field: 1, value: targetAddress)
         readReq.writeUInt32(field: 2, value: 2)
-        try await send(ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothGATTReadRequest.rawValue, payload: readReq.data))
+        try await send(
+            ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothGATTReadRequest.rawValue, payload: readReq.data))
 
         var notifyReq = ProtoWriter()
         notifyReq.writeUInt64(field: 1, value: targetAddress)
@@ -464,7 +480,7 @@ final class BluetoothProxyServiceTests: XCTestCase {
             ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothScannerSetModeRequest.rawValue, payload: modeReq.data)
         )
         var connectReq = ProtoWriter()
-        connectReq.writeUInt64(field: 1, value: 0xAABBCCDDEEFF)
+        connectReq.writeUInt64(field: 1, value: 0xAABB_CCDD_EEFF)
         connectReq.writeUInt32(field: 2, value: ESPHomeBluetoothDeviceRequestType.connectV3WithoutCache.rawValue)
         try await send(
             ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothDeviceRequest.rawValue, payload: connectReq.data)

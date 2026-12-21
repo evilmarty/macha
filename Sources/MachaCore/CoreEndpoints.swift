@@ -18,8 +18,10 @@ enum CoreEndpoints {
         let urls: [String]
     }
 
-    static func select(addresses: [String], vmGateway: String?, port: UInt16, localName: String?,
-                       resolve: (String) throws -> [String]) -> Selection {
+    static func select(
+        addresses: [String], vmGateway: String?, port: UInt16, localName: String?,
+        resolve: (String) throws -> [String]
+    ) -> Selection {
         let numeric = addresses.map { "http://\($0):\(port)" }
         let fallback = Selection(listenerAddresses: addresses, urls: numeric)
         guard let localName, isValidLabel(localName) else {
@@ -33,7 +35,8 @@ enum CoreEndpoints {
             var allowed = Set(addresses)
             if let vmGateway { allowed.insert(vmGateway) }
             guard !resolved.isDisjoint(with: lanAddresses), resolved.isSubset(of: allowed) else {
-                UnifiedLogging.supervisor.warning("Local hostname does not resolve to the selected listeners; using numeric addresses.")
+                UnifiedLogging.supervisor.warning(
+                    "Local hostname does not resolve to the selected listeners; using numeric addresses.")
                 return fallback
             }
             var listeners = addresses
@@ -42,15 +45,18 @@ enum CoreEndpoints {
             }
             return Selection(listenerAddresses: listeners, urls: ["http://\(hostname):\(port)"] + numeric)
         } catch {
-            UnifiedLogging.supervisor.warning("Local hostname could not be resolved: \(error.localizedDescription, privacy: .public); using numeric addresses.")
+            UnifiedLogging.supervisor.warning(
+                "Local hostname could not be resolved: \(error.localizedDescription, privacy: .public); using numeric addresses."
+            )
             return fallback
         }
     }
 
     static func current(addresses: [String], vmGateway: String?, port: UInt16) -> Selection {
         let name = SCDynamicStoreCopyLocalHostName(nil) as String?
-        return select(addresses: addresses, vmGateway: vmGateway, port: port,
-                      localName: name, resolve: resolveIPv4)
+        return select(
+            addresses: addresses, vmGateway: vmGateway, port: port,
+            localName: name, resolve: resolveIPv4)
     }
 
     private static func isValidLabel(_ name: String) -> Bool {
@@ -76,8 +82,9 @@ enum CoreEndpoints {
             defer { current = entry.pointee.ai_next }
             guard let address = entry.pointee.ai_addr else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            let result = getnameinfo(address, entry.pointee.ai_addrlen, &host,
-                                     socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            let result = getnameinfo(
+                address, entry.pointee.ai_addrlen, &host,
+                socklen_t(host.count), nil, 0, NI_NUMERICHOST)
             guard result == 0 else { throw HostnameError.resolution(String(cString: gai_strerror(result))) }
             addresses.append(String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
         }

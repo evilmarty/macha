@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class MDNSRelayTests: XCTestCase {
@@ -8,7 +9,7 @@ final class MDNSRelayTests: XCTestCase {
         let query = Data([
             0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0,
             3, 102, 111, 111, 5, 108, 111, 99, 97, 108, 0, 0, 12, 0x80, 1,
-            0xc0, 12, 0, 1, 0x80, 1
+            0xc0, 12, 0, 1, 0x80, 1,
         ])
         var expected = query
         expected[25] = 0
@@ -21,7 +22,7 @@ final class MDNSRelayTests: XCTestCase {
             Data(),
             Data([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xc0]),
             Data([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xc0, 0xff, 0, 1, 0, 1]),
-            Data([0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            Data([0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         ] {
             XCTAssertNil(multicastMDNSQuestions(packet))
         }
@@ -29,10 +30,13 @@ final class MDNSRelayTests: XCTestCase {
 
     func testRoutingDoesNotBridgeLANsOrForwardUnrelatedGuestTraffic() {
         let lan: Set<UInt32> = [2, 3]
-        func route(_ index: UInt32, _ guest: Bool, _ response: Bool,
-                   port: UInt16 = 5353, multicast: Bool = true) -> MDNSDirection {
-            mdnsDirection(index: index, gateway: 1, lan: lan, senderIsGuest: guest,
-                          senderPort: port, multicastDestination: multicast, response: response)
+        func route(
+            _ index: UInt32, _ guest: Bool, _ response: Bool,
+            port: UInt16 = 5353, multicast: Bool = true
+        ) -> MDNSDirection {
+            mdnsDirection(
+                index: index, gateway: 1, lan: lan, senderIsGuest: guest,
+                senderPort: port, multicastDestination: multicast, response: response)
         }
         XCTAssertEqual(route(1, true, false), .guestQuery)
         XCTAssertEqual(route(2, false, true), .lanResponse)
@@ -47,10 +51,13 @@ final class MDNSRelayTests: XCTestCase {
 
     func testIPv6LANResponsesRequireTheExpectedInterfacePortAndDestination() {
         let lan: Set<UInt32> = [2, 3]
-        func accepts(_ index: UInt32, port: UInt16 = 5353,
-                     multicast: Bool = true, response: Bool = true) -> Bool {
-            mdnsIPv6LANResponse(index: index, lan: lan, senderPort: port,
-                                multicastDestination: multicast, response: response)
+        func accepts(
+            _ index: UInt32, port: UInt16 = 5353,
+            multicast: Bool = true, response: Bool = true
+        ) -> Bool {
+            mdnsIPv6LANResponse(
+                index: index, lan: lan, senderPort: port,
+                multicastDestination: multicast, response: response)
         }
         XCTAssertTrue(accepts(2))
         XCTAssertTrue(accepts(3))

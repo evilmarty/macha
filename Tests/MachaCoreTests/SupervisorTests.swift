@@ -1,6 +1,7 @@
 import Containerization
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 private final class RecordedProgress: @unchecked Sendable {
@@ -39,7 +40,10 @@ private actor FakeRuntime: SupervisorRuntime {
 
     func setFailStart() { failStart = true }
     func setBlockStart() { blockStart = true }
-    func setFailOnCancellation() { blockStart = true; failOnCancellation = true }
+    func setFailOnCancellation() {
+        blockStart = true
+        failOnCancellation = true
+    }
     func setDelayStop() { delayStop = true }
     func setStopRefusal(_ error: SupervisorLifecycleError) { stopRefusal = error }
     func setStoredApps(_ apps: [InstalledApp]) { storedApps = apps }
@@ -77,8 +81,7 @@ private actor FakeRuntime: SupervisorRuntime {
         starts += 1
         self.report = report
         if blockStart {
-            do { try await Task.sleep(for: .seconds(60)) }
-            catch {
+            do { try await Task.sleep(for: .seconds(60)) } catch {
                 if failOnCancellation { throw TestFailure() }
                 throw error
             }
@@ -127,7 +130,7 @@ final class SupervisorTests: XCTestCase {
             reference: [
                 "digest": digest,
                 "mediaType": "application/vnd.oci.image.index.v1+json",
-                "size": 359
+                "size": 359,
             ]
         ]
         let stateData = try JSONSerialization.data(withJSONObject: state)

@@ -229,14 +229,16 @@ struct SupervisorBackupRequest: Decodable, Sendable {
             CodingKeys.homeassistant.rawValue,
             CodingKeys.folders.rawValue,
             CodingKeys.addons.rawValue,
-            CodingKeys.apps.rawValue
+            CodingKeys.apps.rawValue,
         ]
         let allKeys = try decoder.container(keyedBy: AnyKey.self)
-        guard allKeys.allKeys.allSatisfy({ key in
-            CodingKeys(rawValue: key.stringValue) != nil
-                && key.stringValue != disallowedKey
-                && (backupType == .partial || !partialOnlyKeys.contains(key.stringValue))
-        }) else {
+        guard
+            allKeys.allKeys.allSatisfy({ key in
+                CodingKeys(rawValue: key.stringValue) != nil
+                    && key.stringValue != disallowedKey
+                    && (backupType == .partial || !partialOnlyKeys.contains(key.stringValue))
+            })
+        else {
             throw SupervisorBackupRequestError.unsupported
         }
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -333,14 +335,15 @@ struct SupervisorBackupRequest: Decodable, Sendable {
         resolvedAddons: [ArchiveAddon] = [],
         repositories: [String] = []
     ) throws -> Data {
-        try JSONEncoder().encode(ArchiveInput(
-            name: name, slug: slug, date: date.ISO8601Format(), extra: extra,
-            password: password, type: type.rawValue, compressed: compressed,
-            includeHomeAssistant: includeHomeAssistant, includeDatabase: includeDatabase,
-            folders: folders.map(\.rawValue),
-            addons: resolvedAddons,
-            repositories: repositories
-        ))
+        try JSONEncoder().encode(
+            ArchiveInput(
+                name: name, slug: slug, date: date.ISO8601Format(), extra: extra,
+                password: password, type: type.rawValue, compressed: compressed,
+                includeHomeAssistant: includeHomeAssistant, includeDatabase: includeDatabase,
+                folders: folders.map(\.rawValue),
+                addons: resolvedAddons,
+                repositories: repositories
+            ))
     }
 
     private struct ArchiveInput: Encodable {
@@ -388,6 +391,12 @@ struct SupervisorBackupRequest: Decodable, Sendable {
 private struct AnyKey: CodingKey {
     let stringValue: String
     let intValue: Int?
-    init?(stringValue: String) { self.stringValue = stringValue; intValue = nil }
-    init?(intValue: Int) { self.stringValue = String(intValue); self.intValue = intValue }
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+        intValue = nil
+    }
+    init?(intValue: Int) {
+        self.stringValue = String(intValue)
+        self.intValue = intValue
+    }
 }

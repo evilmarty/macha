@@ -109,64 +109,69 @@ actor SupervisorBackupCoordinator {
         archiveRequest: Data,
         validationRequest: Data, maxArchiveBytes: UInt64
     ) async throws -> SupervisorJob {
-        try await startBackup({ job in
-            if includeHomeAssistant {
-                _ = try await core()
-            }
-            let workspace = try await storage.createWorkspace(job: job.id, slug: slug, location: location)
-            let stoppedApps: [String]
-            if let apps, !addonDescriptors.isEmpty {
-                stoppedApps = try await apps.stopAppsForBackup(addonDescriptors.map(\.slug))
-            } else {
-                stoppedApps = []
-            }
-            let addonStageRoot = workspace.appendingPathComponent("addons-stage", isDirectory: true)
-            do {
-                _ = await self.jobs.updateProgress(job.id, progress: 15, stage: "staging")
-                var stagedAddons: [SupervisorAppBackup.StagedApp] = []
-                if !addonDescriptors.isEmpty {
-                    try FileManager.default.createDirectory(
-                        at: addonStageRoot, withIntermediateDirectories: true,
-                        attributes: [.posixPermissions: 0o700]
-                    )
-                    for descriptor in addonDescriptors {
-                        stagedAddons.append(try SupervisorAppBackup.stage(descriptor, into: addonStageRoot))
+        try await startBackup(
+            { job in
+                if includeHomeAssistant {
+                    _ = try await core()
+                }
+                let workspace = try await storage.createWorkspace(job: job.id, slug: slug, location: location)
+                let stoppedApps: [String]
+                if let apps, !addonDescriptors.isEmpty {
+                    stoppedApps = try await apps.stopAppsForBackup(addonDescriptors.map(\.slug))
+                } else {
+                    stoppedApps = []
+                }
+                let addonStageRoot = workspace.appendingPathComponent("addons-stage", isDirectory: true)
+                do {
+                    _ = await self.jobs.updateProgress(job.id, progress: 15, stage: "staging")
+                    var stagedAddons: [SupervisorAppBackup.StagedApp] = []
+                    if !addonDescriptors.isEmpty {
+                        try FileManager.default.createDirectory(
+                            at: addonStageRoot, withIntermediateDirectories: true,
+                            attributes: [.posixPermissions: 0o700]
+                        )
+                        for descriptor in addonDescriptors {
+                            stagedAddons.append(try SupervisorAppBackup.stage(descriptor, into: addonStageRoot))
+                        }
                     }
-                }
-                defer { try? FileManager.default.removeItem(at: addonStageRoot) }
-                _ = await self.jobs.updateProgress(job.id, progress: 40, stage: "archiving")
-                try await SupervisorBackupPipeline.create(
-                    job: job, slug: slug, storage: storage, location: location, coreSocket: coreSocket, image: image,
-                    config: config, ssl: ssl, folders: folders, addons: stagedAddons,
-                    includeHomeAssistant: includeHomeAssistant,
-                    coreVersion: coreVersion,
-                    archiveRequest: archiveRequest,
-                    validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
-                )
-                if !additionalLocations.isEmpty {
-                    _ = await self.jobs.updateProgress(job.id, progress: 85, stage: "copying")
-                    try await storage.copyBackup(
-                        slug: slug, from: location, to: additionalLocations,
-                        maxArchiveBytes: maxArchiveBytes
+                    defer { try? FileManager.default.removeItem(at: addonStageRoot) }
+                    _ = await self.jobs.updateProgress(job.id, progress: 40, stage: "archiving")
+                    try await SupervisorBackupPipeline.create(
+                        job: job, slug: slug, storage: storage, location: location, coreSocket: coreSocket,
+                        image: image,
+                        config: config, ssl: ssl, folders: folders, addons: stagedAddons,
+                        includeHomeAssistant: includeHomeAssistant,
+                        coreVersion: coreVersion,
+                        archiveRequest: archiveRequest,
+                        validationRequest: validationRequest, maxArchiveBytes: maxArchiveBytes
                     )
+                    if !additionalLocations.isEmpty {
+                        _ = await self.jobs.updateProgress(job.id, progress: 85, stage: "copying")
+                        try await storage.copyBackup(
+                            slug: slug, from: location, to: additionalLocations,
+                            maxArchiveBytes: maxArchiveBytes
+                        )
+                    }
+                } catch {
+                    if let apps, !stoppedApps.isEmpty {
+                        await apps.restartAppsAfterBackup(stoppedApps)
+                    }
+                    throw error
                 }
-            } catch {
                 if let apps, !stoppedApps.isEmpty {
                     await apps.restartAppsAfterBackup(stoppedApps)
                 }
-                throw error
-            }
-            if let apps, !stoppedApps.isEmpty {
-                await apps.restartAppsAfterBackup(stoppedApps)
-            }
-            return slug
-        }, background: background, cleanFailure: { job, error in
-            try await Self.cleanFailedBackup(job: job, error: error, storage: storage)
-        })
+                return slug
+            }, background: background,
+            cleanFailure: { job, error in
+                try await Self.cleanFailedBackup(job: job, error: error, storage: storage)
+            })
     }
 
-    static func cleanFailedBackup(job: SupervisorJob, error: any Error,
-                                  storage: SupervisorBackupStorage) async throws {
+    static func cleanFailedBackup(
+        job: SupervisorJob, error: any Error,
+        storage: SupervisorBackupStorage
+    ) async throws {
         if error is SupervisorBackupHookFailure { throw error }
         if case BackupArchiveCreator.Error.cleanup = error { throw error }
         if case SupervisorBackupStorageError.uncertainPublication = error { throw error }
@@ -212,13 +217,15 @@ actor SupervisorBackupCoordinator {
                 do {
                     try await deliver(failed)
                 } catch {
-                    UnifiedLogging.supervisor.warning("backup job \(job.id.uuidString, privacy: .public) failure notification remains pending")
+                    UnifiedLogging.supervisor.warning(
+                        "backup job \(job.id.uuidString, privacy: .public) failure notification remains pending")
                 }
             } catch {
                 do {
                     try await jobs.requireRecovery(job.id)
                 } catch {
-                    UnifiedLogging.supervisor.error("unable to mark backup job \(job.id.uuidString, privacy: .public) for recovery")
+                    UnifiedLogging.supervisor.error(
+                        "unable to mark backup job \(job.id.uuidString, privacy: .public) for recovery")
                 }
                 UnifiedLogging.supervisor.error("backup job \(job.id.uuidString, privacy: .public) requires recovery")
             }
@@ -227,7 +234,8 @@ actor SupervisorBackupCoordinator {
         do {
             try await deliver(completed)
         } catch {
-            UnifiedLogging.supervisor.warning("backup job \(job.id.uuidString, privacy: .public) completion notification remains pending")
+            UnifiedLogging.supervisor.warning(
+                "backup job \(job.id.uuidString, privacy: .public) completion notification remains pending")
         }
     }
 

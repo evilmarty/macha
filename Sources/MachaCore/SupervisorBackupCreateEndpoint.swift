@@ -3,7 +3,9 @@ import Foundation
 struct SupervisorBackupCreateEndpoint: Sendable {
     let start: @Sendable (SupervisorBackupRequest) async throws -> SupervisorJob
 
-    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
+    func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) async
+        -> SupervisorHTTPResponse
+    {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
         let backupType: SupervisorBackupType
         switch request.target {
@@ -25,10 +27,14 @@ struct SupervisorBackupCreateEndpoint: Sendable {
             let body = (backupType == .full && request.body.isEmpty) ? Data("{}".utf8) : request.body
             options = try decoder.decode(SupervisorBackupRequest.self, from: body)
         } catch SupervisorBackupRequestError.unsupported {
-            UnifiedLogging.supervisor.warning("rejected Supervisor backup request (\(request.target, privacy: .public)): unsupported scope or options")
+            UnifiedLogging.supervisor.warning(
+                "rejected Supervisor backup request (\(request.target, privacy: .public)): unsupported scope or options"
+            )
             return .error(400, "Unsupported backup scope or options")
         } catch {
-            UnifiedLogging.supervisor.warning("rejected Supervisor backup request (\(request.target, privacy: .public)): invalid options (\(Self.decodeErrorSummary(error), privacy: .public))")
+            UnifiedLogging.supervisor.warning(
+                "rejected Supervisor backup request (\(request.target, privacy: .public)): invalid options (\(Self.decodeErrorSummary(error), privacy: .public))"
+            )
             return .error(400, "Invalid backup options")
         }
         do {
@@ -44,7 +50,7 @@ struct SupervisorBackupCreateEndpoint: Sendable {
                 }
                 let body = try JSONSerialization.data(withJSONObject: [
                     "result": "ok",
-                    "data": ["job_id": job.hexID]
+                    "data": ["job_id": job.hexID],
                 ])
                 return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
             }
@@ -56,7 +62,7 @@ struct SupervisorBackupCreateEndpoint: Sendable {
                 }
                 let body = try JSONSerialization.data(withJSONObject: [
                     "result": "ok",
-                    "data": ["job_id": job.hexID, "slug": slug]
+                    "data": ["job_id": job.hexID, "slug": slug],
                 ])
                 return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
             case .failed:
@@ -77,13 +83,13 @@ struct SupervisorBackupCreateEndpoint: Sendable {
 
     private static func decodeErrorSummary(_ error: any Error) -> String {
         switch error {
-        case let DecodingError.typeMismatch(_, context):
+        case DecodingError.typeMismatch(_, let context):
             return "typeMismatch at \(codingPath(context))"
-        case let DecodingError.valueNotFound(_, context):
+        case DecodingError.valueNotFound(_, let context):
             return "valueNotFound at \(codingPath(context))"
-        case let DecodingError.keyNotFound(key, context):
+        case DecodingError.keyNotFound(let key, let context):
             return "keyNotFound \(key.stringValue) at \(codingPath(context))"
-        case let DecodingError.dataCorrupted(context):
+        case DecodingError.dataCorrupted(let context):
             return "dataCorrupted at \(codingPath(context))"
         default:
             return String(describing: type(of: error))

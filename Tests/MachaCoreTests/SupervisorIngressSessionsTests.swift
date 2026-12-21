@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorIngressSessionsTests: XCTestCase {
@@ -62,8 +63,9 @@ final class SupervisorIngressSessionsTests: XCTestCase {
     func testCreatesPlaceholderSessionWhenLookupTemporarilyFails() async throws {
         actor FailingUsers {
             var shouldFail = true
-            let user = SupervisorIngressUser(id: "user", name: "User", username: "user",
-                                             groups: ["system-admin"], active: true, admin: true)
+            let user = SupervisorIngressUser(
+                id: "user", name: "User", username: "user",
+                groups: ["system-admin"], active: true, admin: true)
             func resolve(_ id: String) throws -> SupervisorIngressUser? {
                 if shouldFail { throw URLError(.timedOut) }
                 return id == user.id ? user : nil

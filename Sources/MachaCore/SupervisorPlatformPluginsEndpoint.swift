@@ -9,7 +9,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         "/cli/",
         "/multicast/",
         "/observer/",
-        "/app/"
+        "/app/",
     ]
 
     static func handles(path: String) -> Bool {
@@ -19,9 +19,10 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
 
     func response(to request: SupervisorHTTPRequest, version: SupervisorAPIVersion = .v1) -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil, url.query == nil,
-              url.fragment == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target),
+            url.scheme == nil, url.host == nil, url.query == nil,
+            url.fragment == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid platform plugin request")
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
@@ -74,8 +75,8 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                     "version": "not installed",
                     "storage": "containerization",
                     "logging": "journald",
-                    "registries": [String: Any]()
-                ]
+                    "registries": [String: Any](),
+                ],
             ])
         case ["docker", "registries"]:
             switch request.method {
@@ -99,7 +100,9 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func handleDNS(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
+    private func handleDNS(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion)
+        -> SupervisorHTTPResponse
+    {
         switch parts {
         case ["dns", "info"]:
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -115,8 +118,8 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                     "locals": [String](),
                     "mdns": true,
                     "llmnr": false,
-                    "fallback": false
-                ]
+                    "fallback": false,
+                ],
             ])
         case ["dns", "stats"]:
             return pluginStats(request, version: version)
@@ -128,7 +131,9 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func handleAudio(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
+    private func handleAudio(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion)
+        -> SupervisorHTTPResponse
+    {
         switch parts {
         case ["audio", "info"]:
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -144,16 +149,16 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                         "card": [[String: Any]](),
                         "application": [[String: Any]](),
                         "input": [[String: Any]](),
-                        "output": [[String: Any]]()
-                    ]
-                ]
+                        "output": [[String: Any]](),
+                    ],
+                ],
             ])
         case ["audio", "stats"]:
             return pluginStats(request, version: version)
         case ["audio", "update"], ["audio", "restart"], ["audio", "reload"], ["audio", "profile"],
-             ["audio", "volume", "input"], ["audio", "volume", "output"],
-             ["audio", "mute", "input"], ["audio", "mute", "output"],
-             ["audio", "default", "input"], ["audio", "default", "output"]:
+            ["audio", "volume", "input"], ["audio", "volume", "output"],
+            ["audio", "mute", "input"], ["audio", "mute", "output"],
+            ["audio", "default", "input"], ["audio", "default", "output"]:
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
             return .error(400, "Supervisor Audio plugin is not supported on macOS")
         default:
@@ -161,7 +166,9 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func handleCLI(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
+    private func handleCLI(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion)
+        -> SupervisorHTTPResponse
+    {
         switch parts {
         case ["cli", "info"]:
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -171,8 +178,8 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                 "data": [
                     "version": NSNull(),
                     "version_latest": NSNull(),
-                    "update_available": false
-                ]
+                    "update_available": false,
+                ],
             ])
         case ["cli", "stats"]:
             return pluginStats(request, version: version)
@@ -184,7 +191,9 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func handleMulticast(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
+    private func handleMulticast(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion)
+        -> SupervisorHTTPResponse
+    {
         switch parts {
         case ["multicast", "info"]:
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -194,8 +203,8 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                 "data": [
                     "version": NSNull(),
                     "version_latest": NSNull(),
-                    "update_available": false
-                ]
+                    "update_available": false,
+                ],
             ])
         case ["multicast", "stats"]:
             return pluginStats(request, version: version)
@@ -207,7 +216,9 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func handleObserver(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
+    private func handleObserver(parts: [String], request: SupervisorHTTPRequest, version: SupervisorAPIVersion)
+        -> SupervisorHTTPResponse
+    {
         switch parts {
         case ["observer", "info"]:
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
@@ -218,8 +229,8 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
                     "version": NSNull(),
                     "version_latest": NSNull(),
                     "update_available": false,
-                    "host": NSNull()
-                ]
+                    "host": NSNull(),
+                ],
             ])
         case ["observer", "stats"]:
             return pluginStats(request, version: version)
@@ -231,7 +242,8 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
         }
     }
 
-    private func pluginStats(_ request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse {
+    private func pluginStats(_ request: SupervisorHTTPRequest, version: SupervisorAPIVersion) -> SupervisorHTTPResponse
+    {
         guard request.method == "GET" else { return .error(405, "Method not allowed") }
         guard validEmptyBody(request.body) else { return .error(400, "Invalid stats request") }
         var data: [String: Any] = [
@@ -241,7 +253,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
             "network_rx": 0,
             "network_tx": 0,
             "blk_read": 0,
-            "blk_write": 0
+            "blk_write": 0,
         ]
         if version == .v1 {
             data["cpu_percent"] = 0.0

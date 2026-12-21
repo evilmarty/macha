@@ -19,7 +19,10 @@ enum ArtifactError: LocalizedError {
 }
 
 enum GuestArtifacts {
-    static let kernelURL = URL(string: "https://github.com/kata-containers/kata-containers/releases/download/4.3.1/kata-static-4.3.1-arm64.tar.zst")!
+    static let kernelURL = URL(
+        string:
+            "https://github.com/kata-containers/kata-containers/releases/download/4.3.1/kata-static-4.3.1-arm64.tar.zst"
+    )!
     static let kernelDigest = "2c5bf7cde334ad5307d482f45cceda496f91c9b6b96f5278c47f4f4eac1bbae6"
     static let kernelMember = "./opt/kata/share/kata-containers/vmlinux-6.18.56-208-debug"
     static let initReference = "ghcr.io/apple/containerization/vminit:0.60.1"

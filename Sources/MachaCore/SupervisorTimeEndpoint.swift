@@ -51,9 +51,10 @@ actor SupervisorTimeEndpoint {
 
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil, url.query == nil,
-              url.fragment == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target),
+            url.scheme == nil, url.host == nil, url.query == nil,
+            url.fragment == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid time request")
         }
         switch url.path {
@@ -80,15 +81,16 @@ actor SupervisorTimeEndpoint {
                 "dt_utc": Self.formatISO8601(currentDate, timeZone: .gmt),
                 "dt_local": Self.formatISO8601(currentDate, timeZone: localTimeZone),
                 "use_ntp": usesNTP(),
-                "dt_synchronized": isTimeSynchronized()
-            ]
+                "dt_synchronized": isTimeSynchronized(),
+            ],
         ])
     }
 
     private func updateOptions(_ request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard !request.body.isEmpty,
-              let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
-              Set(body.keys).isSubset(of: ["timezone", "use_ntp"]) else {
+            let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+            Set(body.keys).isSubset(of: ["timezone", "use_ntp"])
+        else {
             return .error(400, "Unsupported time options")
         }
         if let rawUseNTP = body["use_ntp"] {

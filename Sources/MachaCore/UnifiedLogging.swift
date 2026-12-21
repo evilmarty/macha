@@ -72,15 +72,19 @@ final class FileLogFollower: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var lastError: String?
 
-    init(url: URL, emit: @escaping @Sendable (String) -> Void,
-         reportError: @escaping @Sendable (Error) -> Void) {
+    init(
+        url: URL, emit: @escaping @Sendable (String) -> Void,
+        reportError: @escaping @Sendable (Error) -> Void
+    ) {
         self.url = { url }
         self.lines = LogLineBuffer(emit: emit)
         self.reportError = reportError
     }
 
-    init(url: @escaping @Sendable () -> URL, emit: @escaping @Sendable (String) -> Void,
-         reportError: @escaping @Sendable (Error) -> Void) {
+    init(
+        url: @escaping @Sendable () -> URL, emit: @escaping @Sendable (String) -> Void,
+        reportError: @escaping @Sendable (Error) -> Void
+    ) {
         self.url = url
         self.lines = LogLineBuffer(emit: emit)
         self.reportError = reportError

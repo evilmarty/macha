@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
@@ -16,18 +17,28 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let recorder = Recorder()
-        let coordinator = SupervisorRestoreCoordinator(jobs: jobs, attention: { _, _ in
-            XCTFail("Successful restore requires no attention")
-        }) { job in
-            XCTAssertEqual(job.state, .succeeded)
-            await recorder.add("notify")
-        }
+        let coordinator = SupervisorRestoreCoordinator(
+            jobs: jobs,
+            attention: { _, _ in
+                XCTFail("Successful restore requires no attention")
+            },
+            notify: { job in
+                XCTAssertEqual(job.state, .succeeded)
+                await recorder.add("notify")
+            }
+        )
         let (stream, continuation) = AsyncStream<Void>.makeStream()
         defer { continuation.finish() }
         let job = try await coordinator.startRestore(
-            validate: { _ in await recorder.add("validate"); return "archive" },
+            validate: { _ in
+                await recorder.add("validate")
+                return "archive"
+            },
             stopCore: { _ in await recorder.add("stop") },
-            restore: { _, archive in XCTAssertEqual(archive, "archive"); await recorder.add("restore") },
+            restore: { _, archive in
+                XCTAssertEqual(archive, "archive")
+                await recorder.add("restore")
+            },
             restartCore: { _ in
                 await recorder.add("restart")
                 for await _ in stream { return }
@@ -54,12 +65,19 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let recorder = Recorder()
-        let coordinator = SupervisorRestoreCoordinator(jobs: jobs, attention: { _, _ in
-            XCTFail("Successful restore requires no attention")
-        }) { _ in await recorder.add("notify") }
+        let coordinator = SupervisorRestoreCoordinator(
+            jobs: jobs,
+            attention: { _, _ in
+                XCTFail("Successful restore requires no attention")
+            },
+            notify: { _ in await recorder.add("notify") }
+        )
         let completed = try await coordinator.startRestore(
             background: false,
-            validate: { _ in await recorder.add("validate"); return "archive" },
+            validate: { _ in
+                await recorder.add("validate")
+                return "archive"
+            },
             stopCore: { _ in await recorder.add("stop") },
             restore: { _, _ in await recorder.add("restore") },
             restartCore: { _ in await recorder.add("restart") },
@@ -75,9 +93,13 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let recorder = Recorder()
-        let coordinator = SupervisorRestoreCoordinator(jobs: jobs, attention: { _, _ in
-            XCTFail("Invalid archive requires no attention")
-        }) { _ in await recorder.add("notify") }
+        let coordinator = SupervisorRestoreCoordinator(
+            jobs: jobs,
+            attention: { _, _ in
+                XCTFail("Invalid archive requires no attention")
+            },
+            notify: { _ in await recorder.add("notify") }
+        )
         let job = try await coordinator.startRestore(
             validate: { _ -> String in throw Failure.expected },
             stopCore: { _ in await recorder.add("stop") },
@@ -97,9 +119,13 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let recorder = Recorder()
-        let coordinator = SupervisorRestoreCoordinator(jobs: jobs, attention: { _, stage in
-            if case .restoration = stage { await recorder.add("attention") }
-        }) { _ in await recorder.add("notify") }
+        let coordinator = SupervisorRestoreCoordinator(
+            jobs: jobs,
+            attention: { _, stage in
+                if case .restoration = stage { await recorder.add("attention") }
+            },
+            notify: { _ in await recorder.add("notify") }
+        )
         let job = try await coordinator.startRestore(
             validate: { _ in "archive" },
             stopCore: { _ in await recorder.add("stop") },
@@ -119,11 +145,17 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let recorder = Recorder()
-        let coordinator = SupervisorRestoreCoordinator(jobs: jobs, attention: { _, stage in
-            if case .validation = stage { await recorder.add("attention") }
-        }) { _ in await recorder.add("notify") }
+        let coordinator = SupervisorRestoreCoordinator(
+            jobs: jobs,
+            attention: { _, stage in
+                if case .validation = stage { await recorder.add("attention") }
+            },
+            notify: { _ in await recorder.add("notify") }
+        )
         let job = try await coordinator.startRestore(
-            validate: { _ -> String in throw SupervisorRestorePipeline.Error.recoveryRequired("Staging recovery required") },
+            validate: { _ -> String in
+                throw SupervisorRestorePipeline.Error.recoveryRequired("Staging recovery required")
+            },
             stopCore: { _ in await recorder.add("stop") },
             restore: { _, _ in await recorder.add("restore") },
             restartCore: { _ in await recorder.add("restart") },
@@ -141,9 +173,13 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let recorder = Recorder()
-        let coordinator = SupervisorRestoreCoordinator(jobs: jobs, attention: { _, _ in
-            XCTFail("Successful finalization requires no attention")
-        }) { _ in await recorder.add("notify") }
+        let coordinator = SupervisorRestoreCoordinator(
+            jobs: jobs,
+            attention: { _, _ in
+                XCTFail("Successful finalization requires no attention")
+            },
+            notify: { _ in await recorder.add("notify") }
+        )
         let (stream, continuation) = AsyncStream<Void>.makeStream()
         defer { continuation.finish() }
         _ = try await coordinator.startRestore(
@@ -175,9 +211,13 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let recorder = Recorder()
-        let coordinator = SupervisorRestoreCoordinator(jobs: jobs, attention: { _, stage in
-            if case .finalization = stage { await recorder.add("attention") }
-        }) { _ in await recorder.add("notify") }
+        let coordinator = SupervisorRestoreCoordinator(
+            jobs: jobs,
+            attention: { _, stage in
+                if case .finalization = stage { await recorder.add("attention") }
+            },
+            notify: { _ in await recorder.add("notify") }
+        )
         let job = try await coordinator.startRestore(
             validate: { _ in "archive" },
             stopCore: { _ in },
@@ -205,12 +245,16 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let recorder = Recorder()
-        let coordinator = SupervisorRestoreCoordinator(jobs: jobs, attention: { _, _ in
-            XCTFail("Notification failures do not require restore recovery")
-        }) { _ in
-            await recorder.add("notify")
-            throw Failure.expected
-        }
+        let coordinator = SupervisorRestoreCoordinator(
+            jobs: jobs,
+            attention: { _, _ in
+                XCTFail("Notification failures do not require restore recovery")
+            },
+            notify: { _ in
+                await recorder.add("notify")
+                throw Failure.expected
+            }
+        )
         let job = try await coordinator.startRestore(
             validate: { _ in "archive" }, stopCore: { _ in }, restore: { _, _ in },
             restartCore: { _ in }, finalize: { _ in }
@@ -230,12 +274,16 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let jobs = try SupervisorJobs(directory: directory)
         let recorder = Recorder()
-        let coordinator = SupervisorRestoreCoordinator(jobs: jobs, attention: { _, _ in
-            XCTFail("Notification failures do not require restore recovery")
-        }) { _ in
-            await recorder.add("notify")
-            throw Failure.expected
-        }
+        let coordinator = SupervisorRestoreCoordinator(
+            jobs: jobs,
+            attention: { _, _ in
+                XCTFail("Notification failures do not require restore recovery")
+            },
+            notify: { _ in
+                await recorder.add("notify")
+                throw Failure.expected
+            }
+        )
         let job = try await coordinator.startRestore(
             validate: { _ -> String in throw Failure.expected },
             stopCore: { _ in XCTFail("Invalid archive stopped Core") },
@@ -263,8 +311,9 @@ final class SupervisorRestoreCoordinatorTests: XCTestCase {
 
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return directory
     }
 }

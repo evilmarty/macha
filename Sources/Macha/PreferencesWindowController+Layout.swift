@@ -19,21 +19,22 @@ extension PreferencesWindowController {
         foldersHeaderStack.alignment = .leading
         foldersHeaderStack.spacing = 4
 
-        let grid = NSGridView(views: Self.displayedFolders.enumerated().map { index, folder in
-            let nameLabel = NSTextField(labelWithString: "\(folder.displayName):")
-            nameLabel.font = .systemFont(ofSize: 13)
-            nameLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let grid = NSGridView(
+            views: Self.displayedFolders.enumerated().map { index, folder in
+                let nameLabel = NSTextField(labelWithString: "\(folder.displayName):")
+                nameLabel.font = .systemFont(ofSize: 13)
+                nameLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-            let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
-            popUp.tag = index
-            popUp.target = self
-            popUp.action = #selector(folderSelectionChanged(_:))
-            popUp.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            popUp.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
+                let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
+                popUp.tag = index
+                popUp.target = self
+                popUp.action = #selector(folderSelectionChanged(_:))
+                popUp.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                popUp.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
 
-            rows[folder] = FolderRow(folder: folder, popUpButton: popUp)
-            return [nameLabel, popUp]
-        })
+                rows[folder] = FolderRow(folder: folder, popUpButton: popUp)
+                return [nameLabel, popUp]
+            })
         grid.rowSpacing = 10
         grid.columnSpacing = 10
         grid.yPlacement = .center
@@ -54,9 +55,10 @@ extension PreferencesWindowController {
         hostPowerDisclaimerLabel.textColor = .secondaryLabelColor
         hostPowerDisclaimerLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let checkboxTitleInset = hostPowerCheckbox.cell?.titleRect(
-            forBounds: NSRect(origin: .zero, size: hostPowerCheckbox.fittingSize)
-        ).minX ?? 20
+        let checkboxTitleInset =
+            hostPowerCheckbox.cell?.titleRect(
+                forBounds: NSRect(origin: .zero, size: hostPowerCheckbox.fittingSize)
+            ).minX ?? 20
         let disclaimerContainer = NSView()
         disclaimerContainer.translatesAutoresizingMaskIntoConstraints = false
         disclaimerContainer.addSubview(hostPowerDisclaimerLabel)
@@ -117,7 +119,7 @@ extension PreferencesWindowController {
         let btBannerTextStack = NSStackView(views: [
             bluetoothPermissionTitleLabel,
             bluetoothPermissionDescriptionLabel,
-            bluetoothPermissionButton
+            bluetoothPermissionButton,
         ])
         btBannerTextStack.orientation = .vertical
         btBannerTextStack.alignment = .leading
@@ -138,7 +140,7 @@ extension PreferencesWindowController {
             bluetoothProxyCheckbox,
             bluetoothDescriptionContainer,
             bluetoothProxyStatusContainer,
-            bluetoothPermissionBanner
+            bluetoothPermissionBanner,
         ])
         bluetoothStack.orientation = .vertical
         bluetoothStack.alignment = .leading
@@ -178,7 +180,7 @@ extension PreferencesWindowController {
         let wifiBannerTextStack = NSStackView(views: [
             wifiLocationTitleLabel,
             wifiLocationDescriptionLabel,
-            wifiLocationButton
+            wifiLocationButton,
         ])
         wifiBannerTextStack.orientation = .vertical
         wifiBannerTextStack.alignment = .leading
@@ -224,7 +226,7 @@ extension PreferencesWindowController {
         let micBannerTextStack = NSStackView(views: [
             microphonePermissionTitleLabel,
             microphonePermissionDescriptionLabel,
-            microphonePermissionButton
+            microphonePermissionButton,
         ])
         micBannerTextStack.orientation = .vertical
         micBannerTextStack.alignment = .leading
@@ -267,7 +269,7 @@ extension PreferencesWindowController {
             serialRefreshButton.widthAnchor.constraint(equalToConstant: 22),
             serialRefreshButton.heightAnchor.constraint(equalToConstant: 22),
             serialRefreshImageView.centerXAnchor.constraint(equalTo: serialRefreshButton.centerXAnchor),
-            serialRefreshImageView.centerYAnchor.constraint(equalTo: serialRefreshButton.centerYAnchor)
+            serialRefreshImageView.centerYAnchor.constraint(equalTo: serialRefreshButton.centerYAnchor),
         ])
 
         let serialHeaderRow = NSStackView(views: [serialTitleLabel, serialRefreshButton])
@@ -276,7 +278,8 @@ extension PreferencesWindowController {
         serialHeaderRow.spacing = 8
 
         let serialSubtitleLabel = NSTextField(
-            wrappingLabelWithString: "Choose a baud rate to share a serial device with Home Assistant and apps. Changes take effect after restarting."
+            wrappingLabelWithString:
+                "Choose a baud rate to share a serial device with Home Assistant and apps. Changes take effect after restarting."
         )
         serialSubtitleLabel.font = .systemFont(ofSize: 11)
         serialSubtitleLabel.textColor = .secondaryLabelColor
@@ -327,7 +330,7 @@ extension PreferencesWindowController {
             separator,
             hostStack,
             restartSeparator,
-            noticeStack
+            noticeStack,
         ])
         mainStack.orientation = .vertical
         mainStack.alignment = .leading
@@ -395,14 +398,14 @@ extension PreferencesWindowController {
             restartButton.widthAnchor.constraint(equalTo: noticeStack.widthAnchor),
             restartNoticeLabel.widthAnchor.constraint(equalTo: noticeStack.widthAnchor),
             restartSpinner.leadingAnchor.constraint(equalTo: restartButton.leadingAnchor, constant: 10),
-            restartSpinner.centerYAnchor.constraint(equalTo: restartButton.centerYAnchor)
+            restartSpinner.centerYAnchor.constraint(equalTo: restartButton.centerYAnchor),
         ]
         if let bannerContentView = wifiLocationBanner.contentView {
             constraints.append(contentsOf: [
                 wifiBannerRow.topAnchor.constraint(equalTo: bannerContentView.topAnchor, constant: 10),
                 wifiBannerRow.bottomAnchor.constraint(equalTo: bannerContentView.bottomAnchor, constant: -10),
                 wifiBannerRow.leadingAnchor.constraint(equalTo: bannerContentView.leadingAnchor, constant: 12),
-                wifiBannerRow.trailingAnchor.constraint(equalTo: bannerContentView.trailingAnchor, constant: -12)
+                wifiBannerRow.trailingAnchor.constraint(equalTo: bannerContentView.trailingAnchor, constant: -12),
             ])
         }
         if let btBannerContentView = bluetoothPermissionBanner.contentView {
@@ -410,7 +413,7 @@ extension PreferencesWindowController {
                 btBannerRow.topAnchor.constraint(equalTo: btBannerContentView.topAnchor, constant: 10),
                 btBannerRow.bottomAnchor.constraint(equalTo: btBannerContentView.bottomAnchor, constant: -10),
                 btBannerRow.leadingAnchor.constraint(equalTo: btBannerContentView.leadingAnchor, constant: 12),
-                btBannerRow.trailingAnchor.constraint(equalTo: btBannerContentView.trailingAnchor, constant: -12)
+                btBannerRow.trailingAnchor.constraint(equalTo: btBannerContentView.trailingAnchor, constant: -12),
             ])
         }
         if let micBannerContentView = microphonePermissionBanner.contentView {
@@ -418,7 +421,7 @@ extension PreferencesWindowController {
                 micBannerRow.topAnchor.constraint(equalTo: micBannerContentView.topAnchor, constant: 10),
                 micBannerRow.bottomAnchor.constraint(equalTo: micBannerContentView.bottomAnchor, constant: -10),
                 micBannerRow.leadingAnchor.constraint(equalTo: micBannerContentView.leadingAnchor, constant: 12),
-                micBannerRow.trailingAnchor.constraint(equalTo: micBannerContentView.trailingAnchor, constant: -12)
+                micBannerRow.trailingAnchor.constraint(equalTo: micBannerContentView.trailingAnchor, constant: -12),
             ])
         }
         NSLayoutConstraint.activate(constraints)

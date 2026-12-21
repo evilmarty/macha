@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SerialPortBridgeTests: XCTestCase {
@@ -30,20 +31,25 @@ final class SerialPortBridgeTests: XCTestCase {
 
         let configs = [
             SerialPortConfiguration(devicePath: "/dev/cu.usbserial-2", baudRate: 57_600),
-            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1", baudRate: 115_200)
+            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1", baudRate: 115_200),
         ]
         MachaPreferences.saveSerialPortConfigurations(configs, to: defaults)
 
         let reloaded = try MachaPreferences(defaults: defaults)
-        XCTAssertEqual(reloaded.serialPortConfigurations, [
-            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1", baudRate: 115_200),
-            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-2", baudRate: 57_600)
-        ])
+        XCTAssertEqual(
+            reloaded.serialPortConfigurations,
+            [
+                SerialPortConfiguration(devicePath: "/dev/cu.usbserial-1", baudRate: 115_200),
+                SerialPortConfiguration(devicePath: "/dev/cu.usbserial-2", baudRate: 57_600),
+            ])
 
-        defaults.set([["devicePath": "/dev/tty.bad", "baudRate": 115_200]], forKey: MachaPreferences.serialPortConfigurationsKey)
+        defaults.set(
+            [["devicePath": "/dev/tty.bad", "baudRate": 115_200]], forKey: MachaPreferences.serialPortConfigurationsKey)
         XCTAssertThrowsError(try MachaPreferences(defaults: defaults))
 
-        defaults.set([["devicePath": "/dev/cu.usbserial-1", "baudRate": 99_999_999]], forKey: MachaPreferences.serialPortConfigurationsKey)
+        defaults.set(
+            [["devicePath": "/dev/cu.usbserial-1", "baudRate": 99_999_999]],
+            forKey: MachaPreferences.serialPortConfigurationsKey)
         XCTAssertThrowsError(try MachaPreferences(defaults: defaults))
     }
 
@@ -51,26 +57,28 @@ final class SerialPortBridgeTests: XCTestCase {
         let options: [String: Any] = [
             "serial": [
                 "port": "/dev/cu.usbserial-1410",
-                "adapter": "ezsp"
+                "adapter": "ezsp",
             ],
             "devices": [
                 "/dev/cu.usbmodem0001",
                 "/dev/ttyUSB0",
                 "/dev/cu.usbserial-1410",
-                "/dev/cu.bad path"
+                "/dev/cu.bad path",
             ],
             "nested": [
                 "deep": ["path": "/dev/cu.SLAB_USBtoUART"]
-            ]
+            ],
         ]
 
         let optionsData = try JSONSerialization.data(withJSONObject: options)
         let extracted = SerialPortDeviceSelection.extractRequestedDevicePaths(from: optionsData)
-        XCTAssertEqual(extracted, [
-            "/dev/cu.SLAB_USBtoUART",
-            "/dev/cu.usbmodem0001",
-            "/dev/cu.usbserial-1410"
-        ])
+        XCTAssertEqual(
+            extracted,
+            [
+                "/dev/cu.SLAB_USBtoUART",
+                "/dev/cu.usbmodem0001",
+                "/dev/cu.usbserial-1410",
+            ])
     }
 
     func testRegistryExclusiveClaimAndRelease() async throws {
@@ -227,11 +235,14 @@ final class SerialPortBridgeTests: XCTestCase {
             hostPayload.withUnsafeBytes { Darwin.write(master2, $0.baseAddress, hostPayload.count) },
             hostPayload.count
         )
-        XCTAssertEqual(try readExact(from: bridge.guestReadHandle.fileDescriptor, count: hostPayload.count), hostPayload)
+        XCTAssertEqual(
+            try readExact(from: bridge.guestReadHandle.fileDescriptor, count: hostPayload.count), hostPayload)
 
         let guestPayload = Data("reconnected-guest\n".utf8)
         XCTAssertEqual(
-            guestPayload.withUnsafeBytes { Darwin.write(bridge.guestWriteHandle.fileDescriptor, $0.baseAddress, guestPayload.count) },
+            guestPayload.withUnsafeBytes {
+                Darwin.write(bridge.guestWriteHandle.fileDescriptor, $0.baseAddress, guestPayload.count)
+            },
             guestPayload.count
         )
         XCTAssertEqual(try readExact(from: master2, count: guestPayload.count), guestPayload)
@@ -272,7 +283,7 @@ final class SerialPortBridgeTests: XCTestCase {
             "serial": ["port": byID],
             "backup_port": "/dev/cu.usbmodem201",
             "bad_traversal": "/dev/serial/by-id/../tty0",
-            "bad_nested": "/dev/serial/by-id/sub/dev"
+            "bad_nested": "/dev/serial/by-id/sub/dev",
         ]
         let data = try JSONSerialization.data(withJSONObject: options)
 
@@ -293,7 +304,7 @@ final class SerialPortBridgeTests: XCTestCase {
         let configured = [
             SerialPortConfiguration(devicePath: "/dev/cu.usbserial-core", baudRate: 115_200),
             SerialPortConfiguration(devicePath: "/dev/cu.usbserial-busy", baudRate: 115_200),
-            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-app", baudRate: 57_600)
+            SerialPortConfiguration(devicePath: "/dev/cu.usbserial-app", baudRate: 57_600),
         ]
         let hostDevices = [
             HostSerialDeviceInfo(
@@ -329,16 +340,19 @@ final class SerialPortBridgeTests: XCTestCase {
         XCTAssertEqual(specs.count, 1)
         XCTAssertEqual(specs[0].devicePath, "/dev/cu.usbserial-core")
         XCTAssertEqual(specs[0].baudRate, 115_200)
-        XCTAssertEqual(specs[0].guestAliases, [
-            "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect_v1.0_48a1b2c3-if00"
-        ])
+        XCTAssertEqual(
+            specs[0].guestAliases,
+            [
+                "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect_v1.0_48a1b2c3-if00"
+            ])
         XCTAssertTrue(specs[0].optional)
 
         let coreOwner = await registry.owner(of: "/dev/cu.usbserial-core")
         let appOwner = await registry.owner(of: "/dev/cu.usbserial-app")
         XCTAssertEqual(coreOwner, MachaRuntime.coreSerialPortOwner)
         XCTAssertNil(appOwner)
-        XCTAssertTrue(collector.messages.contains { $0.contains("/dev/cu.usbserial-app") && $0.contains("zigbee2mqtt") })
+        XCTAssertTrue(
+            collector.messages.contains { $0.contains("/dev/cu.usbserial-app") && $0.contains("zigbee2mqtt") })
         XCTAssertTrue(collector.messages.contains { $0.contains("/dev/cu.usbserial-busy") && $0.contains("zwave_js") })
 
         // Verify onError releases the registry claim

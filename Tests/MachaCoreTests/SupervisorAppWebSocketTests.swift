@@ -4,13 +4,22 @@ import NIOHTTP1
 import NIOPosix
 import NIOWebSocket
 import XCTest
+
 @testable import MachaCore
 
 private final class ReceivedCommands: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String] = []
-    func add(_ value: String) { lock.lock(); defer { lock.unlock() }; values.append(value) }
-    func all() -> [String] { lock.lock(); defer { lock.unlock() }; return values }
+    func add(_ value: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        values.append(value)
+    }
+    func all() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
 }
 
 private final class CoreSocketFixture: ChannelInboundHandler, Sendable {
@@ -27,15 +36,25 @@ private final class CoreSocketFixture: ChannelInboundHandler, Sendable {
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let frame = unwrapInboundIn(data)
-        guard frame.maskKey != nil else { context.close(promise: nil); return }
-        if frame.opcode == .ping {
-            context.writeAndFlush(wrapOutboundOut(WebSocketFrame(fin: true, opcode: .pong, data: frame.unmaskedData)),
-                                  promise: nil)
+        guard frame.maskKey != nil else {
+            context.close(promise: nil)
             return
         }
-        guard frame.opcode == .text else { context.close(promise: nil); return }
+        if frame.opcode == .ping {
+            context.writeAndFlush(
+                wrapOutboundOut(WebSocketFrame(fin: true, opcode: .pong, data: frame.unmaskedData)),
+                promise: nil)
+            return
+        }
+        guard frame.opcode == .text else {
+            context.close(promise: nil)
+            return
+        }
         var body = frame.unmaskedData
-        guard let value = body.readString(length: body.readableBytes) else { context.close(promise: nil); return }
+        guard let value = body.readString(length: body.readableBytes) else {
+            context.close(promise: nil)
+            return
+        }
         received.add(value)
         var response = context.channel.allocator.buffer(capacity: value.utf8.count)
         response.writeString(value)
@@ -46,18 +65,21 @@ private final class CoreSocketFixture: ChannelInboundHandler, Sendable {
 final class SupervisorAppWebSocketTests: XCTestCase {
     func testAuthenticatesAndBlocksPrivilegedAndMalformedCommands() async throws {
         let directory = URL(fileURLWithPath: "/tmp/macha-ws-\(UUID().uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let socket = directory.appendingPathComponent("core.sock")
         let received = ReceivedCommands()
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         let core = try await ServerBootstrap(group: group).childChannelInitializer { channel in
-            let upgrader = NIOWebSocketServerUpgrader(shouldUpgrade: { channel, _ in
-                channel.eventLoop.makeSucceededFuture(HTTPHeaders())
-            }, upgradePipelineHandler: { channel, _ in
-                channel.pipeline.addHandler(CoreSocketFixture(received: received))
-            })
+            let upgrader = NIOWebSocketServerUpgrader(
+                shouldUpgrade: { channel, _ in
+                    channel.eventLoop.makeSucceededFuture(HTTPHeaders())
+                },
+                upgradePipelineHandler: { channel, _ in
+                    channel.pipeline.addHandler(CoreSocketFixture(received: received))
+                })
             return channel.pipeline.configureHTTPServerPipeline(
                 withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in })
             )
@@ -84,33 +106,44 @@ final class SupervisorAppWebSocketTests: XCTestCase {
                 try await Task.sleep(for: .seconds(5))
                 deniedSocket.cancel(with: .goingAway, reason: nil)
             }
-            defer { deniedDeadline.cancel(); deniedSocket.cancel(with: .goingAway, reason: nil) }
+            defer {
+                deniedDeadline.cancel()
+                deniedSocket.cancel(with: .goingAway, reason: nil)
+            }
             do {
                 _ = try await deniedSocket.receive()
                 XCTFail("WebSocket access without permission should fail")
             } catch {}
             let selectedPort = await gateway.port
             let port = try XCTUnwrap(selectedPort)
-            let wrong = URLSession.shared.webSocketTask(with: try XCTUnwrap(URL(string: "ws://127.0.0.1:\(port)/core/websocket")))
+            let wrong = URLSession.shared.webSocketTask(
+                with: try XCTUnwrap(URL(string: "ws://127.0.0.1:\(port)/core/websocket")))
             wrong.resume()
             let wrongDeadline = Task {
                 try await Task.sleep(for: .seconds(5))
                 wrong.cancel(with: .goingAway, reason: nil)
             }
-            defer { wrongDeadline.cancel(); wrong.cancel(with: .goingAway, reason: nil) }
+            defer {
+                wrongDeadline.cancel()
+                wrong.cancel(with: .goingAway, reason: nil)
+            }
             _ = try await wrong.receive()
             try await wrong.send(.string(#"{"type":"auth","access_token":"invalid"}"#))
             let rejection = try await wrong.receive()
             guard case .string(let invalid) = rejection else { throw CocoaError(.coderInvalidValue) }
             XCTAssertTrue(invalid.contains("auth_invalid"))
             XCTAssertTrue(received.all().isEmpty)
-            let socket = URLSession.shared.webSocketTask(with: try XCTUnwrap(URL(string: "ws://127.0.0.1:\(port)/core/websocket")))
+            let socket = URLSession.shared.webSocketTask(
+                with: try XCTUnwrap(URL(string: "ws://127.0.0.1:\(port)/core/websocket")))
             socket.resume()
             let deadline = Task {
                 try await Task.sleep(for: .seconds(5))
                 socket.cancel(with: .goingAway, reason: nil)
             }
-            defer { deadline.cancel(); socket.cancel(with: .goingAway, reason: nil) }
+            defer {
+                deadline.cancel()
+                socket.cancel(with: .goingAway, reason: nil)
+            }
             let greeting = try await socket.receive()
             guard case .string(let first) = greeting else { throw CocoaError(.coderInvalidValue) }
             XCTAssertTrue(first.contains("auth_required"))
@@ -122,7 +155,8 @@ final class SupervisorAppWebSocketTests: XCTestCase {
             try await socket.send(.string(command))
             let echoed = try await socket.receive()
             guard case .string(let response) = echoed else { throw CocoaError(.coderInvalidValue) }
-            let firstCommand = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any])
+            let firstCommand = try XCTUnwrap(
+                try JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any])
             XCTAssertEqual(firstCommand["type"] as? String, "get_states")
             try await socket.send(.string(#"[{"id":2,"type":"get_states"},{"id":3,"type":"supervisor/event"}]"#))
             let rejected = try await socket.receive()
@@ -139,7 +173,8 @@ final class SupervisorAppWebSocketTests: XCTestCase {
             try await socket.send(.string(command))
             let afterDenial = try await socket.receive()
             guard case .string(let allowedAgain) = afterDenial else { throw CocoaError(.coderInvalidValue) }
-            let allowed = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(allowedAgain.utf8)) as? [String: Any])
+            let allowed = try XCTUnwrap(
+                try JSONSerialization.jsonObject(with: Data(allowedAgain.utf8)) as? [String: Any])
             XCTAssertEqual(allowed["type"] as? String, "get_states")
             try await socket.send(.string(#"{"id":6,"type":"get_states","type":"supervisor/event"}"#))
             let duplicate = try await socket.receive()
@@ -162,18 +197,22 @@ final class SupervisorAppWebSocketTests: XCTestCase {
 
     func testSupportsAPIWebSocketPathsLargePayloadsAndRunningCoreVersion() async throws {
         let directory = URL(fileURLWithPath: "/tmp/macha-ws-\(UUID().uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let socket = directory.appendingPathComponent("core.sock")
         let received = ReceivedCommands()
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         let core = try await ServerBootstrap(group: group).childChannelInitializer { channel in
-            let upgrader = NIOWebSocketServerUpgrader(maxFrameSize: 16 * 1024 * 1024, shouldUpgrade: { channel, _ in
-                channel.eventLoop.makeSucceededFuture(HTTPHeaders())
-            }, upgradePipelineHandler: { channel, _ in
-                channel.pipeline.addHandler(CoreSocketFixture(received: received))
-            })
+            let upgrader = NIOWebSocketServerUpgrader(
+                maxFrameSize: 16 * 1024 * 1024,
+                shouldUpgrade: { channel, _ in
+                    channel.eventLoop.makeSucceededFuture(HTTPHeaders())
+                },
+                upgradePipelineHandler: { channel, _ in
+                    channel.pipeline.addHandler(CoreSocketFixture(received: received))
+                })
             return channel.pipeline.configureHTTPServerPipeline(
                 withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in })
             )
@@ -197,7 +236,8 @@ final class SupervisorAppWebSocketTests: XCTestCase {
                 defer { ws.cancel(with: .goingAway, reason: nil) }
                 let greeting = try await ws.receive()
                 guard case .string(let text) = greeting,
-                      let obj = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String] else {
+                    let obj = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String]
+                else {
                     return XCTFail("Expected auth_required JSON on \(path)")
                 }
                 XCTAssertEqual(obj["type"], "auth_required")
@@ -229,18 +269,21 @@ final class SupervisorAppWebSocketTests: XCTestCase {
 
     func testHeartbeatKeepsResponsiveConnectionAliveAndClosesUnresponsiveCore() async throws {
         let directory = URL(fileURLWithPath: "/tmp/macha-ws-\(UUID().uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let socket = directory.appendingPathComponent("core.sock")
         let silent = SilentCoreFixture()
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         let core = try await ServerBootstrap(group: group).childChannelInitializer { channel in
-            let upgrader = NIOWebSocketServerUpgrader(shouldUpgrade: { channel, _ in
-                channel.eventLoop.makeSucceededFuture(HTTPHeaders())
-            }, upgradePipelineHandler: { channel, _ in
-                channel.pipeline.addHandler(silent)
-            })
+            let upgrader = NIOWebSocketServerUpgrader(
+                shouldUpgrade: { channel, _ in
+                    channel.eventLoop.makeSucceededFuture(HTTPHeaders())
+                },
+                upgradePipelineHandler: { channel, _ in
+                    channel.pipeline.addHandler(silent)
+                })
             return channel.pipeline.configureHTTPServerPipeline(
                 withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in })
             )

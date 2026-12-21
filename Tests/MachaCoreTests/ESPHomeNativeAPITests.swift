@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class ESPHomeNativeAPITests: XCTestCase {
@@ -108,7 +109,7 @@ final class ESPHomeNativeAPITests: XCTestCase {
         var session = ESPHomeSessionStateMachine(identity: identity)
 
         var subWriter = ProtoWriter()
-        subWriter.writeUInt32(field: 1, value: 1) // raw advertisements flag
+        subWriter.writeUInt32(field: 1, value: 1)  // raw advertisements flag
         let subActions = try session.handle(
             ESPHomeFrame(
                 messageType: ESPHomeMessageType.subscribeBluetoothLEAdvertisementsRequest.rawValue,
@@ -138,7 +139,7 @@ final class ESPHomeNativeAPITests: XCTestCase {
         XCTAssertEqual(unsubActions, [.unsubscribed])
 
         let ad = BLEAdvertisement(
-            address: 0xAABBCCDDEEFF,
+            address: 0xAABB_CCDD_EEFF,
             addressType: 1,
             rssi: -73,
             data: Data([0x02, 0x01, 0x06, 0x03, 0x03, 0xD2, 0xFC])
@@ -166,7 +167,7 @@ final class ESPHomeNativeAPITests: XCTestCase {
             default: try entryReader.skipField(wireType: wire)
             }
         }
-        XCTAssertEqual(address, 0xAABBCCDDEEFF)
+        XCTAssertEqual(address, 0xAABB_CCDD_EEFF)
         XCTAssertEqual(rssi, -73)
         XCTAssertEqual(addressType, 1)
         XCTAssertEqual(payload, ad.data)
@@ -181,7 +182,7 @@ final class ESPHomeNativeAPITests: XCTestCase {
         // 128-bit UUID
         let raw128 = Data([
             0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-            0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10
+            0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10,
         ])
         let uuid128 = ESPHomeBluetoothUUID.encode128Bit(raw128)
         XCTAssertEqual(uuid128.0, 0x0102_0304_0506_0708)
@@ -206,20 +207,21 @@ final class ESPHomeNativeAPITests: XCTestCase {
 
         // Device connect v3 request
         var connectReq = ProtoWriter()
-        connectReq.writeUInt64(field: 1, value: 0xAABBCCDDEEFF)
+        connectReq.writeUInt64(field: 1, value: 0xAABB_CCDD_EEFF)
         connectReq.writeUInt32(field: 2, value: ESPHomeBluetoothDeviceRequestType.connectV3WithoutCache.rawValue)
         let connectActions = try session.handle(
             ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothDeviceRequest.rawValue, payload: connectReq.data),
             scannerState: .running,
             scannerMode: .passive
         )
-        XCTAssertEqual(connectActions, [.deviceRequest(address: 0xAABBCCDDEEFF, type: .connectV3WithoutCache)])
+        XCTAssertEqual(connectActions, [.deviceRequest(address: 0xAABB_CCDD_EEFF, type: .connectV3WithoutCache)])
 
         // Scanner set mode request
         var modeReq = ProtoWriter()
         modeReq.writeUInt32(field: 1, value: ESPHomeBluetoothScannerMode.active.rawValue)
         let modeActions = try session.handle(
-            ESPHomeFrame(messageType: ESPHomeMessageType.bluetoothScannerSetModeRequest.rawValue, payload: modeReq.data),
+            ESPHomeFrame(
+                messageType: ESPHomeMessageType.bluetoothScannerSetModeRequest.rawValue, payload: modeReq.data),
             scannerState: .running,
             scannerMode: .passive
         )
@@ -244,7 +246,7 @@ final class ESPHomeNativeAPITests: XCTestCase {
             ]
         )
         let servicesFrame = ESPHomeSessionStateMachine.encodeGATTGetServicesResponse(
-            address: 0xAABBCCDDEEFF,
+            address: 0xAABB_CCDD_EEFF,
             services: [service]
         )
         XCTAssertEqual(servicesFrame.messageType, ESPHomeMessageType.bluetoothGATTGetServicesResponse.rawValue)

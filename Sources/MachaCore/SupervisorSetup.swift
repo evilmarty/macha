@@ -80,8 +80,9 @@ enum SupervisorSetup {
             var config = stat()
             if fstatat(root, "config", &config, AT_SYMLINK_NOFOLLOW) == 0 { return .existing }
             guard errno == ENOENT else { throw posixError() }
-            let record = Record(version: 1, state: .initializing, options: existing?.options,
-                                guestFence: existing?.guestFence)
+            let record = Record(
+                version: 1, state: .initializing, options: existing?.options,
+                guestFence: existing?.guestFence)
             if existing != nil {
                 try replaceRecord(record, root: root)
             } else {
@@ -109,8 +110,9 @@ enum SupervisorSetup {
             var merged = options
             if merged.coreVersion == nil { merged.coreVersion = existing?.options?.coreVersion }
             if merged.coreImageDigest == nil { merged.coreImageDigest = existing?.options?.coreImageDigest }
-            let record = Record(version: 1, state: existing?.state ?? .ready, options: merged,
-                                guestFence: existing?.guestFence)
+            let record = Record(
+                version: 1, state: existing?.state ?? .ready, options: merged,
+                guestFence: existing?.guestFence)
             try replaceRecord(record, root: root)
         }
     }
@@ -124,8 +126,9 @@ enum SupervisorSetup {
             var options = existing?.options ?? Options()
             options.coreVersion = version
             options.coreImageDigest = digest
-            let record = Record(version: 1, state: existing?.state ?? .ready, options: options,
-                                guestFence: existing?.guestFence)
+            let record = Record(
+                version: 1, state: existing?.state ?? .ready, options: options,
+                guestFence: existing?.guestFence)
             try replaceRecord(record, root: root)
         }
     }
@@ -197,8 +200,9 @@ enum SupervisorSetup {
             defer { close(existing) }
             var info = stat()
             guard fstat(existing, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-                  info.st_uid == getuid(), info.st_nlink == 1, info.st_size == initialConfiguration.count,
-                  try read(existing, limit: 4096) == initialConfiguration else {
+                info.st_uid == getuid(), info.st_nlink == 1, info.st_size == initialConfiguration.count,
+                try read(existing, limit: 4096) == initialConfiguration
+            else {
                 throw SupervisorSetupError.invalidState
             }
             guard fcntl(existing, F_FULLFSYNC) == 0 else { throw posixError() }
@@ -218,8 +222,9 @@ enum SupervisorSetup {
                 throw SupervisorSetupError.invalidState
             }
 
-            let config = open(try SupervisorConfigurationLayout.configuration(directory: directory).path,
-                              O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            let config = open(
+                try SupervisorConfigurationLayout.configuration(directory: directory).path,
+                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             guard config >= 0 else { throw SupervisorSetupError.backupSelectionNotPersisted }
             defer { close(config) }
             try checkPrivate(config)
@@ -231,24 +236,29 @@ enum SupervisorSetup {
             defer { close(file) }
             var info = stat()
             guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-                  info.st_uid == getuid(), info.st_nlink == 1,
-                  info.st_size > 0, info.st_size <= 1_048_576 else {
+                info.st_uid == getuid(), info.st_nlink == 1,
+                info.st_size > 0, info.st_size <= 1_048_576
+            else {
                 throw SupervisorSetupError.backupSelectionNotPersisted
             }
             let bytes = try read(file, limit: 1_048_576)
             guard let value = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                  value["version"] as? Int == 1, value["minor_version"] as? Int == 9,
-                  value["key"] as? String == "backup",
-                  let data = value["data"] as? [String: Any],
-                  let settings = data["config"] as? [String: Any],
-                  let create = settings["create_backup"] as? [String: Any],
-                  let selected = create["agent_ids"] as? [String], selected == ["hassio.local"] else {
+                value["version"] as? Int == 1, value["minor_version"] as? Int == 9,
+                value["key"] as? String == "backup",
+                let data = value["data"] as? [String: Any],
+                let settings = data["config"] as? [String: Any],
+                let create = settings["create_backup"] as? [String: Any],
+                let selected = create["agent_ids"] as? [String], selected == ["hassio.local"]
+            else {
                 throw SupervisorSetupError.backupSelectionNotPersisted
             }
             guard fcntl(file, F_FULLFSYNC) == 0, fsync(storage) == 0,
-                  fsync(config) == 0 else { throw posixError() }
-            try replaceRecord(Record(version: 1, state: .ready, options: existing.options,
-                                     guestFence: existing.guestFence), root: root)
+                fsync(config) == 0
+            else { throw posixError() }
+            try replaceRecord(
+                Record(
+                    version: 1, state: .ready, options: existing.options,
+                    guestFence: existing.guestFence), root: root)
         }
     }
 
@@ -275,12 +285,14 @@ enum SupervisorSetup {
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(), info.st_mode & 0o077 == 0,
-              info.st_nlink == 1, info.st_size > 0, info.st_size <= 16_384 else {
+            info.st_uid == getuid(), info.st_mode & 0o077 == 0,
+            info.st_nlink == 1, info.st_size > 0, info.st_size <= 16_384
+        else {
             throw SupervisorSetupError.invalidState
         }
         guard let record = try? PropertyListDecoder().decode(Record.self, from: read(fd, limit: 16_384)),
-              record.version == 1 else { throw SupervisorSetupError.invalidState }
+            record.version == 1
+        else { throw SupervisorSetupError.invalidState }
         return record
     }
 

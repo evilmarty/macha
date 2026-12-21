@@ -198,7 +198,8 @@ extension PreferencesWindowController {
         guard folders.indices.contains(sender.tag) else { return }
         let folder = folders[sender.tag]
         guard let selectedTag = sender.selectedItem?.tag,
-              let choice = MenuItemTag(rawValue: selectedTag) else {
+            let choice = MenuItemTag(rawValue: selectedTag)
+        else {
             refreshUI()
             return
         }
@@ -244,60 +245,61 @@ extension PreferencesWindowController {
         }
 
         var firstSerialPopUp: NSPopUpButton?
-        let grid = NSGridView(views: allPaths.enumerated().map { index, path in
-            let configured = configuredByPath[path]
-            let deviceInfo = detectedByPath[path]
-            let isConnected = deviceInfo != nil
-            let friendlyName = Self.friendlySerialDeviceName(
-                for: path, deviceInfo: deviceInfo, connected: isConnected
-            )
-            let toolTip: String
-            if let vid = deviceInfo?.vendorIDHex, let pid = deviceInfo?.productIDHex {
-                toolTip = "\(path) (USB \(vid):\(pid))"
-            } else {
-                toolTip = path
-            }
-
-            let nameLabel = NSTextField(labelWithString: "\(friendlyName):")
-            nameLabel.font = .systemFont(ofSize: 13)
-            nameLabel.toolTip = toolTip
-            nameLabel.setContentHuggingPriority(.required, for: .horizontal)
-
-            let baudPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
-            baudPopUp.tag = index
-            baudPopUp.target = self
-            baudPopUp.action = #selector(serialPortBaudRateChanged(_:))
-            baudPopUp.toolTip = toolTip
-            baudPopUp.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            baudPopUp.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
-            if firstSerialPopUp == nil {
-                firstSerialPopUp = baudPopUp
-            }
-
-            let disabledItem = NSMenuItem(title: "Disabled", action: nil, keyEquivalent: "")
-            disabledItem.tag = 0
-            baudPopUp.menu?.addItem(disabledItem)
-            baudPopUp.menu?.addItem(.separator())
-
-            var rates = SerialPortConfiguration.supportedBaudRates
-            if let configured, !rates.contains(configured.baudRate) {
-                rates.append(configured.baudRate)
-                rates.sort()
-            }
-            for rate in rates {
-                let item = NSMenuItem(title: "\(rate) baud", action: nil, keyEquivalent: "")
-                item.tag = Int(rate)
-                baudPopUp.menu?.addItem(item)
-                if configured?.baudRate == rate {
-                    baudPopUp.select(item)
+        let grid = NSGridView(
+            views: allPaths.enumerated().map { index, path in
+                let configured = configuredByPath[path]
+                let deviceInfo = detectedByPath[path]
+                let isConnected = deviceInfo != nil
+                let friendlyName = Self.friendlySerialDeviceName(
+                    for: path, deviceInfo: deviceInfo, connected: isConnected
+                )
+                let toolTip: String
+                if let vid = deviceInfo?.vendorIDHex, let pid = deviceInfo?.productIDHex {
+                    toolTip = "\(path) (USB \(vid):\(pid))"
+                } else {
+                    toolTip = path
                 }
-            }
-            if configured == nil {
-                baudPopUp.select(disabledItem)
-            }
 
-            return [nameLabel, baudPopUp]
-        })
+                let nameLabel = NSTextField(labelWithString: "\(friendlyName):")
+                nameLabel.font = .systemFont(ofSize: 13)
+                nameLabel.toolTip = toolTip
+                nameLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+                let baudPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
+                baudPopUp.tag = index
+                baudPopUp.target = self
+                baudPopUp.action = #selector(serialPortBaudRateChanged(_:))
+                baudPopUp.toolTip = toolTip
+                baudPopUp.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                baudPopUp.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
+                if firstSerialPopUp == nil {
+                    firstSerialPopUp = baudPopUp
+                }
+
+                let disabledItem = NSMenuItem(title: "Disabled", action: nil, keyEquivalent: "")
+                disabledItem.tag = 0
+                baudPopUp.menu?.addItem(disabledItem)
+                baudPopUp.menu?.addItem(.separator())
+
+                var rates = SerialPortConfiguration.supportedBaudRates
+                if let configured, !rates.contains(configured.baudRate) {
+                    rates.append(configured.baudRate)
+                    rates.sort()
+                }
+                for rate in rates {
+                    let item = NSMenuItem(title: "\(rate) baud", action: nil, keyEquivalent: "")
+                    item.tag = Int(rate)
+                    baudPopUp.menu?.addItem(item)
+                    if configured?.baudRate == rate {
+                        baudPopUp.select(item)
+                    }
+                }
+                if configured == nil {
+                    baudPopUp.select(disabledItem)
+                }
+
+                return [nameLabel, baudPopUp]
+            })
         grid.rowSpacing = 10
         grid.columnSpacing = 10
         grid.yPlacement = .center
@@ -307,15 +309,17 @@ extension PreferencesWindowController {
         serialPortsListStack.addArrangedSubview(grid)
         grid.widthAnchor.constraint(equalTo: serialPortsListStack.widthAnchor).isActive = true
         if let firstSerialPopUp,
-           let firstFolder = Self.displayedFolders.first,
-           let firstFolderPopUp = rows[firstFolder]?.popUpButton {
+            let firstFolder = Self.displayedFolders.first,
+            let firstFolderPopUp = rows[firstFolder]?.popUpButton
+        {
             firstSerialPopUp.leadingAnchor.constraint(equalTo: firstFolderPopUp.leadingAnchor).isActive = true
         }
     }
 
     @objc func serialPortBaudRateChanged(_ sender: NSPopUpButton) {
         guard serialDeviceOrder.indices.contains(sender.tag),
-              let rate = sender.selectedItem?.tag else {
+            let rate = sender.selectedItem?.tag
+        else {
             return
         }
         let path = serialDeviceOrder[sender.tag]

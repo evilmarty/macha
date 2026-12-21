@@ -33,14 +33,18 @@ struct SupervisorAppBuildSpec: Equatable, Sendable {
         let dockerfile = directory.appendingPathComponent("Dockerfile")
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: dockerfile.path, isDirectory: &isDirectory),
-              !isDirectory.boolValue else {
+            !isDirectory.boolValue
+        else {
             throw SupervisorAppBuildError.missingDockerfile
         }
 
         let configFiles = ["build.yaml", "build.yml", "build.json"]
-        guard let configURL = configFiles
-            .map({ directory.appendingPathComponent($0) })
-            .first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+        guard
+            let configURL =
+                configFiles
+                .map({ directory.appendingPathComponent($0) })
+                .first(where: { FileManager.default.fileExists(atPath: $0.path) })
+        else {
             return SupervisorAppBuildSpec(context: directory, buildFrom: nil, args: [:], labels: [:])
         }
 
@@ -129,24 +133,33 @@ enum SupervisorAppImageBuilder {
         case container
     }
 
-    typealias CommandRunner = @Sendable (_ executable: String, _ arguments: [String], _ currentDirectory: URL?) async throws -> (exitCode: Int32, stderr: String)
+    typealias CommandRunner =
+        @Sendable (_ executable: String, _ arguments: [String], _ currentDirectory: URL?) async throws -> (
+            exitCode: Int32, stderr: String
+        )
     typealias ExecutableFinder = @Sendable (_ name: String) -> String?
 
-    static func detectBackend(findExecutable: ExecutableFinder = defaultFindExecutable) -> (backend: Backend, executable: String)? {
+    static func detectBackend(findExecutable: ExecutableFinder = defaultFindExecutable) -> (
+        backend: Backend, executable: String
+    )? {
         if let path = findExecutable("docker") { return (.dockerBuildx, path) }
         if let path = findExecutable("podman") { return (.podman, path) }
         if let path = findExecutable("container") { return (.container, path) }
         return nil
     }
 
-    static func buildCommandArguments(backend: Backend, spec: SupervisorAppBuildSpec,
-                                      version: String, imageReference: String,
-                                      tarPath: URL) -> [String] {
+    static func buildCommandArguments(
+        backend: Backend, spec: SupervisorAppBuildSpec,
+        version: String, imageReference: String,
+        tarPath: URL
+    ) -> [String] {
         var arguments: [String]
         switch backend {
         case .dockerBuildx:
-            arguments = ["buildx", "build", "--platform", "linux/arm64",
-                         "--output", "type=oci,dest=\(tarPath.path)"]
+            arguments = [
+                "buildx", "build", "--platform", "linux/arm64",
+                "--output", "type=oci,dest=\(tarPath.path)",
+            ]
         case .podman:
             arguments = ["build", "--platform", "linux/arm64", "-t", imageReference]
         case .container:
@@ -165,15 +178,18 @@ enum SupervisorAppImageBuilder {
         return arguments
     }
 
-    static func buildOCILayout(spec: SupervisorAppBuildSpec, version: String,
-                               imageReference: String, into layoutDirectory: URL,
-                               findExecutable: ExecutableFinder = defaultFindExecutable,
-                               runCommand: CommandRunner = defaultRunCommand) async throws {
+    static func buildOCILayout(
+        spec: SupervisorAppBuildSpec, version: String,
+        imageReference: String, into layoutDirectory: URL,
+        findExecutable: ExecutableFinder = defaultFindExecutable,
+        runCommand: CommandRunner = defaultRunCommand
+    ) async throws {
         guard let detected = detectBackend(findExecutable: findExecutable) else {
             throw SupervisorAppBuildError.builderUnavailable
         }
-        try FileManager.default.createDirectory(at: layoutDirectory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: layoutDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let tarPath = layoutDirectory.deletingLastPathComponent()
             .appendingPathComponent("image-\(UUID().uuidString).tar")
         defer { try? FileManager.default.removeItem(at: tarPath) }
@@ -228,9 +244,11 @@ enum SupervisorAppImageBuilder {
         }
     }
 
-    static func build(_ definition: SupervisorAppDefinition, into store: ImageStore,
-                      findExecutable: ExecutableFinder = defaultFindExecutable,
-                      runCommand: CommandRunner = defaultRunCommand) async throws -> Image {
+    static func build(
+        _ definition: SupervisorAppDefinition, into store: ImageStore,
+        findExecutable: ExecutableFinder = defaultFindExecutable,
+        runCommand: CommandRunner = defaultRunCommand
+    ) async throws -> Image {
         guard let spec = definition.build else {
             throw SupervisorAppBuildError.missingDockerfile
         }
@@ -246,9 +264,9 @@ enum SupervisorAppImageBuilder {
     }
 
     static func defaultFindExecutable(_ name: String) -> String? {
-        let searchPaths = (ProcessInfo.processInfo.environment["PATH"] ?? "")
-            .split(separator: ":").map(String.init) +
-            ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"]
+        let searchPaths =
+            (ProcessInfo.processInfo.environment["PATH"] ?? "")
+            .split(separator: ":").map(String.init) + ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"]
         for dir in searchPaths where !dir.isEmpty {
             let candidate = URL(fileURLWithPath: dir).appendingPathComponent(name).path
             if FileManager.default.isExecutableFile(atPath: candidate) {
@@ -258,7 +276,9 @@ enum SupervisorAppImageBuilder {
         return nil
     }
 
-    static func defaultRunCommand(_ executable: String, _ arguments: [String], _ currentDirectory: URL?) async throws -> (exitCode: Int32, stderr: String) {
+    static func defaultRunCommand(_ executable: String, _ arguments: [String], _ currentDirectory: URL?) async throws
+        -> (exitCode: Int32, stderr: String)
+    {
         let result = try await SubprocessRunner.run(
             executable: executable,
             arguments: arguments,

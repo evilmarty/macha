@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
@@ -9,10 +10,12 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let storageDir = root.appendingPathComponent("backups", isDirectory: true)
         let jobsDir = root.appendingPathComponent("jobs", isDirectory: true)
-        try FileManager.default.createDirectory(at: storageDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: jobsDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: storageDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
 
         do {
             let storage = try SupervisorBackupStorage(directory: storageDir)
@@ -25,10 +28,11 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
             XCTAssertEqual(initial.status, 200)
             XCTAssertEqual((try object(initial)["data"] as? [String: Any])?["days_until_stale"] as? Int, 30)
 
-            let update = await lifecycle.response(to: request(
-                method: "POST", target: "/backups/options",
-                body: Data(#"{"days_until_stale":14}"#.utf8)
-            ))
+            let update = await lifecycle.response(
+                to: request(
+                    method: "POST", target: "/backups/options",
+                    body: Data(#"{"days_until_stale":14}"#.utf8)
+                ))
             XCTAssertEqual(update.status, 200)
 
             let updated = await listing.response(to: request(method: "GET", target: "/backups/info"))
@@ -43,11 +47,12 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
                 #"{"days_until_stale":true}"#,
                 #"{"days_until_stale":"14"}"#,
                 #"{"unknown":1}"#,
-                ""
+                "",
             ] {
-                let response = await lifecycle.response(to: request(
-                    method: "POST", target: "/backups/options", body: Data(badBody.utf8)
-                ))
+                let response = await lifecycle.response(
+                    to: request(
+                        method: "POST", target: "/backups/options", body: Data(badBody.utf8)
+                    ))
                 XCTAssertEqual(response.status, 400, "Expected 400 for body: \(badBody)")
             }
         }
@@ -63,10 +68,12 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let storageDir = root.appendingPathComponent("backups", isDirectory: true)
         let jobsDir = root.appendingPathComponent("jobs", isDirectory: true)
-        try FileManager.default.createDirectory(at: storageDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: jobsDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: storageDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
 
         let storage = try SupervisorBackupStorage(directory: storageDir)
         let jobs = try SupervisorJobs(directory: jobsDir)
@@ -76,14 +83,16 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
         let emptyBody = await lifecycle.response(to: request(method: "POST", target: "/backups/reload"))
         XCTAssertEqual(emptyBody.status, 200)
 
-        let emptyObject = await lifecycle.response(to: request(
-            method: "POST", target: "/backups/reload", body: Data("{}".utf8)
-        ))
+        let emptyObject = await lifecycle.response(
+            to: request(
+                method: "POST", target: "/backups/reload", body: Data("{}".utf8)
+            ))
         XCTAssertEqual(emptyObject.status, 200)
 
-        let badBody = await lifecycle.response(to: request(
-            method: "POST", target: "/backups/reload", body: Data(#"{"extra":true}"#.utf8)
-        ))
+        let badBody = await lifecycle.response(
+            to: request(
+                method: "POST", target: "/backups/reload", body: Data(#"{"extra":true}"#.utf8)
+            ))
         XCTAssertEqual(badBody.status, 400)
     }
 
@@ -92,10 +101,12 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let storageDir = root.appendingPathComponent("backups", isDirectory: true)
         let jobsDir = root.appendingPathComponent("jobs", isDirectory: true)
-        try FileManager.default.createDirectory(at: storageDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: jobsDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: storageDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
 
         let storage = try SupervisorBackupStorage(directory: storageDir)
         let jobs = try SupervisorJobs(directory: jobsDir)
@@ -112,15 +123,17 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
         XCTAssertEqual(earlyThaw.status, 400)
 
         // Invalid timeout returns 400.
-        let badTimeout = await lifecycle.response(to: request(
-            method: "POST", target: "/backups/freeze", body: Data(#"{"timeout":0}"#.utf8)
-        ))
+        let badTimeout = await lifecycle.response(
+            to: request(
+                method: "POST", target: "/backups/freeze", body: Data(#"{"timeout":0}"#.utf8)
+            ))
         XCTAssertEqual(badTimeout.status, 400)
 
         // Freeze succeeds and blocks concurrent freeze and backup jobs.
-        let frozen = await lifecycle.response(to: request(
-            method: "POST", target: "/backups/freeze", body: Data(#"{"timeout":60}"#.utf8)
-        ))
+        let frozen = await lifecycle.response(
+            to: request(
+                method: "POST", target: "/backups/freeze", body: Data(#"{"timeout":60}"#.utf8)
+            ))
         XCTAssertEqual(frozen.status, 200)
         let freezeCountAfterFreeze = await hooks.freezeCount
         XCTAssertEqual(freezeCountAfterFreeze, 1)
@@ -150,8 +163,9 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
         let root = try makePrivateDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let jobsDir = root.appendingPathComponent("jobs", isDirectory: true)
-        try FileManager.default.createDirectory(at: jobsDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
 
         let jobs = try SupervisorJobs(directory: jobsDir)
         let freeze = SupervisorBackupFreezeController(
@@ -175,8 +189,9 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
         let root = try makePrivateDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let jobsDir = root.appendingPathComponent("jobs", isDirectory: true)
-        try FileManager.default.createDirectory(at: jobsDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
 
         let jobs = try SupervisorJobs(directory: jobsDir)
         let hooks = HookCounter()
@@ -207,12 +222,15 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
         let storageDir = root.appendingPathComponent("backups", isDirectory: true)
         let jobsDir = root.appendingPathComponent("jobs", isDirectory: true)
         let logsDir = root.appendingPathComponent("logs", isDirectory: true)
-        try FileManager.default.createDirectory(at: storageDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: jobsDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: storageDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: logsDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
 
         let storage = try SupervisorBackupStorage(directory: storageDir)
         let jobs = try SupervisorJobs(directory: jobsDir)
@@ -230,10 +248,11 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
         )
 
         for prefix in ["", "/v2"] {
-            let options = await router.response(to: request(
-                method: "POST", target: "\(prefix)/backups/options",
-                body: Data(#"{"days_until_stale":7}"#.utf8)
-            ))
+            let options = await router.response(
+                to: request(
+                    method: "POST", target: "\(prefix)/backups/options",
+                    body: Data(#"{"days_until_stale":7}"#.utf8)
+                ))
             XCTAssertEqual(options.status, 200)
 
             let reload = await router.response(to: request(method: "POST", target: "\(prefix)/backups/reload"))
@@ -256,8 +275,9 @@ final class SupervisorBackupLifecycleEndpointTests: XCTestCase {
 
     private func makePrivateDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return directory
     }
 

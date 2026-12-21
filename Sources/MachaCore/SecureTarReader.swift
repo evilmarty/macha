@@ -86,15 +86,17 @@ final class SecureTarReader {
         var length = 0
         let status = ciphertext.withUnsafeBytes { input in
             output.withUnsafeMutableBytes { destination in
-                CCCryptorUpdate(aes, input.baseAddress, ciphertext.count,
-                                destination.baseAddress, destination.count, &length)
+                CCCryptorUpdate(
+                    aes, input.baseAddress, ciphertext.count,
+                    destination.baseAddress, destination.count, &length)
             }
         }
         guard status == kCCSuccess, length == ciphertext.count else { throw Error.invalidEncryption }
         output.count = length
         if remaining == 0 {
             guard let last = output.last, (1...16).contains(last),
-                  output.suffix(Int(last)).allSatisfy({ $0 == last }) else { throw Error.invalidEncryption }
+                output.suffix(Int(last)).allSatisfy({ $0 == last })
+            else { throw Error.invalidEncryption }
             output.removeLast(Int(last))
             var finalLength = 0
             var final = [UInt8](repeating: 0, count: 16)
@@ -129,8 +131,9 @@ final class SecureTarReader {
         let iv = Data(hash.prefix(16))
         let status = key.withUnsafeBytes { keyBytes in
             iv.withUnsafeBytes { ivBytes in
-                CCCryptorCreate(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), 0,
-                                keyBytes.baseAddress, key.count, ivBytes.baseAddress, &aes)
+                CCCryptorCreate(
+                    CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), 0,
+                    keyBytes.baseAddress, key.count, ivBytes.baseAddress, &aes)
             }
         }
         guard status == kCCSuccess else { throw Error.invalidEncryption }

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorPlatformPluginsEndpointTests: XCTestCase {
@@ -24,54 +25,74 @@ final class SupervisorPlatformPluginsEndpointTests: XCTestCase {
         }
 
         // /docker/info & /docker/registries
-        let dockerInfo = try decodeData(endpoint.response(to: .init(method: "GET", target: "/docker/info", range: nil, body: Data())))
+        let dockerInfo = try decodeData(
+            endpoint.response(to: .init(method: "GET", target: "/docker/info", range: nil, body: Data())))
         XCTAssertEqual(dockerInfo["version"] as? String, "not installed")
         XCTAssertEqual(dockerInfo["storage"] as? String, "containerization")
 
-        let registries = try decodeData(endpoint.response(to: .init(method: "GET", target: "/docker/registries", range: nil, body: Data())))
+        let registries = try decodeData(
+            endpoint.response(to: .init(method: "GET", target: "/docker/registries", range: nil, body: Data())))
         XCTAssertTrue(registries.isEmpty)
 
-        XCTAssertEqual(endpoint.response(to: .init(method: "POST", target: "/docker/options", range: nil, body: Data())).status, 400)
-        XCTAssertEqual(endpoint.response(to: .init(method: "POST", target: "/docker/registries", range: nil, body: Data())).status, 400)
-        XCTAssertEqual(endpoint.response(to: .init(method: "DELETE", target: "/docker/registries/ghcr.io", range: nil, body: Data())).status, 400)
-        XCTAssertEqual(endpoint.response(to: .init(method: "POST", target: "/docker/migrate-storage-driver", range: nil, body: Data())).status, 400)
+        XCTAssertEqual(
+            endpoint.response(to: .init(method: "POST", target: "/docker/options", range: nil, body: Data())).status,
+            400)
+        XCTAssertEqual(
+            endpoint.response(to: .init(method: "POST", target: "/docker/registries", range: nil, body: Data())).status,
+            400)
+        XCTAssertEqual(
+            endpoint.response(
+                to: .init(method: "DELETE", target: "/docker/registries/ghcr.io", range: nil, body: Data())
+            ).status, 400)
+        XCTAssertEqual(
+            endpoint.response(
+                to: .init(method: "POST", target: "/docker/migrate-storage-driver", range: nil, body: Data())
+            ).status, 400)
     }
 
     func testPluginInfoStatsAndUnsupportedMutations() throws {
         let endpoint = SupervisorPlatformPluginsEndpoint()
 
         for plugin in ["dns", "audio", "cli", "multicast", "observer"] {
-            let info = try decodeData(endpoint.response(to: .init(method: "GET", target: "/\(plugin)/info", range: nil, body: Data())))
+            let info = try decodeData(
+                endpoint.response(to: .init(method: "GET", target: "/\(plugin)/info", range: nil, body: Data())))
             XCTAssertEqual(info["update_available"] as? Bool, false, "Expected update_available=false for \(plugin)")
 
-            let stats = try decodeData(endpoint.response(to: .init(method: "GET", target: "/\(plugin)/stats", range: nil, body: Data())))
+            let stats = try decodeData(
+                endpoint.response(to: .init(method: "GET", target: "/\(plugin)/stats", range: nil, body: Data())))
             XCTAssertEqual(stats["memory_usage"] as? Int, 0, "Expected memory_usage=0 for \(plugin)")
 
-            let update = endpoint.response(to: .init(method: "POST", target: "/\(plugin)/update", range: nil, body: Data()))
+            let update = endpoint.response(
+                to: .init(method: "POST", target: "/\(plugin)/update", range: nil, body: Data()))
             XCTAssertEqual(update.status, 400, "Expected 400 for /\(plugin)/update")
         }
 
         // Static /app/* panel is not bundled
-        XCTAssertEqual(endpoint.response(to: .init(method: "GET", target: "/app/index.html", range: nil, body: Data())).status, 404)
+        XCTAssertEqual(
+            endpoint.response(to: .init(method: "GET", target: "/app/index.html", range: nil, body: Data())).status, 404
+        )
     }
 
     func testRouterPreservesOSInfoAndDispatchesPlatformPlugins() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("macha-plugins-router-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "macha-plugins-router-\(UUID().uuidString)")
         let logsDir = dir.appendingPathComponent("logs", isDirectory: true)
         let jobsDir = dir.appendingPathComponent("jobs", isDirectory: true)
         let backupsDir = dir.appendingPathComponent("backups", isDirectory: true)
         for sub in [logsDir, jobsDir, backupsDir] {
-            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: sub, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
         }
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let status = SupervisorStatusEndpoint(timezone: "UTC") {
-            .init(supervisorVersion: "0.0.0+macha", coreVersion: "2026.12.2", image: "example/core",
-                  guestAddress: "192.0.2.2", gateway: "192.0.2.1", subnet: "192.0.2.0/24",
-                  hostname: "test-host", operatingSystem: "macOS", architecture: "aarch64",
-                  port: 8123, ssl: false, diskFree: 1, diskTotal: 3, diskUsed: 2,
-                  healthy: true, internetAvailable: false)
+            .init(
+                supervisorVersion: "0.0.0+macha", coreVersion: "2026.12.2", image: "example/core",
+                guestAddress: "192.0.2.2", gateway: "192.0.2.1", subnet: "192.0.2.0/24",
+                hostname: "test-host", operatingSystem: "macOS", architecture: "aarch64",
+                port: 8123, ssl: false, diskFree: 1, diskTotal: 3, diskUsed: 2,
+                healthy: true, internetAvailable: false)
         }
         let router = SupervisorRouter(
             logs: SupervisorLogEndpoint(log: try SupervisorLog(directory: logsDir)),
@@ -82,7 +103,8 @@ final class SupervisorPlatformPluginsEndpointTests: XCTestCase {
         )
 
         // /os/info still served by SupervisorStatusEndpoint
-        let osInfo = try decodeData(await router.response(to: .init(method: "GET", target: "/os/info", range: nil, body: Data())))
+        let osInfo = try decodeData(
+            await router.response(to: .init(method: "GET", target: "/os/info", range: nil, body: Data())))
         XCTAssertEqual(osInfo["version"] as? String, "macOS")
 
         // /os/update handled by SupervisorPlatformPluginsEndpoint
@@ -90,7 +112,8 @@ final class SupervisorPlatformPluginsEndpointTests: XCTestCase {
         XCTAssertEqual(osUpdate.status, 400)
 
         // /dns/info handled by SupervisorPlatformPluginsEndpoint
-        let dnsInfo = try decodeData(await router.response(to: .init(method: "GET", target: "/dns/info", range: nil, body: Data())))
+        let dnsInfo = try decodeData(
+            await router.response(to: .init(method: "GET", target: "/dns/info", range: nil, body: Data())))
         XCTAssertEqual(dnsInfo["mdns"] as? Bool, true)
     }
 

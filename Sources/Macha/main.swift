@@ -29,12 +29,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var displayedStatusBarIcon: StatusBarIcon?
     private(set) var isStatusBarIconPulsing = false
     static let pulseAnimationKey = "macha.statusBarIcon.pulse"
-    init(logs: LogStore? = nil,
-         defaults: UserDefaults = .standard,
-         dataDirectory: URL? = nil,
-         openLog: @escaping (URL, String, @escaping @MainActor @Sendable (Error?) -> Void) -> Void,
-         reportConsoleError: @escaping (Error) -> Void,
-         openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
+    init(
+        logs: LogStore? = nil,
+        defaults: UserDefaults = .standard,
+        dataDirectory: URL? = nil,
+        openLog: @escaping (URL, String, @escaping @MainActor @Sendable (Error?) -> Void) -> Void,
+        reportConsoleError: @escaping (Error) -> Void,
+        openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    ) {
         self.logs = logs
         self.defaults = defaults
         self.dataDirectory = dataDirectory
@@ -45,29 +47,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     override convenience init() {
-        self.init(openLog: { file, identifier, completion in
-            guard let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) else {
-                completion(ConsoleLogError(errorDescription: "Console.app could not be found."))
-                return
-            }
-            NSWorkspace.shared.open([file], withApplicationAt: application,
-                                    configuration: NSWorkspace.OpenConfiguration()) { _, error in
-                Task { @MainActor in completion(error) }
-            }
-        }, reportConsoleError: { error in
-            let alert = NSAlert()
-            alert.messageText = "Could not open logs"
-            alert.informativeText = error.localizedDescription
-            alert.alertStyle = .warning
-            alert.runModal()
-        })
+        self.init(
+            openLog: { file, identifier, completion in
+                guard let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) else {
+                    completion(ConsoleLogError(errorDescription: "Console.app could not be found."))
+                    return
+                }
+                NSWorkspace.shared.open(
+                    [file], withApplicationAt: application,
+                    configuration: NSWorkspace.OpenConfiguration()
+                ) { _, error in
+                    Task { @MainActor in completion(error) }
+                }
+            },
+            reportConsoleError: { error in
+                let alert = NSAlert()
+                alert.messageText = "Could not open logs"
+                alert.informativeText = error.localizedDescription
+                alert.alertStyle = .warning
+                alert.runModal()
+            })
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         updateStatusBarIcon(state: nil, installedApps: [], activeProgress: [])
         do {
-            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                      appropriateFor: nil, create: true)
+            let support = try FileManager.default.url(
+                for: .applicationSupportDirectory, in: .userDomainMask,
+                appropriateFor: nil, create: true)
             let directory = support.appendingPathComponent("macha")
             dataDirectory = directory
             let preferences = try MachaPreferences(defaults: defaults)
@@ -195,15 +202,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func updateMenu() {
-        updateMenu(state: supervisor?.state, launchError: launchError,
-                   logsAvailable: coreLogAvailable, installedApps: supervisor?.installedApps ?? [],
-                   coreUpdateAvailable: supervisor?.coreUpdateVersion != nil,
-                   coreRestartRequired: supervisor?.coreRestartRequired ?? false,
-                   coreBackupActivity: supervisor?.coreBackupActivity,
-                   activeProgress: supervisor?.activeProgress ?? [],
-                   machaUpdateRelease: supervisor?.machaUpdateRelease,
-                   isCheckingForMachaUpdate: isCheckingForMachaUpdate,
-                   isUpdatingMacha: isUpdatingMacha)
+        updateMenu(
+            state: supervisor?.state, launchError: launchError,
+            logsAvailable: coreLogAvailable, installedApps: supervisor?.installedApps ?? [],
+            coreUpdateAvailable: supervisor?.coreUpdateVersion != nil,
+            coreRestartRequired: supervisor?.coreRestartRequired ?? false,
+            coreBackupActivity: supervisor?.coreBackupActivity,
+            activeProgress: supervisor?.activeProgress ?? [],
+            machaUpdateRelease: supervisor?.machaUpdateRelease,
+            isCheckingForMachaUpdate: isCheckingForMachaUpdate,
+            isUpdatingMacha: isUpdatingMacha)
     }
 
     private var coreLogAvailable: Bool {
@@ -235,47 +243,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if let logsItem = menu.items.first(where: { $0.action == #selector(showLogs) }) {
             logsItem.isEnabled = coreLogAvailable
         } else if let appItem = item.menu?.items.first(where: { $0.submenu === menu }),
-                  let slug = appItem.representedObject as? String,
-                  let logsItem = menu.items.first(where: { $0.action == #selector(showAppLogs(_:)) }) {
+            let slug = appItem.representedObject as? String,
+            let logsItem = menu.items.first(where: { $0.action == #selector(showAppLogs(_:)) })
+        {
             logsItem.isEnabled = appLogAvailable(for: slug)
         }
     }
 
-    func updateMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
-                    installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false,
-                    coreRestartRequired: Bool = false,
-                    coreBackupActivity: CoreBackupActivity? = nil,
-                    activeProgress: [Double] = [],
-                    machaUpdateRelease: MachaReleaseInfo? = nil,
-                    isCheckingForMachaUpdate: Bool = false,
-                    isUpdatingMacha: Bool = false) {
+    func updateMenu(
+        state: CoreState?, launchError: String?, logsAvailable: Bool,
+        installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false,
+        coreRestartRequired: Bool = false,
+        coreBackupActivity: CoreBackupActivity? = nil,
+        activeProgress: [Double] = [],
+        machaUpdateRelease: MachaReleaseInfo? = nil,
+        isCheckingForMachaUpdate: Bool = false,
+        isUpdatingMacha: Bool = false
+    ) {
         if let menu = item.menu {
-            updateMenu(menu, state: state, launchError: launchError,
-                       logsAvailable: logsAvailable, installedApps: installedApps,
-                       coreUpdateAvailable: coreUpdateAvailable,
-                       coreRestartRequired: coreRestartRequired,
-                       coreBackupActivity: coreBackupActivity,
-                       machaUpdateRelease: machaUpdateRelease,
-                       isCheckingForMachaUpdate: isCheckingForMachaUpdate,
-                       isUpdatingMacha: isUpdatingMacha)
+            updateMenu(
+                menu, state: state, launchError: launchError,
+                logsAvailable: logsAvailable, installedApps: installedApps,
+                coreUpdateAvailable: coreUpdateAvailable,
+                coreRestartRequired: coreRestartRequired,
+                coreBackupActivity: coreBackupActivity,
+                machaUpdateRelease: machaUpdateRelease,
+                isCheckingForMachaUpdate: isCheckingForMachaUpdate,
+                isUpdatingMacha: isUpdatingMacha)
         } else {
-            item.menu = makeMenu(state: state, launchError: launchError,
-                                 logsAvailable: logsAvailable, installedApps: installedApps,
-                                 coreUpdateAvailable: coreUpdateAvailable,
-                                 coreRestartRequired: coreRestartRequired,
-                                 coreBackupActivity: coreBackupActivity,
-                                 machaUpdateRelease: machaUpdateRelease,
-                                 isCheckingForMachaUpdate: isCheckingForMachaUpdate,
-                                 isUpdatingMacha: isUpdatingMacha)
+            item.menu = makeMenu(
+                state: state, launchError: launchError,
+                logsAvailable: logsAvailable, installedApps: installedApps,
+                coreUpdateAvailable: coreUpdateAvailable,
+                coreRestartRequired: coreRestartRequired,
+                coreBackupActivity: coreBackupActivity,
+                machaUpdateRelease: machaUpdateRelease,
+                isCheckingForMachaUpdate: isCheckingForMachaUpdate,
+                isUpdatingMacha: isUpdatingMacha)
         }
         item.button?.toolTip = tooltip(for: state, backupActivity: coreBackupActivity)
-        updateStatusBarIcon(state: state, installedApps: installedApps,
-                            coreBackupActivity: coreBackupActivity, activeProgress: activeProgress)
+        updateStatusBarIcon(
+            state: state, installedApps: installedApps,
+            coreBackupActivity: coreBackupActivity, activeProgress: activeProgress)
     }
 
-    func aggregatedProgress(for state: CoreState?,
-                            installedApps: [InstalledApp] = [],
-                            activeProgress: [Double] = []) -> Double? {
+    func aggregatedProgress(
+        for state: CoreState?,
+        installedApps: [InstalledApp] = [],
+        activeProgress: [Double] = []
+    ) -> Double? {
         var values: [Double] = []
         if case .downloading(_, let progress) = state, progress.isFinite {
             values.append(min(max(progress, 0), 1))
@@ -292,11 +308,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return values.reduce(0, +) / Double(values.count)
     }
 
-    func statusBarIcon(for state: CoreState?,
-                       installedApps: [InstalledApp] = [],
-                       activeProgress: [Double] = []) -> StatusBarIcon {
-        if let progress = aggregatedProgress(for: state, installedApps: installedApps,
-                                             activeProgress: activeProgress) {
+    func statusBarIcon(
+        for state: CoreState?,
+        installedApps: [InstalledApp] = [],
+        activeProgress: [Double] = []
+    ) -> StatusBarIcon {
+        if let progress = aggregatedProgress(
+            for: state, installedApps: installedApps,
+            activeProgress: activeProgress)
+        {
             return .progress(progress)
         }
         if case .running = state {
@@ -305,12 +325,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return .coreStopped
     }
 
-    func shouldPulseStatusBarIcon(for state: CoreState?,
-                                  installedApps: [InstalledApp] = [],
-                                  coreBackupActivity: CoreBackupActivity? = nil,
-                                  activeProgress: [Double] = []) -> Bool {
-        guard aggregatedProgress(for: state, installedApps: installedApps,
-                                 activeProgress: activeProgress) == nil else {
+    func shouldPulseStatusBarIcon(
+        for state: CoreState?,
+        installedApps: [InstalledApp] = [],
+        coreBackupActivity: CoreBackupActivity? = nil,
+        activeProgress: [Double] = []
+    ) -> Bool {
+        guard
+            aggregatedProgress(
+                for: state, installedApps: installedApps,
+                activeProgress: activeProgress) == nil
+        else {
             return false
         }
         if effectiveBackupActivity(for: state, backupActivity: coreBackupActivity) != nil {
@@ -324,20 +349,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func updateStatusBarIcon(state: CoreState?,
-                                     installedApps: [InstalledApp],
-                                     coreBackupActivity: CoreBackupActivity? = nil,
-                                     activeProgress: [Double]) {
-        let resolved = statusBarIcon(for: state, installedApps: installedApps,
-                                     activeProgress: activeProgress)
+    private func updateStatusBarIcon(
+        state: CoreState?,
+        installedApps: [InstalledApp],
+        coreBackupActivity: CoreBackupActivity? = nil,
+        activeProgress: [Double]
+    ) {
+        let resolved = statusBarIcon(
+            for: state, installedApps: installedApps,
+            activeProgress: activeProgress)
         if resolved != displayedStatusBarIcon || item.button?.image == nil {
             displayedStatusBarIcon = resolved
             item.button?.image = resolved.image
         }
-        updateStatusBarIconPulse(shouldPulseStatusBarIcon(for: state,
-                                                          installedApps: installedApps,
-                                                          coreBackupActivity: coreBackupActivity,
-                                                          activeProgress: activeProgress))
+        updateStatusBarIconPulse(
+            shouldPulseStatusBarIcon(
+                for: state,
+                installedApps: installedApps,
+                coreBackupActivity: coreBackupActivity,
+                activeProgress: activeProgress))
     }
 
     private func updateStatusBarIconPulse(_ pulsing: Bool) {
@@ -367,8 +397,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func effectiveBackupActivity(for state: CoreState?,
-                                         backupActivity: CoreBackupActivity?) -> CoreBackupActivity? {
+    private func effectiveBackupActivity(
+        for state: CoreState?,
+        backupActivity: CoreBackupActivity?
+    ) -> CoreBackupActivity? {
         switch state {
         case .stopped, .failed, nil:
             return nil
@@ -435,9 +467,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func indicator(for state: CoreState?, launchError: String? = nil,
-                   updateAvailable: Bool = false, restartRequired: Bool = false,
-                   backupActivity: CoreBackupActivity? = nil) -> CoreStatusIndicator {
+    func indicator(
+        for state: CoreState?, launchError: String? = nil,
+        updateAvailable: Bool = false, restartRequired: Bool = false,
+        backupActivity: CoreBackupActivity? = nil
+    ) -> CoreStatusIndicator {
         if launchError != nil {
             return .failed
         }
@@ -486,13 +520,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return indicator(for: app.state)
     }
 
-    func makeMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
-                  installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false,
-                  coreRestartRequired: Bool = false,
-                  coreBackupActivity: CoreBackupActivity? = nil,
-                  machaUpdateRelease: MachaReleaseInfo? = nil,
-                  isCheckingForMachaUpdate: Bool = false,
-                  isUpdatingMacha: Bool = false) -> NSMenu {
+    func makeMenu(
+        state: CoreState?, launchError: String?, logsAvailable: Bool,
+        installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false,
+        coreRestartRequired: Bool = false,
+        coreBackupActivity: CoreBackupActivity? = nil,
+        machaUpdateRelease: MachaReleaseInfo? = nil,
+        isCheckingForMachaUpdate: Bool = false,
+        isUpdatingMacha: Bool = false
+    ) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -516,14 +552,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(command("Check for Updates…", #selector(checkForMachaUpdates)))
         menu.addItem(.separator())
         menu.addItem(command("Quit", #selector(quit)))
-        updateMenu(menu, state: state, launchError: launchError,
-                   logsAvailable: logsAvailable, installedApps: installedApps,
-                   coreUpdateAvailable: coreUpdateAvailable,
-                   coreRestartRequired: coreRestartRequired,
-                   coreBackupActivity: coreBackupActivity,
-                   machaUpdateRelease: machaUpdateRelease,
-                   isCheckingForMachaUpdate: isCheckingForMachaUpdate,
-                   isUpdatingMacha: isUpdatingMacha)
+        updateMenu(
+            menu, state: state, launchError: launchError,
+            logsAvailable: logsAvailable, installedApps: installedApps,
+            coreUpdateAvailable: coreUpdateAvailable,
+            coreRestartRequired: coreRestartRequired,
+            coreBackupActivity: coreBackupActivity,
+            machaUpdateRelease: machaUpdateRelease,
+            isCheckingForMachaUpdate: isCheckingForMachaUpdate,
+            isUpdatingMacha: isUpdatingMacha)
         return menu
     }
 
@@ -544,17 +581,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    private func updateMenu(_ menu: NSMenu, state: CoreState?, launchError: String?, logsAvailable: Bool,
-                            installedApps: [InstalledApp], coreUpdateAvailable: Bool,
-                            coreRestartRequired: Bool,
-                            coreBackupActivity: CoreBackupActivity? = nil,
-                            machaUpdateRelease: MachaReleaseInfo? = nil,
-                            isCheckingForMachaUpdate: Bool = false,
-                            isUpdatingMacha: Bool = false) {
+    private func updateMenu(
+        _ menu: NSMenu, state: CoreState?, launchError: String?, logsAvailable: Bool,
+        installedApps: [InstalledApp], coreUpdateAvailable: Bool,
+        coreRestartRequired: Bool,
+        coreBackupActivity: CoreBackupActivity? = nil,
+        machaUpdateRelease: MachaReleaseInfo? = nil,
+        isCheckingForMachaUpdate: Bool = false,
+        isUpdatingMacha: Bool = false
+    ) {
         let open = menu.items[0]
         let coreAddress: String?
         if case .running(let addresses) = state, let address = addresses.first,
-           let url = URL(string: address), url.scheme == "http", url.host != nil {
+            let url = URL(string: address), url.scheme == "http", url.host != nil
+        {
             open.representedObject = address
             open.isEnabled = true
             coreAddress = address
@@ -569,10 +609,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let isBackupOrRestoreActive = backupActivity != nil
         let core = menu.items[2]
         core.badge = nil
-        core.image = indicator(for: state, launchError: launchError,
-                               updateAvailable: coreUpdateAvailable,
-                               restartRequired: coreRestartRequired,
-                               backupActivity: coreBackupActivity).image
+        core.image =
+            indicator(
+                for: state, launchError: launchError,
+                updateAvailable: coreUpdateAvailable,
+                restartRequired: coreRestartRequired,
+                backupActivity: coreBackupActivity
+            ).image
         let submenu = core.submenu!
 
         if let existingBackupIndex = submenu.items.firstIndex(where: { $0.tag == Self.backupStatusTag }) {
@@ -580,7 +623,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 submenu.items[existingBackupIndex].title = backupStatusTitle(for: backupActivity)
             } else {
                 if existingBackupIndex + 1 < submenu.items.count,
-                   submenu.items[existingBackupIndex + 1].isSeparatorItem {
+                    submenu.items[existingBackupIndex + 1].isSeparatorItem
+                {
                     submenu.removeItem(at: existingBackupIndex + 1)
                 }
                 submenu.removeItem(at: existingBackupIndex)
@@ -595,7 +639,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let existingRestartIndex = submenu.items.firstIndex(where: { $0.tag == Self.restartRequiredTag }) {
             if !showCoreRestartNotice {
                 if existingRestartIndex + 1 < submenu.items.count,
-                   submenu.items[existingRestartIndex + 1].isSeparatorItem {
+                    submenu.items[existingRestartIndex + 1].isSeparatorItem
+                {
                     submenu.removeItem(at: existingRestartIndex + 1)
                 }
                 submenu.removeItem(at: existingRestartIndex)
@@ -611,7 +656,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 submenu.items[existingUpdateIndex].isEnabled = coreRunning && !isBackupOrRestoreActive
             } else {
                 if existingUpdateIndex + 1 < submenu.items.count,
-                   submenu.items[existingUpdateIndex + 1].isSeparatorItem {
+                    submenu.items[existingUpdateIndex + 1].isSeparatorItem
+                {
                     submenu.removeItem(at: existingUpdateIndex + 1)
                 }
                 submenu.removeItem(at: existingUpdateIndex)
@@ -665,8 +711,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        updateAppItems(in: menu, installedApps: installedApps,
-                       coreAddress: coreAddress, coreRunning: coreRunning)
+        updateAppItems(
+            in: menu, installedApps: installedApps,
+            coreAddress: coreAddress, coreRunning: coreRunning)
         menu.items.first(where: { $0.action == #selector(showSupervisorLogs) })?.isEnabled = supervisorLogAvailable
         if let updateItem = menu.items.first(where: { $0.action == #selector(checkForMachaUpdates) }) {
             if isUpdatingMacha {
@@ -685,8 +732,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func updateAppItems(in menu: NSMenu, installedApps: [InstalledApp],
-                                coreAddress: String?, coreRunning: Bool) {
+    private func updateAppItems(
+        in menu: NSMenu, installedApps: [InstalledApp],
+        coreAddress: String?, coreRunning: Bool
+    ) {
         let sorted = installedApps.sorted { lhs, rhs in
             let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
             return order == .orderedSame ? lhs.slug < rhs.slug : order == .orderedAscending
@@ -719,8 +768,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func updateAppItem(_ item: NSMenuItem, app: InstalledApp,
-                               coreAddress: String?, coreRunning: Bool) {
+    private func updateAppItem(
+        _ item: NSMenuItem, app: InstalledApp,
+        coreAddress: String?, coreRunning: Bool
+    ) {
         item.title = app.name
         item.image = indicator(for: app).image
         item.toolTip = nil
@@ -735,7 +786,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let currentlyHasRestartNotice = submenu.items.contains(where: { $0.tag == Self.restartRequiredTag })
         if submenu.items.count != expectedCount
             || currentlyHasUpdate != hasUpdate
-            || currentlyHasRestartNotice != showRestartNotice {
+            || currentlyHasRestartNotice != showRestartNotice
+        {
             submenu.removeAllItems()
             if showRestartNotice {
                 submenu.addItem(makeRestartRequiredItem())
@@ -839,8 +891,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             fill.appendOval(in: bounds.insetBy(dx: 4, dy: 4))
                         } else {
                             fill.move(to: center)
-                            fill.appendArc(withCenter: center, radius: radius, startAngle: 90,
-                                           endAngle: 90 - 360 * clamped, clockwise: true)
+                            fill.appendArc(
+                                withCenter: center, radius: radius, startAngle: 90,
+                                endAngle: 90 - 360 * clamped, clockwise: true)
                             fill.close()
                         }
                         NSColor.black.setFill()
@@ -881,8 +934,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     fill.appendOval(in: bounds.insetBy(dx: 4.5, dy: 4.5))
                 } else {
                     fill.move(to: center)
-                    fill.appendArc(withCenter: center, radius: radius, startAngle: 90,
-                                   endAngle: 90 - 360 * clamped, clockwise: true)
+                    fill.appendArc(
+                        withCenter: center, radius: radius, startAngle: 90,
+                        endAngle: 90 - 360 * clamped, clockwise: true)
                     fill.close()
                 }
                 color.setFill()
@@ -1005,7 +1059,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func presentMachaUpdateAvailableAlert(currentVersion: String, release: MachaReleaseInfo) {
         let alert = NSAlert()
         alert.messageText = "A new version of macHA is available"
-        alert.informativeText = "macHA \(release.version) is available (you have \(currentVersion)). Core will stop briefly while macHA updates and relaunches."
+        alert.informativeText =
+            "macHA \(release.version) is available (you have \(currentVersion)). Core will stop briefly while macHA updates and relaunches."
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Install & Relaunch")
         let hasNotes = release.releaseNotesURL != nil
@@ -1132,8 +1187,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func resolvedDataDirectory() -> URL {
         if let dataDirectory { return dataDirectory }
-        if let support = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                      appropriateFor: nil, create: true) {
+        if let support = try? FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask,
+            appropriateFor: nil, create: true)
+        {
             return support.appendingPathComponent("macha")
         }
         return FileManager.default.homeDirectoryForCurrentUser
@@ -1151,7 +1208,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openAddress(_ sender: NSMenuItem) {
         guard let value = sender.representedObject as? String, let url = URL(string: value),
-              openURL(url) else {
+            openURL(url)
+        else {
             let alert = NSAlert()
             alert.messageText = "Could not open Home Assistant"
             alert.informativeText = "Check your default browser and try again."
@@ -1163,7 +1221,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openAppUI(_ sender: NSMenuItem) {
         guard let value = sender.representedObject as? String, let url = URL(string: value),
-              openURL(url) else {
+            openURL(url)
+        else {
             let alert = NSAlert()
             alert.messageText = "Could not open app UI"
             alert.informativeText = "Check your default browser and try again."
@@ -1195,7 +1254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func showAppLogs(_ sender: NSMenuItem) {
         guard let slug = sender.representedObject as? String,
-              appLogAvailable(for: slug), let url = logs?.appLogURL(for: slug) else {
+            appLogAvailable(for: slug), let url = logs?.appLogURL(for: slug)
+        else {
             reportConsoleError(ConsoleLogError(errorDescription: "The app log file is no longer available."))
             return
         }

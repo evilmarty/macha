@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorServicesEndpointTests: XCTestCase {
@@ -28,11 +29,13 @@ final class SupervisorServicesEndpointTests: XCTestCase {
         XCTAssertEqual(services[1]["providers"] as? [String], [])
 
         // GET before enabled returns 400
-        let notEnabled = await endpoint.response(to: .init(method: "GET", target: "/services/mqtt", range: nil, body: Data()))
+        let notEnabled = await endpoint.response(
+            to: .init(method: "GET", target: "/services/mqtt", range: nil, body: Data()))
         XCTAssertEqual(notEnabled.status, 400)
 
         // Unknown service returns 404
-        let unknown = await endpoint.response(to: .init(method: "GET", target: "/services/redis", range: nil, body: Data()))
+        let unknown = await endpoint.response(
+            to: .init(method: "GET", target: "/services/redis", range: nil, body: Data()))
         XCTAssertEqual(unknown.status, 404)
 
         // Direct POST (non-app) and non-provider app POST are rejected
@@ -40,22 +43,26 @@ final class SupervisorServicesEndpointTests: XCTestCase {
             "host": "core-mosquitto",
             "port": 1883,
             "username": "homeassistant",
-            "password": "secret"
+            "password": "secret",
         ])
-        let directPost = await endpoint.response(to: .init(method: "POST", target: "/services/mqtt", range: nil, body: mqttPayload))
+        let directPost = await endpoint.response(
+            to: .init(method: "POST", target: "/services/mqtt", range: nil, body: mqttPayload))
         XCTAssertEqual(directPost.status, 403)
-        let consumerPost = await endpoint.response(to: .init(method: "POST", target: "/services/mqtt", range: nil, body: mqttPayload),
-                                                   appSlug: "zigbee2mqtt")
+        let consumerPost = await endpoint.response(
+            to: .init(method: "POST", target: "/services/mqtt", range: nil, body: mqttPayload),
+            appSlug: "zigbee2mqtt")
         XCTAssertEqual(consumerPost.status, 403)
 
         // Provider POST succeeds with defaults for ssl and protocol
-        let providerPost = await endpoint.response(to: .init(method: "POST", target: "/services/mqtt", range: nil, body: mqttPayload),
-                                                   appSlug: "core_mosquitto")
+        let providerPost = await endpoint.response(
+            to: .init(method: "POST", target: "/services/mqtt", range: nil, body: mqttPayload),
+            appSlug: "core_mosquitto")
         XCTAssertEqual(providerPost.status, 200)
 
         // Consumer GET succeeds and includes addon + defaults
-        let getConsumer = await endpoint.response(to: .init(method: "GET", target: "/services/mqtt", range: nil, body: Data()),
-                                                  appSlug: "zigbee2mqtt")
+        let getConsumer = await endpoint.response(
+            to: .init(method: "GET", target: "/services/mqtt", range: nil, body: Data()),
+            appSlug: "zigbee2mqtt")
         XCTAssertEqual(getConsumer.status, 200)
         let mqttData = try decodeData(getConsumer)
         XCTAssertEqual(mqttData["addon"] as? String, "core_mosquitto")
@@ -67,13 +74,15 @@ final class SupervisorServicesEndpointTests: XCTestCase {
         XCTAssertEqual(mqttData["password"] as? String, "secret")
 
         // Unrelated app GET is rejected with 403
-        let getUnrelated = await endpoint.response(to: .init(method: "GET", target: "/services/mqtt", range: nil, body: Data()),
-                                                   appSlug: "other_app")
+        let getUnrelated = await endpoint.response(
+            to: .init(method: "GET", target: "/services/mqtt", range: nil, body: Data()),
+            appSlug: "other_app")
         XCTAssertEqual(getUnrelated.status, 403)
 
         // Persists across restart
         let reloaded = SupervisorServicesEndpoint(directory: dir, installedApps: { apps })
-        let reloadedGet = await reloaded.response(to: .init(method: "GET", target: "/services/mqtt", range: nil, body: Data()))
+        let reloadedGet = await reloaded.response(
+            to: .init(method: "GET", target: "/services/mqtt", range: nil, body: Data()))
         XCTAssertEqual(reloadedGet.status, 200)
         let reloadedData = try decodeData(reloadedGet)
         XCTAssertEqual(reloadedData["addon"] as? String, "core_mosquitto")
@@ -89,57 +98,72 @@ final class SupervisorServicesEndpointTests: XCTestCase {
 
         // Missing password rejected
         let invalidBody = try JSONSerialization.data(withJSONObject: ["host": "db", "port": 3306, "username": "ha"])
-        let invalidRes = await endpoint.response(to: .init(method: "POST", target: "/services/mysql", range: nil, body: invalidBody),
-                                                 appSlug: "core_mariadb")
+        let invalidRes = await endpoint.response(
+            to: .init(method: "POST", target: "/services/mysql", range: nil, body: invalidBody),
+            appSlug: "core_mariadb")
         XCTAssertEqual(invalidRes.status, 400)
 
         // Valid mysql config
         let validBody = try JSONSerialization.data(withJSONObject: [
-            "host": "core-mariadb", "port": 3306, "username": "ha", "password": "pw"
+            "host": "core-mariadb", "port": 3306, "username": "ha", "password": "pw",
         ])
-        let okRes = await endpoint.response(to: .init(method: "POST", target: "/services/mysql", range: nil, body: validBody),
-                                            appSlug: "core_mariadb")
+        let okRes = await endpoint.response(
+            to: .init(method: "POST", target: "/services/mysql", range: nil, body: validBody),
+            appSlug: "core_mariadb")
         XCTAssertEqual(okRes.status, 200)
 
         // Other provider cannot delete
-        let wrongDelete = await endpoint.response(to: .init(method: "DELETE", target: "/services/mysql", range: nil, body: Data()),
-                                                  appSlug: "alt_mysql")
+        let wrongDelete = await endpoint.response(
+            to: .init(method: "DELETE", target: "/services/mysql", range: nil, body: Data()),
+            appSlug: "alt_mysql")
         XCTAssertEqual(wrongDelete.status, 403)
 
         // Owning provider deletes
-        let ownerDelete = await endpoint.response(to: .init(method: "DELETE", target: "/services/mysql", range: nil, body: Data()),
-                                                  appSlug: "core_mariadb")
+        let ownerDelete = await endpoint.response(
+            to: .init(method: "DELETE", target: "/services/mysql", range: nil, body: Data()),
+            appSlug: "core_mariadb")
         XCTAssertEqual(ownerDelete.status, 200)
 
         // Now disabled again
-        let afterDelete = await endpoint.response(to: .init(method: "GET", target: "/services/mysql", range: nil, body: Data()))
+        let afterDelete = await endpoint.response(
+            to: .init(method: "GET", target: "/services/mysql", range: nil, body: Data()))
         XCTAssertEqual(afterDelete.status, 400)
     }
 
     func testAppDefinitionServicesParsing() throws {
-        let valid = try SupervisorAppDefinition(slug: "core_mosquitto", configuration: [
-            "arch": ["aarch64"],
-            "version": "1.0.0",
-            "image": "ghcr.io/home-assistant/mosquitto-{arch}",
-            "services": ["mqtt:provide", "mysql:want"]
-        ])
-        XCTAssertEqual(valid.services, [
-            .init(service: "mqtt", role: .provide),
-            .init(service: "mysql", role: .want)
-        ])
+        let valid = try SupervisorAppDefinition(
+            slug: "core_mosquitto",
+            configuration: [
+                "arch": ["aarch64"],
+                "version": "1.0.0",
+                "image": "ghcr.io/home-assistant/mosquitto-{arch}",
+                "services": ["mqtt:provide", "mysql:want"],
+            ])
+        XCTAssertEqual(
+            valid.services,
+            [
+                .init(service: "mqtt", role: .provide),
+                .init(service: "mysql", role: .want),
+            ])
 
-        XCTAssertThrowsError(try SupervisorAppDefinition(slug: "bad_service", configuration: [
-            "arch": ["aarch64"],
-            "version": "1.0.0",
-            "image": "ghcr.io/home-assistant/test-{arch}",
-            "services": ["mqtt:invalid_role"]
-        ]))
-        XCTAssertThrowsError(try SupervisorAppDefinition(slug: "dup_service", configuration: [
-            "arch": ["aarch64"],
-            "version": "1.0.0",
-            "image": "ghcr.io/home-assistant/test-{arch}",
-            "services": ["mqtt:need", "mqtt:want"]
-        ]))
+        XCTAssertThrowsError(
+            try SupervisorAppDefinition(
+                slug: "bad_service",
+                configuration: [
+                    "arch": ["aarch64"],
+                    "version": "1.0.0",
+                    "image": "ghcr.io/home-assistant/test-{arch}",
+                    "services": ["mqtt:invalid_role"],
+                ]))
+        XCTAssertThrowsError(
+            try SupervisorAppDefinition(
+                slug: "dup_service",
+                configuration: [
+                    "arch": ["aarch64"],
+                    "version": "1.0.0",
+                    "image": "ghcr.io/home-assistant/test-{arch}",
+                    "services": ["mqtt:need", "mqtt:want"],
+                ]))
     }
 
     func testGatewayEnforcesServicesAccess() async throws {
@@ -210,8 +234,10 @@ final class SupervisorServicesEndpointTests: XCTestCase {
     }
 
     private func makeTempDirectory() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("macha-services-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "macha-services-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         return url
     }
 

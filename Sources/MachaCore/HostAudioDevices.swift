@@ -45,10 +45,9 @@ public struct HostAudioDeviceInfo: Equatable, Hashable, Sendable {
         result.reserveCapacity(min(raw.utf8.count, 128))
         var previousUnderscore = false
         for byte in raw.utf8 {
-            let allowed = (48...57).contains(byte) ||
-                (65...90).contains(byte) ||
-                (97...122).contains(byte) ||
-                byte == 45 || byte == 46 || byte == 95
+            let allowed =
+                (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) || byte == 45
+                || byte == 46 || byte == 95
             if allowed {
                 result.append(Character(UnicodeScalar(byte)))
                 previousUnderscore = (byte == 95)
@@ -63,8 +62,7 @@ public struct HostAudioDeviceInfo: Equatable, Hashable, Sendable {
     }
 
     public static func isValidProfileName(_ value: String) -> Bool {
-        !value.isEmpty && value.utf8.count <= 256 &&
-            value.utf8.allSatisfy { (33...126).contains($0) }
+        !value.isEmpty && value.utf8.count <= 256 && value.utf8.allSatisfy { (33...126).contains($0) }
     }
 }
 
@@ -136,7 +134,8 @@ public enum HostAudioDevices {
 
         var dataSize: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(systemObject, &devicesAddress, 0, nil, &dataSize) == noErr,
-              dataSize > 0 else {
+            dataSize > 0
+        else {
             return .empty
         }
 
@@ -157,17 +156,19 @@ public enum HostAudioDevices {
             let hasOutput = hasStreams(deviceID: deviceID, scope: kAudioDevicePropertyScopeOutput)
             guard hasInput || hasOutput else { continue }
             guard let uid = stringProperty(deviceID: deviceID, selector: kAudioDevicePropertyDeviceUID),
-                  !uid.isEmpty else { continue }
+                !uid.isEmpty
+            else { continue }
             let name = stringProperty(deviceID: deviceID, selector: kAudioObjectPropertyName) ?? uid
-            discovered.append(HostAudioDeviceInfo(
-                deviceID: deviceID,
-                uid: uid,
-                name: name,
-                hasInput: hasInput,
-                hasOutput: hasOutput,
-                isDefaultInput: hasInput && deviceID == defaultInput,
-                isDefaultOutput: hasOutput && deviceID == defaultOutput
-            ))
+            discovered.append(
+                HostAudioDeviceInfo(
+                    deviceID: deviceID,
+                    uid: uid,
+                    name: name,
+                    hasInput: hasInput,
+                    hasOutput: hasOutput,
+                    isDefaultInput: hasInput && deviceID == defaultInput,
+                    isDefaultOutput: hasOutput && deviceID == defaultOutput
+                ))
         }
 
         return HostAudioDeviceSnapshot(devices: discovered)
@@ -210,7 +211,8 @@ public enum HostAudioDevices {
         var unmanaged: Unmanaged<CFString>?
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &unmanaged) == noErr,
-              let value = unmanaged?.takeRetainedValue() else {
+            let value = unmanaged?.takeRetainedValue()
+        else {
             return nil
         }
         return value as String

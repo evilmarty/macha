@@ -77,7 +77,8 @@ public struct HostSerialDeviceInfo: Equatable, Hashable, Sendable {
 
     public var byID: String? {
         guard let serialID = usbSerialIdentifier,
-              let interfaceHex = interfaceNumberHex else {
+            let interfaceHex = interfaceNumberHex
+        else {
             return nil
         }
         return "/dev/serial/by-id/usb-\(serialID)-if\(interfaceHex)"
@@ -87,7 +88,8 @@ public struct HostSerialDeviceInfo: Equatable, Hashable, Sendable {
         guard isUSB else { return nil }
         if let product = productName {
             if let vendor = vendorName,
-               !product.lowercased().hasPrefix(vendor.lowercased()) {
+                !product.lowercased().hasPrefix(vendor.lowercased())
+            {
                 return "\(vendor) \(product)"
             }
             return product
@@ -143,7 +145,8 @@ public struct HostSerialDeviceInfo: Equatable, Hashable, Sendable {
 
     private static func cleanedMetadata(_ value: String?) -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty else {
+            !trimmed.isEmpty
+        else {
             return nil
         }
         return trimmed
@@ -154,12 +157,13 @@ public struct HostSerialDeviceInfo: Equatable, Hashable, Sendable {
         var lastWasUnderscore = false
         for scalar in raw.unicodeScalars {
             let v = scalar.value
-            let isAllowed = (48...57).contains(v)
+            let isAllowed =
+                (48...57).contains(v)
                 || (65...90).contains(v)
                 || (97...122).contains(v)
-                || v == 45 // -
-                || v == 46 // .
-                || v == 43 // +
+                || v == 45  // -
+                || v == 46  // .
+                || v == 43  // +
             if isAllowed {
                 result.unicodeScalars.append(scalar)
                 lastWasUnderscore = false
@@ -214,21 +218,23 @@ enum HostUSBSerialDevices {
             defer { IOObjectRelease(service) }
 
             guard let calloutPath = stringProperty(kIOCalloutDeviceKey, on: service),
-                  SerialPortConfiguration.isValidDevicePath(calloutPath) else {
+                SerialPortConfiguration.isValidDevicePath(calloutPath)
+            else {
                 continue
             }
 
             let usb = resolveUSBMetadata(startingAt: service)
-            results.append(HostSerialDeviceInfo(
-                devicePath: calloutPath,
-                vendorID: usb.vendorID,
-                productID: usb.productID,
-                vendorName: usb.vendorName,
-                productName: usb.productName,
-                serialNumber: usb.serialNumber,
-                interfaceNumber: usb.interfaceNumber,
-                locationID: usb.locationID
-            ))
+            results.append(
+                HostSerialDeviceInfo(
+                    devicePath: calloutPath,
+                    vendorID: usb.vendorID,
+                    productID: usb.productID,
+                    vendorName: usb.vendorName,
+                    productName: usb.productName,
+                    serialNumber: usb.serialNumber,
+                    interfaceNumber: usb.interfaceNumber,
+                    locationID: usb.locationID
+                ))
         }
         return results
     }
@@ -251,35 +257,42 @@ enum HostUSBSerialDevices {
 
         for _ in 0..<16 {
             if metadata.interfaceNumber == nil,
-               let iface = integerProperty("bInterfaceNumber", on: current),
-               let value = UInt8(exactly: iface) {
+                let iface = integerProperty("bInterfaceNumber", on: current),
+                let value = UInt8(exactly: iface)
+            {
                 metadata.interfaceNumber = value
             }
             if metadata.vendorID == nil,
-               let vid = integerProperty(kUSBVendorID, on: current),
-               let value = UInt16(exactly: vid) {
+                let vid = integerProperty(kUSBVendorID, on: current),
+                let value = UInt16(exactly: vid)
+            {
                 metadata.vendorID = value
             }
             if metadata.productID == nil,
-               let pid = integerProperty(kUSBProductID, on: current),
-               let value = UInt16(exactly: pid) {
+                let pid = integerProperty(kUSBProductID, on: current),
+                let value = UInt16(exactly: pid)
+            {
                 metadata.productID = value
             }
             if metadata.vendorName == nil {
-                metadata.vendorName = stringProperty("USB Vendor Name", on: current)
+                metadata.vendorName =
+                    stringProperty("USB Vendor Name", on: current)
                     ?? stringProperty(kUSBVendorString, on: current)
             }
             if metadata.productName == nil {
-                metadata.productName = stringProperty("USB Product Name", on: current)
+                metadata.productName =
+                    stringProperty("USB Product Name", on: current)
                     ?? stringProperty(kUSBProductString, on: current)
             }
             if metadata.serialNumber == nil {
-                metadata.serialNumber = stringProperty("USB Serial Number", on: current)
+                metadata.serialNumber =
+                    stringProperty("USB Serial Number", on: current)
                     ?? stringProperty(kUSBSerialNumberString, on: current)
             }
             if metadata.locationID == nil,
-               let loc = integerProperty("locationID", on: current),
-               let value = UInt32(exactly: loc) {
+                let loc = integerProperty("locationID", on: current),
+                let value = UInt32(exactly: loc)
+            {
                 metadata.locationID = value
             }
 
@@ -299,18 +312,22 @@ enum HostUSBSerialDevices {
     }
 
     private static func stringProperty(_ key: String, on entry: io_registry_entry_t) -> String? {
-        guard let value = IORegistryEntryCreateCFProperty(
-            entry, key as CFString, kCFAllocatorDefault, 0
-        )?.takeRetainedValue() else {
+        guard
+            let value = IORegistryEntryCreateCFProperty(
+                entry, key as CFString, kCFAllocatorDefault, 0
+            )?.takeRetainedValue()
+        else {
             return nil
         }
         return value as? String
     }
 
     private static func integerProperty(_ key: String, on entry: io_registry_entry_t) -> Int64? {
-        guard let value = IORegistryEntryCreateCFProperty(
-            entry, key as CFString, kCFAllocatorDefault, 0
-        )?.takeRetainedValue() else {
+        guard
+            let value = IORegistryEntryCreateCFProperty(
+                entry, key as CFString, kCFAllocatorDefault, 0
+            )?.takeRetainedValue()
+        else {
             return nil
         }
         if let number = value as? NSNumber {
@@ -353,28 +370,30 @@ public final class HostUSBSerialMonitor: @unchecked Sendable {
         }
 
         guard let addedMatching = IOServiceMatching(kIOSerialBSDServiceValue),
-              IOServiceAddMatchingNotification(
-                  port,
-                  kIOFirstMatchNotification,
-                  addedMatching,
-                  callback,
-                  refCon,
-                  &addedIterator
-              ) == KERN_SUCCESS else {
+            IOServiceAddMatchingNotification(
+                port,
+                kIOFirstMatchNotification,
+                addedMatching,
+                callback,
+                refCon,
+                &addedIterator
+            ) == KERN_SUCCESS
+        else {
             IONotificationPortDestroy(port)
             self.notificationPort = nil
             return nil
         }
 
         guard let removedMatching = IOServiceMatching(kIOSerialBSDServiceValue),
-              IOServiceAddMatchingNotification(
-                  port,
-                  kIOTerminatedNotification,
-                  removedMatching,
-                  callback,
-                  refCon,
-                  &removedIterator
-              ) == KERN_SUCCESS else {
+            IOServiceAddMatchingNotification(
+                port,
+                kIOTerminatedNotification,
+                removedMatching,
+                callback,
+                refCon,
+                &removedIterator
+            ) == KERN_SUCCESS
+        else {
             IOObjectRelease(addedIterator)
             addedIterator = 0
             IONotificationPortDestroy(port)

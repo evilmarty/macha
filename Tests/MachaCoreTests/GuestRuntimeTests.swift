@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 private actor GuestRuntimeTestGuest: GuestRuntimeGuest {
@@ -89,69 +90,82 @@ final class GuestRuntimeTests: XCTestCase {
     }
 
     func testRejectsUnsafeMountAndInitialFilePaths() {
-        XCTAssertThrowsError(try specification(
-            mounts: [.share(source: "/tmp/share", destination: "/share/../config")]
-        ).validate()) { error in
+        XCTAssertThrowsError(
+            try specification(
+                mounts: [.share(source: "/tmp/share", destination: "/share/../config")]
+            ).validate()
+        ) { error in
             XCTAssertEqual(error as? GuestSpecificationError, .invalidMount("/share/../config"))
         }
     }
 
     func testValidatesSerialPortSpecifications() {
-        XCTAssertNoThrow(try specification(
-            serialPorts: [
-                GuestSerialPortSpecification(
-                    devicePath: "/dev/cu.usbserial-1410",
-                    baudRate: 115_200,
-                    guestAliases: ["/dev/serial/by-id/usb-Nabu_Casa_SkyConnect-if00"]
-                )
-            ]
-        ).validate())
+        XCTAssertNoThrow(
+            try specification(
+                serialPorts: [
+                    GuestSerialPortSpecification(
+                        devicePath: "/dev/cu.usbserial-1410",
+                        baudRate: 115_200,
+                        guestAliases: ["/dev/serial/by-id/usb-Nabu_Casa_SkyConnect-if00"]
+                    )
+                ]
+            ).validate())
 
-        XCTAssertThrowsError(try specification(
-            serialPorts: [
-                GuestSerialPortSpecification(devicePath: "/dev/ttyS0", baudRate: 115_200)
-            ]
-        ).validate()) { error in
+        XCTAssertThrowsError(
+            try specification(
+                serialPorts: [
+                    GuestSerialPortSpecification(devicePath: "/dev/ttyS0", baudRate: 115_200)
+                ]
+            ).validate()
+        ) { error in
             XCTAssertEqual(error as? GuestSpecificationError, .invalidSerialPort("/dev/ttyS0"))
         }
 
-        XCTAssertThrowsError(try specification(
-            serialPorts: [
-                GuestSerialPortSpecification(devicePath: "/dev/cu.usbserial-1410", baudRate: 100)
-            ]
-        ).validate()) { error in
+        XCTAssertThrowsError(
+            try specification(
+                serialPorts: [
+                    GuestSerialPortSpecification(devicePath: "/dev/cu.usbserial-1410", baudRate: 100)
+                ]
+            ).validate()
+        ) { error in
             XCTAssertEqual(error as? GuestSpecificationError, .invalidSerialPort("/dev/cu.usbserial-1410"))
         }
 
-        XCTAssertThrowsError(try specification(
-            serialPorts: [
-                GuestSerialPortSpecification(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200),
-                GuestSerialPortSpecification(devicePath: "/dev/cu.usbserial-1410", baudRate: 57_600)
-            ]
-        ).validate()) { error in
+        XCTAssertThrowsError(
+            try specification(
+                serialPorts: [
+                    GuestSerialPortSpecification(devicePath: "/dev/cu.usbserial-1410", baudRate: 115_200),
+                    GuestSerialPortSpecification(devicePath: "/dev/cu.usbserial-1410", baudRate: 57_600),
+                ]
+            ).validate()
+        ) { error in
             XCTAssertEqual(error as? GuestSpecificationError, .invalidSerialPort("/dev/cu.usbserial-1410"))
         }
 
-        XCTAssertThrowsError(try specification(
-            serialPorts: [
-                GuestSerialPortSpecification(
-                    devicePath: "/dev/cu.usbserial-1410",
-                    baudRate: 115_200,
-                    guestAliases: ["/dev/cu.usbserial-1410"]
-                )
-            ]
-        ).validate()) { error in
+        XCTAssertThrowsError(
+            try specification(
+                serialPorts: [
+                    GuestSerialPortSpecification(
+                        devicePath: "/dev/cu.usbserial-1410",
+                        baudRate: 115_200,
+                        guestAliases: ["/dev/cu.usbserial-1410"]
+                    )
+                ]
+            ).validate()
+        ) { error in
             XCTAssertEqual(error as? GuestSpecificationError, .invalidSerialPort("/dev/cu.usbserial-1410"))
         }
     }
 
     func testRejectsOverlappingMountDestinations() {
-        XCTAssertThrowsError(try specification(
-            mounts: [
-                .share(source: "/tmp/share", destination: "/data"),
-                .block(source: "/tmp/data.ext4", destination: "/data/private", format: "ext4")
-            ]
-        ).validate()) { error in
+        XCTAssertThrowsError(
+            try specification(
+                mounts: [
+                    .share(source: "/tmp/share", destination: "/data"),
+                    .block(source: "/tmp/data.ext4", destination: "/data/private", format: "ext4"),
+                ]
+            ).validate()
+        ) { error in
             XCTAssertEqual(error as? GuestSpecificationError, .invalidMount("/data"))
         }
     }
@@ -160,7 +174,7 @@ final class GuestRuntimeTests: XCTestCase {
         let validNested = specification(
             mounts: [
                 .share(source: "/tmp/media", destination: "/media"),
-                .share(source: "/Volumes/EXTERNAL", destination: "/media/EXTERNAL", readOnly: true)
+                .share(source: "/Volumes/EXTERNAL", destination: "/media/EXTERNAL", readOnly: true),
             ]
         )
         XCTAssertNoThrow(try validNested.validate())
@@ -168,7 +182,7 @@ final class GuestRuntimeTests: XCTestCase {
         let reversedOrder = specification(
             mounts: [
                 .share(source: "/Volumes/EXTERNAL", destination: "/media/EXTERNAL"),
-                .share(source: "/tmp/media", destination: "/media")
+                .share(source: "/tmp/media", destination: "/media"),
             ]
         )
         XCTAssertThrowsError(try reversedOrder.validate()) { error in
@@ -178,7 +192,7 @@ final class GuestRuntimeTests: XCTestCase {
         let duplicateShare = specification(
             mounts: [
                 .share(source: "/tmp/media", destination: "/media"),
-                .share(source: "/tmp/other", destination: "/media")
+                .share(source: "/tmp/other", destination: "/media"),
             ]
         )
         XCTAssertThrowsError(try duplicateShare.validate()) { error in
@@ -229,7 +243,7 @@ final class GuestRuntimeTests: XCTestCase {
         for guest in [
             GuestRuntimeTestGuest(failCreate: true),
             GuestRuntimeTestGuest(failStart: true),
-            GuestRuntimeTestGuest(failStop: true)
+            GuestRuntimeTestGuest(failStop: true),
         ] {
             do {
                 try await guest.create()

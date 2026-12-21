@@ -6,15 +6,17 @@ struct SupervisorBackupUploadEndpoint: Sendable {
     func response(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
         guard let upload = request.upload, request.body.isEmpty, request.range == nil,
-              let url = URLComponents(string: request.target), url.path == "/backups/new/upload",
-              url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target), url.path == "/backups/new/upload",
+            url.scheme == nil, url.host == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid upload request")
         }
         let items = url.queryItems ?? []
         let locationItems = items.filter { $0.name == "location" }
         let filenames = items.filter { $0.name == "filename" }
         guard items.count == locationItems.count + filenames.count,
-              filenames.count <= 1 else {
+            filenames.count <= 1
+        else {
             return .error(400, "Unsupported upload options")
         }
         var locations: [SupervisorBackupLocation] = []
@@ -39,12 +41,13 @@ struct SupervisorBackupUploadEndpoint: Sendable {
         do {
             let slug = try await importBackup(upload, locations, filename)
             guard slug.utf8.count == 8,
-                  slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+            else {
                 UnifiedLogging.supervisor.error("invalid imported Supervisor backup identifier")
                 return .error(500, "Unable to import backup")
             }
             let body = try JSONSerialization.data(withJSONObject: [
-                "result": "ok", "data": ["slug": slug]
+                "result": "ok", "data": ["slug": slug],
             ])
             return SupervisorHTTPResponse(status: 200, contentType: "application/json", body: body)
         } catch SupervisorJobError.busy {

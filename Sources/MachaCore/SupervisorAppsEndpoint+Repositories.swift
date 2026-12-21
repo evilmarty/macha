@@ -94,8 +94,9 @@ extension SupervisorAppsEndpoint {
         let notifyPanel = self.notifyPanel
         for record in installed where record.autoUpdate {
             guard let app = appsBySlug[record.slug],
-                  let latest = app.config["version"] as? String,
-                  latest != record.version else { continue }
+                let latest = app.config["version"] as? String,
+                latest != record.version
+            else { continue }
             do {
                 let definition = try SupervisorAppDefinition(slug: app.slug, configuration: app.config)
                 let (_, task) = try await appJobs.start(.appUpdate, slug: record.slug) {
@@ -167,30 +168,37 @@ extension SupervisorAppsEndpoint {
             do {
                 configFiles = try Self.appConfigurationFiles(in: root)
             } catch {
-                UnifiedLogging.supervisor.warning("skipping app repository \(repository.slug, privacy: .public) due to error: \(error.localizedDescription, privacy: .public)")
+                UnifiedLogging.supervisor.warning(
+                    "skipping app repository \(repository.slug, privacy: .public) due to error: \(error.localizedDescription, privacy: .public)"
+                )
                 continue
             }
             for configFile in configFiles {
                 do {
                     guard let config = try Self.readMapping(configFile),
-                          let appName = config["slug"] as? String,
-                          Self.validSlug(appName) else {
-                        UnifiedLogging.supervisor.warning("skipping invalid app configuration at \(configFile.path, privacy: .public)")
+                        let appName = config["slug"] as? String,
+                        Self.validSlug(appName)
+                    else {
+                        UnifiedLogging.supervisor.warning(
+                            "skipping invalid app configuration at \(configFile.path, privacy: .public)")
                         continue
                     }
 
                     let slug = "\(repository.slug)_\(appName)"
-                    result.append(App(slug: slug, repository: repository.slug, config: config,
-                                      root: configFile.deletingLastPathComponent()))
+                    result.append(
+                        App(
+                            slug: slug, repository: repository.slug, config: config,
+                            root: configFile.deletingLastPathComponent()))
                 } catch {
-                    UnifiedLogging.supervisor.warning("skipping unreadable app configuration at \(configFile.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    UnifiedLogging.supervisor.warning(
+                        "skipping unreadable app configuration at \(configFile.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                    )
                     continue
                 }
             }
         }
         return result.sorted { $0.slug < $1.slug }
     }
-
 
     private func save(_ repositories: [Repository]) throws {
         let data = try PropertyListEncoder().encode(RepositoryState(version: 1, repositories: repositories))
@@ -211,10 +219,13 @@ extension SupervisorAppsEndpoint {
             if !FileManager.default.fileExists(atPath: path.appendingPathComponent(".git").path) {
                 do {
                     try await clone(Self.parseRepositorySource(repository.source), to: path)
-                    current[index] = try Self.readRepository(directory: path, slug: repository.slug, source: repository.source)
+                    current[index] = try Self.readRepository(
+                        directory: path, slug: repository.slug, source: repository.source)
                     changed = true
                 } catch {
-                    UnifiedLogging.supervisor.error("unable to initialize app repository \(repository.slug, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    UnifiedLogging.supervisor.error(
+                        "unable to initialize app repository \(repository.slug, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                    )
                 }
             }
         }
@@ -263,11 +274,12 @@ extension SupervisorAppsEndpoint {
         let rawURL = String(parts[0])
         let branch = parts.count == 2 ? String(parts[1]) : nil
         guard !rawURL.isEmpty, branch?.isEmpty != true,
-              let components = URLComponents(string: rawURL),
-              ["https", "ssh"].contains(components.scheme?.lowercased() ?? ""),
-              let host = components.host, !host.isEmpty,
-              components.user == nil || components.scheme?.lowercased() == "ssh",
-              components.password == nil, components.query == nil, components.fragment == nil else {
+            let components = URLComponents(string: rawURL),
+            ["https", "ssh"].contains(components.scheme?.lowercased() ?? ""),
+            let host = components.host, !host.isEmpty,
+            components.user == nil || components.scheme?.lowercased() == "ssh",
+            components.password == nil, components.query == nil, components.fragment == nil
+        else {
             throw SupervisorAppsError.invalidRepository
         }
         return (rawURL, branch)
@@ -289,19 +301,23 @@ extension SupervisorAppsEndpoint {
             throw SupervisorAppsError.invalidRepositoryData
         }
         guard let metadata = try readMapping(metadataURL),
-              let name = metadata["name"] as? String, !name.isEmpty else {
+            let name = metadata["name"] as? String, !name.isEmpty
+        else {
             throw SupervisorAppsError.invalidRepositoryData
         }
-        return Repository(slug: slug, name: name, source: source,
-                          url: metadata["url"] as? String ?? source,
-                          maintainer: metadata["maintainer"] as? String ?? "")
+        return Repository(
+            slug: slug, name: name, source: source,
+            url: metadata["url"] as? String ?? source,
+            maintainer: metadata["maintainer"] as? String ?? "")
     }
 
     private static func appConfigurationFiles(in repository: URL) throws -> [URL] {
-        guard let enumerator = FileManager.default.enumerator(
-            at: repository, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-            options: [.skipsHiddenFiles]
-        ) else { throw SupervisorAppsError.invalidRepositoryData }
+        guard
+            let enumerator = FileManager.default.enumerator(
+                at: repository, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                options: [.skipsHiddenFiles]
+            )
+        else { throw SupervisorAppsError.invalidRepositoryData }
         var result: [URL] = []
         for case let file as URL in enumerator {
             let name = file.lastPathComponent
@@ -323,7 +339,8 @@ extension SupervisorAppsEndpoint {
 
     static func readMapping(_ url: URL) throws -> [String: Any]? {
         guard let data = try? readFile(url, limit: 1_048_576),
-              let text = String(data: data, encoding: .utf8) else {
+            let text = String(data: data, encoding: .utf8)
+        else {
             throw SupervisorAppsError.invalidRepositoryData
         }
         let value: Any

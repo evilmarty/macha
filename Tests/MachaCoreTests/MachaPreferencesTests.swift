@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class MachaPreferencesTests: XCTestCase {
@@ -56,8 +57,9 @@ final class MachaPreferencesTests: XCTestCase {
         let preferences = try MachaPreferences(defaults: defaults)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runtime = try MachaRuntime(directory: directory, supervisedActivation: false, hostPortOverride: nil,
-                                       preferences: preferences)
+        let runtime = try MachaRuntime(
+            directory: directory, supervisedActivation: false, hostPortOverride: nil,
+            preferences: preferences)
         try runtime.logs.write(Data("123456789".utf8))
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("logs/core.1.log").path))
     }
@@ -115,7 +117,7 @@ final class MachaPreferencesTests: XCTestCase {
             "not-a-dictionary",
             ["unknown_folder": "/tmp/foo"],
             ["media": "relative/path"],
-            ["media": 123]
+            ["media": 123],
         ]
         for value in invalidValues {
             defaults.set(value, forKey: MachaPreferences.sharedFolderOriginsKey)
@@ -126,13 +128,15 @@ final class MachaPreferencesTests: XCTestCase {
 
     func testSharedFolderOriginValidation() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
 
         let standardDir = root.appendingPathComponent("media", isDirectory: true)
-        try FileManager.default.createDirectory(at: standardDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createDirectory(
+            at: standardDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o755])
         XCTAssertEqual(
             try MachaPreferences.validateSharedFolderOrigin(standardDir, for: .media).path,
             standardDir.standardizedFileURL.path
@@ -145,16 +149,18 @@ final class MachaPreferencesTests: XCTestCase {
         }
 
         let privateSSL = root.appendingPathComponent("ssl", isDirectory: true)
-        try FileManager.default.createDirectory(at: privateSSL, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: privateSSL, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         XCTAssertEqual(
             try MachaPreferences.validateSharedFolderOrigin(privateSSL, for: .ssl).path,
             privateSSL.standardizedFileURL.path
         )
 
         let writableDir = root.appendingPathComponent("writable", isDirectory: true)
-        try FileManager.default.createDirectory(at: writableDir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o775])
+        try FileManager.default.createDirectory(
+            at: writableDir, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o775])
         XCTAssertEqual(chmod(writableDir.path, 0o775), 0)
         XCTAssertThrowsError(try MachaPreferences.validateSharedFolderOrigin(writableDir, for: .share)) { error in
             XCTAssertEqual(

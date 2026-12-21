@@ -34,8 +34,9 @@ private final class AccessGate: @unchecked Sendable {
     func update(_ state: NWConnection.State) {
         switch state {
         case .ready, .failed:
-            finish(connection.currentPath?.unsatisfiedReason == .localNetworkDenied
-                   ? .failure(CoreHTTPPortError.localNetworkDenied) : .success(()))
+            finish(
+                connection.currentPath?.unsatisfiedReason == .localNetworkDenied
+                    ? .failure(CoreHTTPPortError.localNetworkDenied) : .success(()))
         case .waiting:
             if connection.currentPath?.unsatisfiedReason == .localNetworkDenied {
                 finish(.failure(CoreHTTPPortError.localNetworkDenied))
@@ -61,13 +62,24 @@ private final class AccessGate: @unchecked Sendable {
 enum CoreHTTPPorts {
     private struct Store: Decodable {
         struct Settings: Decodable {
-            let server_port: Int?
+            let serverPort: Int?
             let error: String?
+
+            enum CodingKeys: String, CodingKey {
+                case serverPort = "server_port"
+                case error
+            }
         }
         struct Contents: Decodable {
-            let server_port: Int?
+            let serverPort: Int?
             let stable: Settings?
             let pending: Settings?
+
+            enum CodingKeys: String, CodingKey {
+                case serverPort = "server_port"
+                case stable
+                case pending
+            }
         }
         let version: Int
         let data: Contents
@@ -83,11 +95,12 @@ enum CoreHTTPPorts {
         let configured: [Int?]
         switch store.version {
         case 1:
-            configured = [store.data.server_port]
+            configured = [store.data.serverPort]
         case 2, 3:
             guard let stable = store.data.stable else { throw CoreHTTPPortError.invalidConfiguration }
-            configured = [stable.server_port]
-                + (store.data.pending.flatMap { $0.error == nil ? [$0.server_port] : nil } ?? [])
+            configured =
+                [stable.serverPort]
+                + (store.data.pending.flatMap { $0.error == nil ? [$0.serverPort] : nil } ?? [])
         default:
             throw CoreHTTPPortError.unsupportedVersion(store.version)
         }
@@ -121,8 +134,9 @@ enum CoreHTTPPorts {
     }
 
     static func checkLocalAccess(to guest: String, port: UInt16) async throws {
-        let connection = NWConnection(host: NWEndpoint.Host(guest),
-                                      port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        let connection = NWConnection(
+            host: NWEndpoint.Host(guest),
+            port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let gate = AccessGate(continuation, connection: connection)
             connection.stateUpdateHandler = { state in gate.update(state) }

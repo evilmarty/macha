@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
@@ -17,7 +18,10 @@ final class SupervisorBackupHooksTests: XCTestCase {
         let events = Events()
         let result = try await SupervisorBackupHooks.perform(
             start: { await events.append("start") },
-            archive: { await events.append("archive"); return "archived" },
+            archive: {
+                await events.append("archive")
+                return "archived"
+            },
             end: { await events.append("end") }
         )
         let recorded = await events.values
@@ -29,7 +33,10 @@ final class SupervisorBackupHooksTests: XCTestCase {
         let events = Events()
         do {
             _ = try await SupervisorBackupHooks.perform(
-                start: { await events.append("start"); throw Failure.start },
+                start: {
+                    await events.append("start")
+                    throw Failure.start
+                },
                 archive: { await events.append("archive") },
                 end: { await events.append("end") }
             )
@@ -44,11 +51,12 @@ final class SupervisorBackupHooksTests: XCTestCase {
 
     func testBothOperationAndCleanupFailuresAreRetained() async throws {
         do {
-            _ = try await SupervisorBackupHooks.perform(
-                start: {},
-                archive: { throw Failure.archive },
-                end: { throw Failure.end }
-            ) as Void
+            _ =
+                try await SupervisorBackupHooks.perform(
+                    start: {},
+                    archive: { throw Failure.archive },
+                    end: { throw Failure.end }
+                ) as Void
             XCTFail("Failed cleanup was accepted")
         } catch let failure as SupervisorBackupHookFailure {
             XCTAssertEqual(failure.operationError as? Failure, .archive)
@@ -59,11 +67,12 @@ final class SupervisorBackupHooksTests: XCTestCase {
     func testFailedArchiveAttemptsCleanupAndPreservesFailure() async throws {
         let events = Events()
         do {
-            _ = try await SupervisorBackupHooks.perform(
-                start: {},
-                archive: { throw Failure.archive },
-                end: { await events.append("end") }
-            ) as Void
+            _ =
+                try await SupervisorBackupHooks.perform(
+                    start: {},
+                    archive: { throw Failure.archive },
+                    end: { await events.append("end") }
+                ) as Void
             XCTFail("Failed archive was accepted")
         } catch Failure.archive {}
         let recorded = await events.values

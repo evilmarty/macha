@@ -73,7 +73,8 @@ public final class Supervisor {
             }
             if oldValue != state {
                 if case .downloading(let oldDetail, _) = oldValue,
-                   case .downloading(let detail, _) = state, oldDetail == detail {
+                    case .downloading(let detail, _) = state, oldDetail == detail
+                {
                     // Progress within a download is not a new lifecycle event.
                 } else {
                     recordState()
@@ -167,7 +168,8 @@ public final class Supervisor {
         do {
             try log?.record(message)
         } catch {
-            UnifiedLogging.supervisor.error("unable to write Supervisor log: \(error.localizedDescription, privacy: .public)")
+            UnifiedLogging.supervisor.error(
+                "unable to write Supervisor log: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -280,12 +282,12 @@ public final class Supervisor {
                 activeProgress = []
                 state = .stopped
             } catch {
-                if quitting { operationFailure = error }
-                else if error is SupervisorLifecycleError {
+                if quitting {
+                    operationFailure = error
+                } else if error is SupervisorLifecycleError {
                     if case .stopping = state { state = previous }
                     onActionError?(error.localizedDescription)
-                }
-                else {
+                } else {
                     activeProgress = []
                     state = .failed(error.localizedDescription)
                 }
@@ -305,12 +307,14 @@ public final class Supervisor {
                 state = .starting("Preparing Core")
                 await performStart()
             } catch {
-                if quitting, !(error is CancellationError) { operationFailure = error }
-                else if !quitting, error is SupervisorLifecycleError {
+                if quitting, !(error is CancellationError) {
+                    operationFailure = error
+                } else if !quitting, error is SupervisorLifecycleError {
                     if case .stopping = state { state = previous }
                     onActionError?(error.localizedDescription)
+                } else if !quitting {
+                    state = .failed(error.localizedDescription)
                 }
-                else if !quitting { state = .failed(error.localizedDescription) }
             }
             operation = nil
         }
@@ -337,9 +341,11 @@ public final class Supervisor {
         } catch {
             quitting = false
             if error is SupervisorLifecycleError,
-               let running = if case .running = previousState { previousState }
-                   else if case .stopping = previousState { lastRunningState }
-                   else { nil } {
+                let running =
+                    if case .running = previousState { previousState } else if case .stopping = previousState {
+                        lastRunningState
+                    } else { nil }
+            {
                 generation = previousGeneration
                 state = running
             } else {
@@ -354,8 +360,10 @@ public final class Supervisor {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let gate = ShutdownGate(continuation)
             Task {
-                do { try await task.value; gate.finish(.success(())) }
-                catch { gate.finish(.failure(error)) }
+                do {
+                    try await task.value
+                    gate.finish(.success(()))
+                } catch { gate.finish(.failure(error)) }
             }
             Task {
                 try? await Task.sleep(until: deadline, clock: .continuous)

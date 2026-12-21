@@ -1,10 +1,13 @@
 import Darwin
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class BackupMetadataReaderTests: XCTestCase {
-    private let metadata = Data(#"{"version":2,"type":"partial","slug":"abcd1234","name":"Fixture","date":"2026-01-02T03:04:05+00:00","compressed":true,"protected":true,"homeassistant":{"version":"2026.12.2"},"extra":{"a":1}}"#.utf8)
+    private let metadata = Data(
+        #"{"version":2,"type":"partial","slug":"abcd1234","name":"Fixture","date":"2026-01-02T03:04:05+00:00","compressed":true,"protected":true,"homeassistant":{"version":"2026.12.2"},"extra":{"a":1}}"#
+            .utf8)
 
     private func archive(_ entries: [(String, Data)], typeflags: [Int: UInt8] = [:]) -> Data {
         var result = Data()
@@ -35,8 +38,9 @@ final class BackupMetadataReaderTests: XCTestCase {
 
     private func inspect(_ data: Data) throws -> Data {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("archive.tar")
         try data.write(to: url)
@@ -53,27 +57,39 @@ final class BackupMetadataReaderTests: XCTestCase {
         XCTAssertEqual(decoded.folders, [])
         let uncompressed = String(decoding: metadata, as: UTF8.self)
             .replacingOccurrences(of: #""compressed":true"#, with: #""compressed":false"#)
-        XCTAssertNoThrow(try inspect(archive([("backup.json", Data(uncompressed.utf8)),
-                                             ("homeassistant.tar", Data("content".utf8))])))
+        XCTAssertNoThrow(
+            try inspect(
+                archive([
+                    ("backup.json", Data(uncompressed.utf8)),
+                    ("homeassistant.tar", Data("content".utf8)),
+                ])))
     }
 
     func testRejectsDuplicateKeysIncludingEscapedAndNestedKeys() throws {
         let valid = String(decoding: metadata, as: UTF8.self)
-        for duplicate in [valid.replacingOccurrences(of: #""version":2"#, with: #""version":2,"version":2"#),
-                          valid.replacingOccurrences(of: #""a":1"#, with: #""a":1,"\u0061":2"#)] {
-            let data = archive([("backup.json", Data(duplicate.utf8)),
-                                ("homeassistant.tar.gz", Data("content".utf8))])
+        for duplicate in [
+            valid.replacingOccurrences(of: #""version":2"#, with: #""version":2,"version":2"#),
+            valid.replacingOccurrences(of: #""a":1"#, with: #""a":1,"\u0061":2"#),
+        ] {
+            let data = archive([
+                ("backup.json", Data(duplicate.utf8)),
+                ("homeassistant.tar.gz", Data("content".utf8)),
+            ])
             XCTAssertThrowsError(try inspect(data))
         }
     }
 
     func testReadsPAXHeadersAndRejectsUnsupportedEntries() throws {
-        let data = archive([("pax", Data("13 mtime=1.5\n".utf8)),
-                            ("backup.json", metadata), ("homeassistant.tar.gz", Data("content".utf8))],
-                           typeflags: [0: 120])
+        let data = archive(
+            [
+                ("pax", Data("13 mtime=1.5\n".utf8)),
+                ("backup.json", metadata), ("homeassistant.tar.gz", Data("content".utf8)),
+            ],
+            typeflags: [0: 120])
         XCTAssertNoThrow(try inspect(data))
-        let link = archive([("backup.json", metadata), ("homeassistant.tar.gz", Data("content".utf8))],
-                           typeflags: [1: 50])
+        let link = archive(
+            [("backup.json", metadata), ("homeassistant.tar.gz", Data("content".utf8))],
+            typeflags: [1: 50])
         XCTAssertThrowsError(try inspect(link))
     }
 
@@ -81,31 +97,43 @@ final class BackupMetadataReaderTests: XCTestCase {
         let valid = String(decoding: metadata, as: UTF8.self)
         for date in ["2026-02-31T03:04:05+00:00", "2026-01-02junk"] {
             let invalid = valid.replacingOccurrences(of: "2026-01-02T03:04:05+00:00", with: date)
-            XCTAssertThrowsError(try inspect(archive([("backup.json", Data(invalid.utf8)),
-                                                       ("homeassistant.tar.gz", Data("content".utf8))])))
+            XCTAssertThrowsError(
+                try inspect(
+                    archive([
+                        ("backup.json", Data(invalid.utf8)),
+                        ("homeassistant.tar.gz", Data("content".utf8)),
+                    ])))
         }
     }
 
     func testAcceptsSupportedISODateVariants() throws {
         let valid = String(decoding: metadata, as: UTF8.self)
-        for date in ["2026-01-02", "2026-01-02 03:04:05", "20260102T030405Z",
-                     "2026-W01-5T03:04:05.123+00:00"] {
+        for date in [
+            "2026-01-02", "2026-01-02 03:04:05", "20260102T030405Z",
+            "2026-W01-5T03:04:05.123+00:00",
+        ] {
             let modified = valid.replacingOccurrences(of: "2026-01-02T03:04:05+00:00", with: date)
-            XCTAssertNoThrow(try inspect(archive([("backup.json", Data(modified.utf8)),
-                                                 ("homeassistant.tar.gz", Data("content".utf8))])), date)
+            XCTAssertNoThrow(
+                try inspect(
+                    archive([
+                        ("backup.json", Data(modified.utf8)),
+                        ("homeassistant.tar.gz", Data("content".utf8)),
+                    ])), date)
         }
     }
 
     @MainActor
     func testImportUsesNativeMetadataInspection() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
         func child(_ name: String) throws -> URL {
             let url = root.appendingPathComponent(name)
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: url, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700])
             return url
         }
         let jobs = try SupervisorJobs(directory: child("jobs"))
@@ -123,8 +151,11 @@ final class BackupMetadataReaderTests: XCTestCase {
         let invalid = String(decoding: metadata, as: UTF8.self)
             .replacingOccurrences(of: #""a":1"#, with: #""a":1,"\u0061":2"#)
         let badUpload = try uploads.create()
-        try badUpload.write(archive([("backup.json", Data(invalid.utf8)),
-                                     ("homeassistant.tar.gz", Data("content".utf8))]))
+        try badUpload.write(
+            archive([
+                ("backup.json", Data(invalid.utf8)),
+                ("homeassistant.tar.gz", Data("content".utf8)),
+            ]))
         try badUpload.seal()
         do {
             _ = try await importer.importBackup(badUpload, location: .local, filename: nil)

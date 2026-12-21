@@ -110,7 +110,7 @@ final class PulseAudioClientSession: @unchecked Sendable {
 
     private var readSource: DispatchSourceRead?
     private var readBuffer = Data()
-    private var writeLock = OSAllocatedUnfairLock(initialState: false) // closed flag
+    private var writeLock = OSAllocatedUnfairLock(initialState: false)  // closed flag
     var protocolVersion: UInt32 = 32
     var nextChannel: UInt32 = 0
     var nextSinkInputIndex: UInt32 = 1
@@ -226,7 +226,8 @@ final class PulseAudioClientSession: @unchecked Sendable {
     private func handleCommand(_ payload: Data) {
         var reader = PulseAudioTagReader(payload)
         guard let rawCommand = try? reader.readU32(),
-              let tag = try? reader.readU32() else {
+            let tag = try? reader.readU32()
+        else {
             close()
             return
         }
@@ -290,11 +291,11 @@ final class PulseAudioClientSession: @unchecked Sendable {
                 sendEmptyReply(tag: tag)
             case .stat:
                 var writer = replyWriter(tag: tag)
-                writer.writeU32(0) // memblock count
-                writer.writeU32(0) // memblock size
-                writer.writeU32(0) // total memblock count
-                writer.writeU32(0) // total memblock size
-                writer.writeU32(0) // scache size
+                writer.writeU32(0)  // memblock count
+                writer.writeU32(0)  // memblock size
+                writer.writeU32(0)  // total memblock count
+                writer.writeU32(0)  // total memblock size
+                writer.writeU32(0)  // scache size
                 sendCommand(writer.data)
             case .createRecordStream:
                 try handleCreateRecordStream(tag: tag, reader: &reader)
@@ -332,7 +333,7 @@ final class PulseAudioClientSession: @unchecked Sendable {
 
     private func handleAuth(tag: UInt32, reader: inout PulseAudioTagReader) throws {
         let clientVersionAndFlags = try reader.readU32()
-        _ = try reader.readArbitrary() // cookie
+        _ = try reader.readArbitrary()  // cookie
         let clientVersion = clientVersionAndFlags & 0xFFFF
         protocolVersion = min(max(clientVersion, 8), Self.maxProtocolVersion)
         var writer = replyWriter(tag: tag)
@@ -443,14 +444,16 @@ final class PulseAudioClientSession: @unchecked Sendable {
 
     // MARK: - Playback Stream Lifecycle
 
-
     private func resolveDefaultSink(in snapshot: HostAudioDeviceSnapshot) -> HostAudioDeviceSnapshot.Endpoint? {
         resolveDefaultSinkWithIndex(in: snapshot)?.1
     }
 
-    func resolveDefaultSinkWithIndex(in snapshot: HostAudioDeviceSnapshot) -> (UInt32, HostAudioDeviceSnapshot.Endpoint)? {
+    func resolveDefaultSinkWithIndex(in snapshot: HostAudioDeviceSnapshot) -> (
+        UInt32, HostAudioDeviceSnapshot.Endpoint
+    )? {
         if let profile = defaultSinkProfile,
-           let idx = snapshot.outputEndpoints.firstIndex(where: { $0.profileName == profile }) {
+            let idx = snapshot.outputEndpoints.firstIndex(where: { $0.profileName == profile })
+        {
             return (UInt32(idx), snapshot.outputEndpoints[idx])
         }
         if let idx = snapshot.outputEndpoints.firstIndex(where: { $0.device.isDefaultOutput }) {
@@ -464,13 +467,16 @@ final class PulseAudioClientSession: @unchecked Sendable {
 
     func resolveDefaultSource(in snapshot: HostAudioDeviceSnapshot) -> HostAudioDeviceSnapshot.Endpoint? {
         if let profile = defaultSourceProfile,
-           let match = snapshot.inputEndpoints.first(where: { $0.profileName == profile }) {
+            let match = snapshot.inputEndpoints.first(where: { $0.profileName == profile })
+        {
             return match
         }
         return snapshot.inputEndpoints.first(where: { $0.device.isDefaultInput }) ?? snapshot.inputEndpoints.first
     }
 
-    func findSink(index: UInt32, name: String?, in snapshot: HostAudioDeviceSnapshot) -> (UInt32, HostAudioDeviceSnapshot.Endpoint)? {
+    func findSink(index: UInt32, name: String?, in snapshot: HostAudioDeviceSnapshot) -> (
+        UInt32, HostAudioDeviceSnapshot.Endpoint
+    )? {
         if index != Self.invalidIndex {
             let i = Int(index)
             guard i >= 0 && i < snapshot.outputEndpoints.count else { return nil }
@@ -485,7 +491,9 @@ final class PulseAudioClientSession: @unchecked Sendable {
         return resolveDefaultSinkWithIndex(in: snapshot)
     }
 
-    func findSource(index: UInt32, name: String?, in snapshot: HostAudioDeviceSnapshot) -> (UInt32, HostAudioDeviceSnapshot.Endpoint)? {
+    func findSource(index: UInt32, name: String?, in snapshot: HostAudioDeviceSnapshot) -> (
+        UInt32, HostAudioDeviceSnapshot.Endpoint
+    )? {
         if index != Self.invalidIndex {
             let i = Int(index)
             guard i >= 0 && i < snapshot.inputEndpoints.count else { return nil }
@@ -498,75 +506,80 @@ final class PulseAudioClientSession: @unchecked Sendable {
             return nil
         }
         if let match = resolveDefaultSource(in: snapshot),
-           let i = snapshot.inputEndpoints.firstIndex(where: { $0.profileName == match.profileName }) {
+            let i = snapshot.inputEndpoints.firstIndex(where: { $0.profileName == match.profileName })
+        {
             return (UInt32(i), match)
         }
         return nil
     }
 
-    private func writeSinkInfo(index: UInt32, endpoint: HostAudioDeviceSnapshot.Endpoint, into writer: inout PulseAudioTagWriter) {
+    private func writeSinkInfo(
+        index: UInt32, endpoint: HostAudioDeviceSnapshot.Endpoint, into writer: inout PulseAudioTagWriter
+    ) {
         writer.writeU32(index)
         writer.writeString(endpoint.profileName)
         writer.writeString(endpoint.device.name)
         writer.writeSampleSpec(.defaultOutput)
         writer.writeChannelMap(.defaultMap(channels: 2))
-        writer.writeU32(Self.invalidIndex) // owner_module
+        writer.writeU32(Self.invalidIndex)  // owner_module
         writer.writeCVolume(.normal(channels: 2))
-        writer.writeBool(false) // mute
-        writer.writeU32(Self.invalidIndex) // monitor_source
-        writer.writeString(nil) // monitor_source_name
-        writer.writeUsec(0) // latency
+        writer.writeBool(false)  // mute
+        writer.writeU32(Self.invalidIndex)  // monitor_source
+        writer.writeString(nil)  // monitor_source_name
+        writer.writeUsec(0)  // latency
         writer.writeString("module-macha-coreaudio.c")
-        writer.writeU32(0x02) // PA_SINK_LATENCY
+        writer.writeU32(0x02)  // PA_SINK_LATENCY
         if protocolVersion >= 13 {
             writer.writeProplist([:])
             writer.writeUsec(20_000)
         }
         if protocolVersion >= 15 {
             writer.writeVolume(PulseAudioCVolume.norm)
-            writer.writeU32(0) // PA_SINK_RUNNING
-            writer.writeU32(65537) // n_volume_steps
-            writer.writeU32(Self.invalidIndex) // card
+            writer.writeU32(0)  // PA_SINK_RUNNING
+            writer.writeU32(65537)  // n_volume_steps
+            writer.writeU32(Self.invalidIndex)  // card
         }
         if protocolVersion >= 16 {
-            writer.writeU32(0) // n_ports
-            writer.writeString(nil) // active_port
+            writer.writeU32(0)  // n_ports
+            writer.writeString(nil)  // active_port
         }
         if protocolVersion >= 21 {
-            writer.writeU8(1) // n_formats
+            writer.writeU8(1)  // n_formats
             writer.writeFormatInfo(.pcm)
         }
     }
 
-    private func writeSourceInfo(index: UInt32, endpoint: HostAudioDeviceSnapshot.Endpoint, into writer: inout PulseAudioTagWriter) {
+    private func writeSourceInfo(
+        index: UInt32, endpoint: HostAudioDeviceSnapshot.Endpoint, into writer: inout PulseAudioTagWriter
+    ) {
         writer.writeU32(index)
         writer.writeString(endpoint.profileName)
         writer.writeString(endpoint.device.name)
         writer.writeSampleSpec(.defaultOutput)
         writer.writeChannelMap(.defaultMap(channels: 2))
-        writer.writeU32(Self.invalidIndex) // owner_module
+        writer.writeU32(Self.invalidIndex)  // owner_module
         writer.writeCVolume(.normal(channels: 2))
-        writer.writeBool(false) // mute
-        writer.writeU32(Self.invalidIndex) // monitor_of_sink
-        writer.writeUsec(0) // latency
+        writer.writeBool(false)  // mute
+        writer.writeU32(Self.invalidIndex)  // monitor_of_sink
+        writer.writeUsec(0)  // latency
         writer.writeString("module-macha-coreaudio.c")
-        writer.writeU32(0x02) // PA_SOURCE_LATENCY
+        writer.writeU32(0x02)  // PA_SOURCE_LATENCY
         if protocolVersion >= 13 {
             writer.writeProplist([:])
             writer.writeUsec(20_000)
         }
         if protocolVersion >= 15 {
             writer.writeVolume(PulseAudioCVolume.norm)
-            writer.writeU32(1) // PA_SOURCE_IDLE
-            writer.writeU32(65537) // n_volume_steps
-            writer.writeU32(Self.invalidIndex) // card
+            writer.writeU32(1)  // PA_SOURCE_IDLE
+            writer.writeU32(65537)  // n_volume_steps
+            writer.writeU32(Self.invalidIndex)  // card
         }
         if protocolVersion >= 16 {
-            writer.writeU32(0) // n_ports
-            writer.writeString(nil) // active_port
+            writer.writeU32(0)  // n_ports
+            writer.writeString(nil)  // active_port
         }
         if protocolVersion >= 21 {
-            writer.writeU8(1) // n_formats
+            writer.writeU8(1)  // n_formats
             writer.writeFormatInfo(.pcm)
         }
     }

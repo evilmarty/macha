@@ -30,7 +30,7 @@ enum SupervisorRestoreRecovery {
         switch state {
         case .none: return .ready
         case .building(let job), .prepared(let job), .committing(let job), .swapped(let job),
-             .aborting(let job), .finalizing(let job):
+            .aborting(let job), .finalizing(let job):
             id = job
         }
         guard let job = try await jobs.get(id), job.kind == .restore else {

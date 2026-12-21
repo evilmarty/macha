@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorFullAndFolderBackupTests: XCTestCase {
@@ -72,9 +73,10 @@ final class SupervisorFullAndFolderBackupTests: XCTestCase {
             XCTAssertEqual(restored, "content-\(folder.rawValue)")
         }
         // Verify addon_configs maps to host app_configs directory.
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: targetRoot.appendingPathComponent("app_configs/marker.txt").path
-        ))
+        XCTAssertTrue(
+            FileManager.default.fileExists(
+                atPath: targetRoot.appendingPathComponent("app_configs/marker.txt").path
+            ))
     }
 
     func testUncompressedBackupPlainAndEncrypted() throws {
@@ -88,9 +90,9 @@ final class SupervisorFullAndFolderBackupTests: XCTestCase {
             let workspace = try makePrivateDir("uncomp-ws-\(label)")
             let passwordField = password.map { #","password":"\#($0)""# } ?? ""
             let json = """
-            {"name":"Uncompressed \(label)","compressed":false,"homeassistant":true,
-             "folders":["share"]\(passwordField)}
-            """
+                {"name":"Uncompressed \(label)","compressed":false,"homeassistant":true,
+                 "folders":["share"]\(passwordField)}
+                """
             let request = try JSONDecoder().decode(SupervisorBackupRequest.self, from: Data(json.utf8))
             let input = try request.archiveInput(slug: "a0c12345", date: Date(timeIntervalSince1970: 1_700_000_000))
             try BackupArchiveCreator.create(
@@ -98,7 +100,8 @@ final class SupervisorFullAndFolderBackupTests: XCTestCase {
                 request: input, maximumBytes: 10_000_000
             )
 
-            let inspected = try SupervisorBackupMetadataInspector.inspect(workspace: workspace, maxArchiveBytes: 10_000_000)
+            let inspected = try SupervisorBackupMetadataInspector.inspect(
+                workspace: workspace, maxArchiveBytes: 10_000_000)
             XCTAssertFalse(inspected.metadata.compressed)
             XCTAssertEqual(inspected.metadata.protected, password != nil)
 
@@ -178,9 +181,10 @@ final class SupervisorFullAndFolderBackupTests: XCTestCase {
         )
 
         let listing = SupervisorBackupListingEndpoint(storage: storage)
-        let infoResp = await listing.response(to: SupervisorHTTPRequest(
-            method: "GET", target: "/backups/f01d1234/info", range: nil, body: Data()
-        ))
+        let infoResp = await listing.response(
+            to: SupervisorHTTPRequest(
+                method: "GET", target: "/backups/f01d1234/info", range: nil, body: Data()
+            ))
         XCTAssertEqual(infoResp.status, 200)
         guard case .data(let body) = infoResp.body else { return XCTFail("Expected JSON") }
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
@@ -188,9 +192,10 @@ final class SupervisorFullAndFolderBackupTests: XCTestCase {
         XCTAssertTrue(data["homeassistant"] is NSNull)
         XCTAssertEqual(Set(data["folders"] as? [String] ?? []), ["share", "addon_configs"])
 
-        let listResp = await listing.response(to: SupervisorHTTPRequest(
-            method: "GET", target: "/backups", range: nil, body: Data()
-        ))
+        let listResp = await listing.response(
+            to: SupervisorHTTPRequest(
+                method: "GET", target: "/backups", range: nil, body: Data()
+            ))
         guard case .data(let listBody) = listResp.body else { return XCTFail("Expected JSON") }
         let listJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: listBody) as? [String: Any])
         let backups = try XCTUnwrap((listJSON["data"] as? [String: Any])?["backups"] as? [[String: Any]])
@@ -221,7 +226,7 @@ final class SupervisorFullAndFolderBackupTests: XCTestCase {
             ("/backups/new/full", "create:full"),
             ("/v2/backups/new/full", "create:full"),
             ("/backups/abcd1234/restore/full", "restore:abcd1234:full"),
-            ("/v2/backups/abcd1234/restore/full", "restore:abcd1234:full")
+            ("/v2/backups/abcd1234/restore/full", "restore:abcd1234:full"),
         ] {
             let seen = Seen()
             let router = SupervisorRouter(
@@ -237,9 +242,10 @@ final class SupervisorFullAndFolderBackupTests: XCTestCase {
                     return completedRestoreJob
                 }
             )
-            let response = await router.response(to: SupervisorHTTPRequest(
-                method: "POST", target: target, range: nil, body: Data()
-            ))
+            let response = await router.response(
+                to: SupervisorHTTPRequest(
+                    method: "POST", target: target, range: nil, body: Data()
+                ))
             XCTAssertEqual(response.status, 200)
             let recorded = await seen.value
             XCTAssertEqual(recorded, expected)

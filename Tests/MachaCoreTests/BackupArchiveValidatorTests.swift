@@ -3,14 +3,16 @@ import CryptoKit
 import Darwin
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class BackupArchiveValidatorTests: XCTestCase {
-    private let compressed = "H4sIAAAAAAAA/+3UQQ6CMBCFYdaeghMgRcrC2zSCgiltQjHGGO9uZScxYSEUE/9vM929SV6mperVNlpW6hV5PkxvPD+8i0LuolguvNfg4nrV+cgQWT+ofPV/sObYnC6d6htrkptq9awZk/0L+d6/yPJURnGQTv68/7rS2u7jq+10uVl7GQRX27ZSzjX+CkyfnJ0182dM///Z6P6FFBn3H8L9sfYGAAAAAAAAAAAAAADgW0+Kv3tJACgAAA=="
+    private let compressed =
+        "H4sIAAAAAAAA/+3UQQ6CMBCFYdaeghMgRcrC2zSCgiltQjHGGO9uZScxYSEUE/9vM929SV6mperVNlpW6hV5PkxvPD+8i0LuolguvNfg4nrV+cgQWT+ofPV/sObYnC6d6htrkptq9awZk/0L+d6/yPJURnGQTv68/7rS2u7jq+10uVl7GQRX27ZSzjX+CkyfnJ0182dM///Z6P6FFBn3H8L9sfYGAAAAAAAAAAAAAADgW0+Kv3tJACgAAA=="
     private let encrypted = [
         "AAECAwQFBgcICQoLDA0ODxb/iqQEAHrfNSLn0Q9X71hkqwBgD+Y5MrFjHRSP31gp/I3sCQLtcWsXCEvO8umMZydRSFGlku2/60HHdGuBIMJ6Z5S8XRdrvrGOG4vlJcaPrjUd1stFwISF06nhCQtL12slAkSx5Dzw4P42JQ5sBYJQjzELCY/bnIyBt1QjLyFlZ/6vIDvPd9Axsc1muePvu83/P+s2BwVK4Vd/oNMgkGtO4l/oLz9LbIt8OFM9bFT2K4O+kc1qg52A+VoPvNVRCw==",
         "U2VjdXJlVGFyAgAAAAAAAAAAAAAAAAC7AAAAAAAAAABHxr23PCP/aMx7918Fs46ljwL228arQw3T9yBAZD4eetGlYJxvp9EKaU3M7tIvP4C7B0KC2RxR0MEDrRhLf7G97uvA6+D5o7ZcxvvoKt2cIoXIRVvJg0oKWxr4lk8wX4tScsJ1DNtcdLnPH5L8IkS8zR6dhBvoKxY5WsMwSp+bptSfVXyQmemHUucMxrDviEJ5zfLxGC6HrAnGQIHoJ8WPnmSc0DRWB1T+rjj5v7+cZscVLDqWPUsjCR5RAdm1Kk5EobqOVcyIHJGBeXyXzZRH",
-        "U2VjdXJlVGFyAwAAAAAAAAAAAAAAAAC7AAAAAAAAAAAPelnuLQLJ3riWuAsVBHKWOwRB1n9YKJrPRHeOjQSdRbxsLHdmxENu+jYYmtly0LkLhhfKpsDktdIWJPPh2pBT8nRcWaZlmQqVir1ApDU9U9ntGRZp0cZSOYZaAG/dNTpp59h1iBk3eRYk+zJrEH765z4DeSHeb1FAIHZaSzxp1/H69LRU+msU2kp+2Y0AGBXYy0+j3tUIqj4DxcXgDEBPWwRr/vGX5rhwRlfOQSoHievW7odCQp9Jf1giJ3iHoe0T2vZDf1ve5JEU3r1G2Y7sRibs19jb6bH5tQy9cbkUM+O1sUQwkBTnzKJ++9LXThtEdR7fFkweKKNbGgEy7FcG4gegrny23tercKBDPyeXki+SkDLoJraSHB23+bifWdeRCS2DIcv3tVk010kRmh+fnaVA8Q=="
+        "U2VjdXJlVGFyAwAAAAAAAAAAAAAAAAC7AAAAAAAAAAAPelnuLQLJ3riWuAsVBHKWOwRB1n9YKJrPRHeOjQSdRbxsLHdmxENu+jYYmtly0LkLhhfKpsDktdIWJPPh2pBT8nRcWaZlmQqVir1ApDU9U9ntGRZp0cZSOYZaAG/dNTpp59h1iBk3eRYk+zJrEH765z4DeSHeb1FAIHZaSzxp1/H69LRU+msU2kp+2Y0AGBXYy0+j3tUIqj4DxcXgDEBPWwRr/vGX5rhwRlfOQSoHievW7odCQp9Jf1giJ3iHoe0T2vZDf1ve5JEU3r1G2Y7sRibs19jb6bH5tQy9cbkUM+O1sUQwkBTnzKJ++9LXThtEdR7fFkweKKNbGgEy7FcG4gegrny23tercKBDPyeXki+SkDLoJraSHB23+bifWdeRCS2DIcv3tVk010kRmh+fnaVA8Q==",
     ]
 
     private struct Entry {
@@ -47,18 +49,22 @@ final class BackupArchiveValidatorTests: XCTestCase {
         return result
     }
 
-    private func validate(_ inner: Data, compressed: Bool = false, protected: Bool = false,
-                          password: String? = nil, maxEntries: Int = 100, maxBytes: Int64 = 10_000,
-                          version: String = "2026.12.2", ssl: Data? = nil) throws -> BackupArchiveValidator.Result {
+    private func validate(
+        _ inner: Data, compressed: Bool = false, protected: Bool = false,
+        password: String? = nil, maxEntries: Int = 100, maxBytes: Int64 = 10_000,
+        version: String = "2026.12.2", ssl: Data? = nil
+    ) throws -> BackupArchiveValidator.Result {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
-        let metadata = Data("""
-        {"version":2,"type":"partial","slug":"abcd1234","name":"Fixture","date":"2026-01-02",\
-        "compressed":\(compressed),"protected":\(protected),"homeassistant":{"version":"\(version)"},\
-        "folders":\(ssl == nil ? "[]" : "[\"ssl\"]")}
-        """.utf8)
+        let metadata = Data(
+            """
+            {"version":2,"type":"partial","slug":"abcd1234","name":"Fixture","date":"2026-01-02",\
+            "compressed":\(compressed),"protected":\(protected),"homeassistant":{"version":"\(version)"},\
+            "folders":\(ssl == nil ? "[]" : "[\"ssl\"]")}
+            """.utf8)
         let suffix = compressed ? ".tar.gz" : ".tar"
         var entries = [Entry(name: "backup.json", data: metadata), Entry(name: "homeassistant" + suffix, data: inner)]
         if let ssl { entries.append(Entry(name: "ssl" + suffix, data: ssl)) }
@@ -67,9 +73,10 @@ final class BackupArchiveValidatorTests: XCTestCase {
         try outer.write(to: url)
         XCTAssertEqual(chmod(url.path, 0o600), 0)
         let seal = try SupervisorRestorePipeline.seal(directory, maximumBytes: 2_000_000)
-        return try BackupArchiveValidator.validate(workspace: directory, seal: seal, password: password,
-                                                   maxEntries: maxEntries, maxBytes: maxBytes,
-                                                   currentCoreVersion: "2026.12.2")
+        return try BackupArchiveValidator.validate(
+            workspace: directory, seal: seal, password: password,
+            maxEntries: maxEntries, maxBytes: maxBytes,
+            currentCoreVersion: "2026.12.2")
     }
 
     func testReadsCompressedAndEncryptedUpstreamFixtures() throws {
@@ -81,31 +88,46 @@ final class BackupArchiveValidatorTests: XCTestCase {
             XCTAssertEqual(result.slug, "abcd1234")
             XCTAssertEqual(result.size, 15)
             XCTAssertThrowsError(try validate(data, compressed: true, protected: true, password: "wrong"))
-            XCTAssertThrowsError(try validate(Data(data.dropLast()), compressed: true,
-                                              protected: true, password: "test-密碼"))
+            XCTAssertThrowsError(
+                try validate(
+                    Data(data.dropLast()), compressed: true,
+                    protected: true, password: "test-密碼"))
         }
         XCTAssertThrowsError(try validate(Data(plain.dropLast()), compressed: true))
     }
 
     func testRejectsUnsafePathsAndLinks() throws {
         let directory = Entry(name: "data", type: 53)
-        for name in ["../escape", "/absolute", "data/../escape", "data/.HA_RESTORE",
-                     "data/.HA_RESTORE_RESULT", "unexpected/file"] {
+        for name in [
+            "../escape", "/absolute", "data/../escape", "data/.HA_RESTORE",
+            "data/.HA_RESTORE_RESULT", "unexpected/file",
+        ] {
             XCTAssertThrowsError(try validate(archive([directory, Entry(name: name, data: Data("x".utf8))])), name)
         }
-        for pair in [("data/A", "data/a"), ("data/é", "data/e\u{301}"), ("data/В", "data/ᲀ"),
-                     ("data/\u{a7ce}", "data/\u{a7cf}"), ("data/\u{16ea0}", "data/\u{16ebb}"),
-                     ("data/a\u{1acf}\u{1add}", "data/a\u{1add}\u{1acf}")] {
+        for pair in [
+            ("data/A", "data/a"), ("data/é", "data/e\u{301}"), ("data/В", "data/ᲀ"),
+            ("data/\u{a7ce}", "data/\u{a7cf}"), ("data/\u{16ea0}", "data/\u{16ebb}"),
+            ("data/a\u{1acf}\u{1add}", "data/a\u{1add}\u{1acf}"),
+        ] {
             XCTAssertThrowsError(try validate(archive([directory, Entry(name: pair.0), Entry(name: pair.1)])))
         }
         for target in ["/etc/passwd", "../../outside", "missing"] {
-            XCTAssertThrowsError(try validate(archive([directory, Entry(name: "data/link", type: 50, target: target)])))
+            XCTAssertThrowsError(
+                try validate(archive([directory, Entry(name: "data/link", type: 50, target: target)])))
         }
-        XCTAssertThrowsError(try validate(archive([directory, Entry(name: "data/file"),
-                                                   Entry(name: "data/link", type: 49, target: "data/file")])))
-        XCTAssertThrowsError(try validate(archive([directory, Entry(name: "data/file"),
-                                                   Entry(name: "data/link", type: 50, target: "file"),
-                                                   Entry(name: "data/link/child")])))
+        XCTAssertThrowsError(
+            try validate(
+                archive([
+                    directory, Entry(name: "data/file"),
+                    Entry(name: "data/link", type: 49, target: "data/file"),
+                ])))
+        XCTAssertThrowsError(
+            try validate(
+                archive([
+                    directory, Entry(name: "data/file"),
+                    Entry(name: "data/link", type: 50, target: "file"),
+                    Entry(name: "data/link/child"),
+                ])))
         let attribute = " path=data/.HA_RESTORE\n"
         let paxLength = String(attribute.utf8.count + 2).count + attribute.utf8.count
         let pax = Entry(name: "pax", data: Data("\(paxLength)\(attribute)".utf8), type: 120)
@@ -128,14 +150,19 @@ final class BackupArchiveValidatorTests: XCTestCase {
         XCTAssertNoThrow(try validate(inner, version: "2026.12-rc1"))
         XCTAssertThrowsError(try validate(inner, version: "2026.12.2.post1+local"))
         XCTAssertThrowsError(try validate(inner, version: "2026.12.2.rev1+local"))
-        XCTAssertThrowsError(try validate(archive(entries + [Entry(name: "homeassistant.json", data: Data("[]".utf8))])))
+        XCTAssertThrowsError(
+            try validate(archive(entries + [Entry(name: "homeassistant.json", data: Data("[]".utf8))])))
     }
 
     func testDatabaseSSLAndCombinedLimits() throws {
-        let home = archive([Entry(name: "data", type: 53), Entry(name: "data/db", data: Data("db".utf8)),
-                            Entry(name: "data/home-assistant_v2.db", type: 50, target: "db")])
-        let ssl = archive([Entry(name: "certificate.pem", data: Data("cert".utf8)),
-                           Entry(name: "current.pem", type: 50, target: "certificate.pem")])
+        let home = archive([
+            Entry(name: "data", type: 53), Entry(name: "data/db", data: Data("db".utf8)),
+            Entry(name: "data/home-assistant_v2.db", type: 50, target: "db"),
+        ])
+        let ssl = archive([
+            Entry(name: "certificate.pem", data: Data("cert".utf8)),
+            Entry(name: "current.pem", type: 50, target: "certificate.pem"),
+        ])
         let result = try validate(home, ssl: ssl)
         XCTAssertTrue(result.databasePresent)
         XCTAssertTrue(result.sslPresent)
@@ -173,9 +200,10 @@ final class BackupArchiveValidatorTests: XCTestCase {
             iv.withUnsafeBytes { iv in
                 input.withUnsafeBytes { input in
                     ciphertext.withUnsafeMutableBytes { output in
-                        CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
-                                key.baseAddress, key.count, iv.baseAddress, input.baseAddress, input.count,
-                                output.baseAddress, output.count, &length)
+                        CCCrypt(
+                            CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
+                            key.baseAddress, key.count, iv.baseAddress, input.baseAddress, input.count,
+                            output.baseAddress, output.count, &length)
                     }
                 }
             }

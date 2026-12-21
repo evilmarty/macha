@@ -1,15 +1,16 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorBackupRequestTests: XCTestCase {
     func testParsesCoreBackupRequestWithoutDiscardingSettings() throws {
         let json = """
-        {"name":"My backup","password":"fixture-password","compressed":true,
-         "location":[".local"],"homeassistant":true,"folders":["ssl"],"background":true,
-         "homeassistant_exclude_database":true,"extra":{"automatic":true,"origin":"test"},
-         "filename":"My backup.tar"}
-        """
+            {"name":"My backup","password":"fixture-password","compressed":true,
+             "location":[".local"],"homeassistant":true,"folders":["ssl"],"background":true,
+             "homeassistant_exclude_database":true,"extra":{"automatic":true,"origin":"test"},
+             "filename":"My backup.tar"}
+            """
         let request = try JSONDecoder().decode(SupervisorBackupRequest.self, from: Data(json.utf8))
         XCTAssertEqual(request.name, "My backup")
         XCTAssertEqual(request.password, "fixture-password")
@@ -31,9 +32,9 @@ final class SupervisorBackupRequestTests: XCTestCase {
 
     func testSupportsCloudTemporaryLocationAndDatabaseDefault() throws {
         let json = """
-        {"name":"Temporary","compressed":true,"location":[".cloud_backup"],
-         "homeassistant":true,"folders":["ssl"],"background":true}
-        """
+            {"name":"Temporary","compressed":true,"location":[".cloud_backup"],
+             "homeassistant":true,"folders":["ssl"],"background":true}
+            """
         let request = try JSONDecoder().decode(SupervisorBackupRequest.self, from: Data(json.utf8))
         XCTAssertEqual(request.locations, [.cloud])
         XCTAssertTrue(request.includeDatabase)
@@ -60,10 +61,11 @@ final class SupervisorBackupRequestTests: XCTestCase {
 
         let legacy = try JSONDecoder().decode(
             SupervisorBackupRequest.self,
-            from: Data("""
-            {"folders":["homeassistant"],"location":null,
-             "extra":{"nested":{"count":3,"ratio":1.5,"tags":["a",null,true]}}}
-            """.utf8)
+            from: Data(
+                """
+                {"folders":["homeassistant"],"location":null,
+                 "extra":{"nested":{"count":3,"ratio":1.5,"tags":["a",null,true]}}}
+                """.utf8)
         )
         XCTAssertEqual(legacy.locations, [.local])
         XCTAssertFalse(legacy.includeSSL)
@@ -79,7 +81,7 @@ final class SupervisorBackupRequestTests: XCTestCase {
             (#"".cloud_backup""#, .cloud),
             ("null", .local),
             ("[null]", .local),
-            (#"[""]"#, .local)
+            (#"[""]"#, .local),
         ] {
             let decoded = try JSONDecoder().decode(
                 SupervisorBackupRequest.self,
@@ -92,10 +94,11 @@ final class SupervisorBackupRequestTests: XCTestCase {
     func testSupportsAllFoldersUncompressedFolderOnlyAndFullBackup() throws {
         let folderOnly = try JSONDecoder().decode(
             SupervisorBackupRequest.self,
-            from: Data("""
-            {"name":"Folders only","compressed":false,"homeassistant":false,
-             "folders":["share","media","addons/local","addon_configs"]}
-            """.utf8)
+            from: Data(
+                """
+                {"name":"Folders only","compressed":false,"homeassistant":false,
+                 "folders":["share","media","addons/local","addon_configs"]}
+                """.utf8)
         )
         XCTAssertEqual(folderOnly.type, .partial)
         XCTAssertFalse(folderOnly.compressed)
@@ -117,8 +120,8 @@ final class SupervisorBackupRequestTests: XCTestCase {
 
     func testDecodesMultipleLocationsIncludingMounts() throws {
         let json = """
-        {"name":"Multi","homeassistant":true,"location":[".local",".cloud_backup","nas_backup"]}
-        """
+            {"name":"Multi","homeassistant":true,"location":[".local",".cloud_backup","nas_backup"]}
+            """
         let request = try JSONDecoder().decode(SupervisorBackupRequest.self, from: Data(json.utf8))
         XCTAssertEqual(request.locations, [.local, .cloud, .mount("nas_backup")])
         XCTAssertTrue(request.locationExplicit)
@@ -126,12 +129,12 @@ final class SupervisorBackupRequestTests: XCTestCase {
 
     func testDecodesAllAddonsFlagAndEmptyName() throws {
         let manualBackupJSON = """
-        {"name":"Manual backup","compressed":true,"location":[".local"],
-         "homeassistant":true,"folders":["ssl"],"addons":"ALL","background":true,
-         "homeassistant_exclude_database":false,
-         "extra":{"supervisor.backup_request_date":"2026-12-20T20:40:27+00:00"},
-         "filename":"manual_backup_2026-12-20_20.40_27000000.tar"}
-        """
+            {"name":"Manual backup","compressed":true,"location":[".local"],
+             "homeassistant":true,"folders":["ssl"],"addons":"ALL","background":true,
+             "homeassistant_exclude_database":false,
+             "extra":{"supervisor.backup_request_date":"2026-12-20T20:40:27+00:00"},
+             "filename":"manual_backup_2026-12-20_20.40_27000000.tar"}
+            """
         let manual = try JSONDecoder().decode(
             SupervisorBackupRequest.self,
             from: Data(manualBackupJSON.utf8)
@@ -162,10 +165,11 @@ final class SupervisorBackupRequestTests: XCTestCase {
         )
         XCTAssertEqual(emptyName.name, "Backup")
 
-        XCTAssertThrowsError(try JSONDecoder().decode(
-            SupervisorBackupRequest.self,
-            from: Data(#"{"homeassistant":true,"addons":"NONE"}"#.utf8)
-        ))
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(
+                SupervisorBackupRequest.self,
+                from: Data(#"{"homeassistant":true,"addons":"NONE"}"#.utf8)
+            ))
     }
 
     func testRejectsUnsupportedScopesAndUnrecognizedFields() throws {
@@ -174,19 +178,21 @@ final class SupervisorBackupRequestTests: XCTestCase {
             #""folders":["ssl"],"addons":["../bad"]"#,
             #""folders":["ssl"],"location":[".invalid"]"#,
             #""folders":["ssl"],"location":["bad/mount"]"#,
-            #""folders":["ssl"],"unknown":true"#
+            #""folders":["ssl"],"unknown":true"#,
         ] {
             let json = """
-            {"name":"Test","compressed":true,"homeassistant":true,"background":true,
-             \(extra)\(extra.contains(#""location""#) ? "" : #","location":[".local"]"#)}
-            """
+                {"name":"Test","compressed":true,"homeassistant":true,"background":true,
+                 \(extra)\(extra.contains(#""location""#) ? "" : #","location":[".local"]"#)}
+                """
             XCTAssertThrowsError(try JSONDecoder().decode(SupervisorBackupRequest.self, from: Data(json.utf8)))
         }
-        XCTAssertThrowsError(try JSONDecoder().decode(
-            SupervisorBackupRequest.self, from: Data(#"{}"#.utf8)
-        ))
-        XCTAssertThrowsError(try JSONDecoder().decode(
-            SupervisorBackupRequest.self, from: Data(#"{"homeassistant":false}"#.utf8)
-        ))
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(
+                SupervisorBackupRequest.self, from: Data(#"{}"#.utf8)
+            ))
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(
+                SupervisorBackupRequest.self, from: Data(#"{"homeassistant":false}"#.utf8)
+            ))
     }
 }

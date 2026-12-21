@@ -11,7 +11,7 @@ enum PulseAudioConfigFiles {
         var lines = [
             "default-server = unix:\(guestSocketPath)",
             "autospawn = no",
-            "enable-shm = no"
+            "enable-shm = no",
         ]
         if let defaultSink, !defaultSink.isEmpty {
             lines.append("default-sink = \(defaultSink)")

@@ -6,7 +6,8 @@ struct SupervisorJobEndpoint: Sendable {
     func info(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.method == "GET" else { return .error(405, "Method not allowed") }
         guard request.target == "/jobs/info", request.body.isEmpty,
-              request.range == nil, request.upload == nil else {
+            request.range == nil, request.upload == nil
+        else {
             return .error(400, "Invalid jobs request")
         }
         do {
@@ -14,10 +15,12 @@ struct SupervisorJobEndpoint: Sendable {
             let ignoreConditions = try await jobs.currentIgnoreConditions()
             return SupervisorHTTPResponse(
                 status: 200, contentType: "application/json",
-                body: try Self.encode(JobsResponse(data: JobsInfo(
-                    ignore_conditions: ignoreConditions,
-                    jobs: current.map(Representation.init)
-                )))
+                body: try Self.encode(
+                    JobsResponse(
+                        data: JobsInfo(
+                            ignoreConditions: ignoreConditions,
+                            jobs: current.map(Representation.init)
+                        )))
             )
         } catch {
             UnifiedLogging.supervisor.error("unable to read Supervisor jobs")
@@ -28,9 +31,10 @@ struct SupervisorJobEndpoint: Sendable {
     func options(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
         guard request.target == "/jobs/options", request.range == nil, request.upload == nil,
-              let value = try? JSONSerialization.jsonObject(with: request.body),
-              let object = value as? [String: Any],
-              object.keys.allSatisfy({ $0 == "ignore_conditions" }) else {
+            let value = try? JSONSerialization.jsonObject(with: request.body),
+            let object = value as? [String: Any],
+            object.keys.allSatisfy({ $0 == "ignore_conditions" })
+        else {
             return .error(400, "Unsupported job options")
         }
         if let rawConditions = object["ignore_conditions"] {
@@ -46,21 +50,24 @@ struct SupervisorJobEndpoint: Sendable {
                 return .error(500, "Unable to update job options")
             }
         }
-        return SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                                      body: Data(#"{"result":"ok","data":{}}"#.utf8))
+        return SupervisorHTTPResponse(
+            status: 200, contentType: "application/json",
+            body: Data(#"{"result":"ok","data":{}}"#.utf8))
     }
 
     func reset(to request: SupervisorHTTPRequest) async -> SupervisorHTTPResponse {
         guard request.method == "POST" else { return .error(405, "Method not allowed") }
         let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
         guard request.target == "/jobs/reset", request.range == nil, request.upload == nil,
-              request.body.isEmpty || emptyObject else {
+            request.body.isEmpty || emptyObject
+        else {
             return .error(400, "Invalid jobs reset request")
         }
         do {
             try await jobs.resetOptions()
-            return SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                                          body: Data(#"{"result":"ok","data":{}}"#.utf8))
+            return SupervisorHTTPResponse(
+                status: 200, contentType: "application/json",
+                body: Data(#"{"result":"ok","data":{}}"#.utf8))
         } catch {
             UnifiedLogging.supervisor.error("unable to reset Supervisor job options")
             return .error(500, "Unable to reset job options")
@@ -72,21 +79,24 @@ struct SupervisorJobEndpoint: Sendable {
             return .error(405, "Method not allowed")
         }
         guard request.target.hasPrefix("/jobs/"),
-              let id = Self.identifier(String(request.target.dropFirst("/jobs/".count))) else {
+            let id = Self.identifier(String(request.target.dropFirst("/jobs/".count)))
+        else {
             return .error(404, "Job not found")
         }
         if request.method == "DELETE" {
             let emptyObject = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?.isEmpty == true
             guard request.range == nil, request.upload == nil,
-                  request.body.isEmpty || emptyObject else {
+                request.body.isEmpty || emptyObject
+            else {
                 return .error(400, "Invalid job delete request")
             }
             do {
                 guard try await jobs.remove(id) else {
                     return .error(404, "Job not found")
                 }
-                return SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                                              body: Data(#"{"result":"ok","data":{}}"#.utf8))
+                return SupervisorHTTPResponse(
+                    status: 200, contentType: "application/json",
+                    body: Data(#"{"result":"ok","data":{}}"#.utf8))
             } catch SupervisorJobError.jobRunning {
                 return .error(400, "Cannot remove a running job")
             } catch {
@@ -98,8 +108,9 @@ struct SupervisorJobEndpoint: Sendable {
             guard let job = try await jobs.reported(id) else {
                 return .error(404, "Job not found")
             }
-            return SupervisorHTTPResponse(status: 200, contentType: "application/json",
-                                          body: try Self.encode(Response(result: "ok", data: Representation(job))))
+            return SupervisorHTTPResponse(
+                status: 200, contentType: "application/json",
+                body: try Self.encode(Response(result: "ok", data: Representation(job))))
         } catch {
             UnifiedLogging.supervisor.error("unable to read Supervisor job")
             return .error(500, "Unable to read job")
@@ -119,10 +130,12 @@ struct SupervisorJobEndpoint: Sendable {
     private static func identifier(_ value: String) -> UUID? {
         let bytes = Array(value.utf8)
         guard bytes.count == 32,
-              bytes.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            bytes.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else {
             return nil
         }
-        let formatted = String(decoding: bytes[0..<8], as: UTF8.self) + "-"
+        let formatted =
+            String(decoding: bytes[0..<8], as: UTF8.self) + "-"
             + String(decoding: bytes[8..<12], as: UTF8.self) + "-"
             + String(decoding: bytes[12..<16], as: UTF8.self) + "-"
             + String(decoding: bytes[16..<20], as: UTF8.self) + "-"
@@ -141,8 +154,13 @@ struct SupervisorJobEndpoint: Sendable {
     }
 
     private struct JobsInfo: Encodable {
-        let ignore_conditions: [String]
+        let ignoreConditions: [String]
         let jobs: [Representation]
+
+        enum CodingKeys: String, CodingKey {
+            case ignoreConditions = "ignore_conditions"
+            case jobs
+        }
     }
 
     private struct EventRequest: Encodable {

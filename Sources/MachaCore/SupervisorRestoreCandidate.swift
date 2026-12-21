@@ -48,11 +48,13 @@ enum SupervisorRestoreCandidate {
         let candidateWrapper = try openChild("candidate", parent: parent)
         defer { close(candidateWrapper) }
         guard mkdirat(candidateWrapper, "homeassistant", 0o700) == 0,
-              mkdirat(candidateWrapper, "ssl", 0o700) == 0 else { throw posixError() }
+            mkdirat(candidateWrapper, "ssl", 0o700) == 0
+        else { throw posixError() }
         let candidate = try openChild("homeassistant", parent: candidateWrapper)
         defer { close(candidate) }
         guard try info(parent).st_dev == rootInfo.st_dev,
-              try info(candidate).st_dev == rootInfo.st_dev else {
+            try info(candidate).st_dev == rootInfo.st_dev
+        else {
             throw SupervisorRestoreCandidateError.invalidDirectory
         }
 
@@ -63,8 +65,9 @@ enum SupervisorRestoreCandidate {
             let candidatePath = directory.appendingPathComponent("\(parentName)/candidate")
             let destinationPath = candidatePath.appendingPathComponent("homeassistant")
                 .appendingPathComponent("backups").path
-            let flags = UInt32(COPYFILE_ALL | COPYFILE_ACL | COPYFILE_RECURSIVE
-                               | COPYFILE_CLONE | COPYFILE_NOFOLLOW_SRC | COPYFILE_NOFOLLOW_DST)
+            let flags = UInt32(
+                COPYFILE_ALL | COPYFILE_ACL | COPYFILE_RECURSIVE
+                    | COPYFILE_CLONE | COPYFILE_NOFOLLOW_SRC | COPYFILE_NOFOLLOW_DST)
             guard copyfile(sourcePath, destinationPath, nil, flags) == 0 else { throw posixError() }
         }
         if preserveDatabase {
@@ -73,15 +76,19 @@ enum SupervisorRestoreCandidate {
             }
         }
         guard fsync(candidate) == 0, fsync(candidateWrapper) == 0,
-              fsync(parent) == 0, fsync(root) == 0 else { throw posixError() }
+            fsync(parent) == 0, fsync(root) == 0
+        else { throw posixError() }
         return directory.appendingPathComponent("\(parentName)/candidate", isDirectory: true)
     }
 
-    private static func copyDatabase(_ name: String, source: Int32,
-                                     destination: Int32, device: dev_t) throws {
+    private static func copyDatabase(
+        _ name: String, source: Int32,
+        destination: Int32, device: dev_t
+    ) throws {
         guard let expected = try entry(name, parent: source) else { return }
         guard expected.st_mode & S_IFMT == S_IFREG, expected.st_dev == device,
-              expected.st_uid == getuid() else {
+            expected.st_uid == getuid()
+        else {
             throw SupervisorRestoreCandidateError.unsafePreservedEntry
         }
         let input = openat(source, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
@@ -89,7 +96,8 @@ enum SupervisorRestoreCandidate {
         defer { close(input) }
         let opened = try info(input)
         guard opened.st_mode & S_IFMT == S_IFREG, opened.st_dev == expected.st_dev,
-              opened.st_ino == expected.st_ino, opened.st_uid == getuid() else {
+            opened.st_ino == expected.st_ino, opened.st_uid == getuid()
+        else {
             throw SupervisorRestoreCandidateError.unsafePreservedEntry
         }
         if fclonefileat(input, destination, name, 0) == 0 { return }
@@ -103,10 +111,13 @@ enum SupervisorRestoreCandidate {
         guard fcopyfile(input, output, nil, UInt32(COPYFILE_ALL)) == 0 else { throw posixError() }
     }
 
-    private static func validatePreserved(_ name: String, parent: Int32,
-                                          device: dev_t, depth: Int) throws {
+    private static func validatePreserved(
+        _ name: String, parent: Int32,
+        device: dev_t, depth: Int
+    ) throws {
         guard depth <= 128, let entry = try entry(name, parent: parent),
-              entry.st_dev == device, entry.st_uid == getuid() else {
+            entry.st_dev == device, entry.st_uid == getuid()
+        else {
             throw SupervisorRestoreCandidateError.unsafePreservedEntry
         }
         switch entry.st_mode & S_IFMT {

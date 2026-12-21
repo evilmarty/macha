@@ -14,7 +14,7 @@ actor SupervisorDiscoveryEndpoint {
                 version == .v2 ? "app" : "addon": addon,
                 "service": service,
                 "uuid": uuid,
-                "config": config
+                "config": config,
             ]
         }
     }
@@ -24,9 +24,11 @@ actor SupervisorDiscoveryEndpoint {
     private let coreRequest: (@Sendable (SupervisorHTTPRequest) async -> SupervisorHTTPResponse)?
     private var messages: [String: Message]
 
-    init(directory: URL? = nil,
-         installedApps: @escaping @Sendable () async throws -> [SupervisorAppRecord] = { [] },
-         coreRequest: (@Sendable (SupervisorHTTPRequest) async -> SupervisorHTTPResponse)? = nil) {
+    init(
+        directory: URL? = nil,
+        installedApps: @escaping @Sendable () async throws -> [SupervisorAppRecord] = { [] },
+        coreRequest: (@Sendable (SupervisorHTTPRequest) async -> SupervisorHTTPResponse)? = nil
+    ) {
         self.storageDirectory = directory
         self.installedApps = installedApps
         self.coreRequest = coreRequest
@@ -38,12 +40,15 @@ actor SupervisorDiscoveryEndpoint {
         self.messages = map
     }
 
-    func response(to request: SupervisorHTTPRequest, appSlug: String? = nil,
-                  version: SupervisorAPIVersion = .v1) async -> SupervisorHTTPResponse {
+    func response(
+        to request: SupervisorHTTPRequest, appSlug: String? = nil,
+        version: SupervisorAPIVersion = .v1
+    ) async -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil, url.query == nil,
-              url.fragment == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target),
+            url.scheme == nil, url.host == nil, url.query == nil,
+            url.fragment == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid discovery request")
         }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
@@ -110,10 +115,13 @@ actor SupervisorDiscoveryEndpoint {
             servicesMap[key]?.sort()
         }
 
-        return json(["result": "ok", "data": [
-            "discovery": visibleMessages,
-            "services": servicesMap
-        ]])
+        return json([
+            "result": "ok",
+            "data": [
+                "discovery": visibleMessages,
+                "services": servicesMap,
+            ],
+        ])
     }
 
     private func sendDiscovery(request: SupervisorHTTPRequest, appSlug: String?) async -> SupervisorHTTPResponse {
@@ -121,9 +129,10 @@ actor SupervisorDiscoveryEndpoint {
             return .error(403, "Only apps can send discovery messages")
         }
         guard !request.body.isEmpty,
-              let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
-              Set(body.keys).isSubset(of: ["service", "config"]),
-              let service = body["service"] as? String, !service.isEmpty else {
+            let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+            Set(body.keys).isSubset(of: ["service", "config"]),
+            let service = body["service"] as? String, !service.isEmpty
+        else {
             return .error(400, "Invalid discovery payload")
         }
         let configObj: [String: Any]
@@ -139,12 +148,14 @@ actor SupervisorDiscoveryEndpoint {
             configObj = [:]
         }
         guard let apps = try? await installedApps(),
-              let record = apps.first(where: { $0.slug == appSlug }),
-              record.declaredDiscovery.contains(service) else {
+            let record = apps.first(where: { $0.slug == appSlug }),
+            record.declaredDiscovery.contains(service)
+        else {
             return .error(403, "App does not have access to discovery service \(service)")
         }
         guard JSONSerialization.isValidJSONObject(configObj),
-              let configData = try? JSONSerialization.data(withJSONObject: configObj, options: [.sortedKeys]) else {
+            let configData = try? JSONSerialization.data(withJSONObject: configObj, options: [.sortedKeys])
+        else {
             return .error(400, "Invalid discovery config")
         }
 
@@ -193,7 +204,7 @@ actor SupervisorDiscoveryEndpoint {
         let payload: [String: Any] = [
             "addon": message.addon,
             "service": message.service,
-            "uuid": message.uuid
+            "uuid": message.uuid,
         ]
         guard let body = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else {
             return
@@ -248,14 +259,16 @@ actor SupervisorDiscoveryEndpoint {
         defer { close(fileFD) }
         var fileStat = stat()
         guard fstat(fileFD, &fileStat) == 0, (fileStat.st_mode & S_IFMT) == S_IFREG,
-              fileStat.st_uid == getuid(), fileStat.st_mode & 0o077 == 0 else { return nil }
+            fileStat.st_uid == getuid(), fileStat.st_mode & 0o077 == 0
+        else { return nil }
         let handle = FileHandle(fileDescriptor: fileFD, closeOnDealloc: false)
         return try? handle.readToEnd()
     }
 
     private static func savePrivateFile(_ data: Data, named name: String, in directory: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let dirFD = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard dirFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(dirFD) }

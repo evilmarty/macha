@@ -25,7 +25,6 @@ extension SupervisorBackupStorage {
         guard fsync(directory) == 0 else { throw SupervisorBackupStorageError.uncertainPublication }
     }
 
-
     func directory(for location: SupervisorBackupLocation) -> Int32 {
         switch location {
         case .local: localFD
@@ -56,12 +55,14 @@ extension SupervisorBackupStorage {
         }
         let parts = name.dropLast(4).split(separator: "-", maxSplits: 1)
         guard parts.count == 2, let job = UUID(uuidString: String(parts[1])),
-              name == archiveName(slug: String(parts[0]), job: job) else {
+            name == archiveName(slug: String(parts[0]), job: job)
+        else {
             return nil
         }
         let slug = String(parts[0])
         guard slug.utf8.count == 8,
-              slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+            slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { return nil }
         return slug
     }
 
@@ -72,7 +73,8 @@ extension SupervisorBackupStorage {
             var info = stat()
             guard fstat(fd, &info) == 0 else { throw posixError() }
             guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-                  info.st_mode & 0o077 == 0, info.st_nlink == 1, info.st_size > 0 else {
+                info.st_mode & 0o077 == 0, info.st_nlink == 1, info.st_size > 0
+            else {
                 throw SupervisorBackupStorageError.invalidArchive
             }
             return fd
@@ -84,7 +86,8 @@ extension SupervisorBackupStorage {
 
     static func checkSlug(_ slug: String) throws {
         guard slug.utf8.count == 8,
-              slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else {
             throw SupervisorBackupStorageError.invalidName
         }
     }
@@ -148,7 +151,8 @@ extension SupervisorBackupStorage {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw posixError() }
         guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
-              info.st_mode & 0o077 == 0 else { throw SupervisorBackupStorageError.invalidDirectory }
+            info.st_mode & 0o077 == 0
+        else { throw SupervisorBackupStorageError.invalidDirectory }
     }
 
     static func writeNew(_ data: Data, name: String, directory: Int32) throws {
@@ -174,7 +178,8 @@ extension SupervisorBackupStorage {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw posixError() }
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-              info.st_mode & 0o077 == 0, info.st_size > 0, info.st_size <= 1_048_576 else {
+            info.st_mode & 0o077 == 0, info.st_size > 0, info.st_size <= 1_048_576
+        else {
             throw SupervisorBackupStorageError.invalidManifest
         }
         var data = Data()
@@ -200,7 +205,8 @@ extension SupervisorBackupStorage {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw posixError() }
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-              info.st_mode & 0o077 == 0, info.st_size > 0, info.st_size <= 64 * 1024 else {
+            info.st_mode & 0o077 == 0, info.st_size > 0, info.st_size <= 64 * 1024
+        else {
             throw SupervisorBackupStorageError.invalidManifest
         }
         var data = Data()

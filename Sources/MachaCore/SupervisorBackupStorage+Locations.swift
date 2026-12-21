@@ -23,8 +23,9 @@ extension SupervisorBackupStorage {
                 do {
                     let reader = try await open(slug: slug, location: source)
                     defer { try? reader.close() }
-                    try await stage(job: jobID, slug: slug, location: destination,
-                                    reader: reader, maxArchiveBytes: maxArchiveBytes)
+                    try await stage(
+                        job: jobID, slug: slug, location: destination,
+                        reader: reader, maxArchiveBytes: maxArchiveBytes)
                     let workspace = try Self.openChild(Self.jobName(jobID), parent: workFD)
                     defer { close(workspace) }
                     let manifest = Manifest(
@@ -49,7 +50,8 @@ extension SupervisorBackupStorage {
             let attrs = try Self.statRegularFile(at: archiveURL)
             let sidecarURL = mountURL.appendingPathComponent(Self.mountMetadataFilename(slug: slug))
             guard let document = try? Data(contentsOf: sidecarURL),
-                  (try? JSONDecoder().decode(SupervisorBackupMetadata.self, from: document).slug) == slug else {
+                (try? JSONDecoder().decode(SupervisorBackupMetadata.self, from: document).slug) == slug
+            else {
                 throw SupervisorBackupStorageError.invalidManifest
             }
             return (document, attrs.st_size)
@@ -66,8 +68,9 @@ extension SupervisorBackupStorage {
         defer { close(workspace) }
         let manifest = try Self.readManifest(directory: workspace)
         guard manifest.matches(job: job, slug: slug, location: location),
-              let metadata = manifest.metadata, let size = manifest.archiveSize,
-              size == info.st_size else { throw SupervisorBackupStorageError.invalidManifest }
+            let metadata = manifest.metadata, let size = manifest.archiveSize,
+            size == info.st_size
+        else { throw SupervisorBackupStorageError.invalidManifest }
         guard try JSONDecoder().decode(SupervisorBackupMetadata.self, from: metadata).slug == slug else {
             throw SupervisorBackupStorageError.invalidManifest
         }
@@ -132,7 +135,8 @@ extension SupervisorBackupStorage {
             for item in items where item.hasSuffix(".tar") && !item.hasPrefix(".") {
                 let candidate = String(item.dropLast(4))
                 guard candidate.utf8.count == 8,
-                      candidate.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                    candidate.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+                else {
                     continue
                 }
                 result.insert(candidate)
@@ -213,11 +217,13 @@ extension SupervisorBackupStorage {
         var opened = stat()
         var current = stat()
         guard fstat(fd, &opened) == 0,
-              fstatat(directory, name, &current, AT_SYMLINK_NOFOLLOW) == 0 else {
+            fstatat(directory, name, &current, AT_SYMLINK_NOFOLLOW) == 0
+        else {
             throw Self.posixError()
         }
         guard opened.st_dev == current.st_dev, opened.st_ino == current.st_ino,
-              current.st_mode & S_IFMT == S_IFREG, current.st_nlink == 1 else {
+            current.st_mode & S_IFMT == S_IFREG, current.st_nlink == 1
+        else {
             throw SupervisorBackupStorageError.invalidArchive
         }
         guard unlinkat(directory, name, 0) == 0 else { throw Self.posixError() }
@@ -310,7 +316,8 @@ extension SupervisorBackupStorage {
                 try chunk.withUnsafeBytes { bytes in
                     var offset = 0
                     while offset < bytes.count {
-                        let written = Darwin.write(destFD, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                        let written = Darwin.write(
+                            destFD, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
                         if written < 0 && errno == EINTR { continue }
                         guard written > 0 else { throw written == 0 ? POSIXError(.EIO) : posixError() }
                         offset += written

@@ -46,9 +46,11 @@ struct SupervisorAppDefinition: Sendable {
     /// macHA runs on macOS without a Home Assistant OS SBC machine identifier (matching `"machine": null` in Supervisor status).
     static let currentMachine: String? = nil
 
-    init(slug: String, configuration: [String: Any], sourceDirectory: URL? = nil,
-         currentCoreVersion: String = CoreVersion.minimumSupportedString,
-         currentMachine: String? = SupervisorAppDefinition.currentMachine) throws {
+    init(
+        slug: String, configuration: [String: Any], sourceDirectory: URL? = nil,
+        currentCoreVersion: String = CoreVersion.minimumSupportedString,
+        currentMachine: String? = SupervisorAppDefinition.currentMachine
+    ) throws {
         guard SupervisorAppRecord.validSlug(slug) else { throw SupervisorAppDefinitionError.invalid("slug") }
         guard let architectures = configuration["arch"] as? [String] else {
             throw SupervisorAppDefinitionError.invalid("architecture")
@@ -57,11 +59,12 @@ struct SupervisorAppDefinition: Sendable {
             throw SupervisorAppDefinitionError.unsupported("architecture")
         }
         guard let version = configuration["version"] as? String, !version.isEmpty,
-              version.utf8.count <= 128,
-              version.utf8.allSatisfy({
-                  (48...57).contains($0) || (65...90).contains($0) ||
-                      (97...122).contains($0) || $0 == 45 || $0 == 95 || $0 == 46
-              }) else {
+            version.utf8.count <= 128,
+            version.utf8.allSatisfy({
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+                    || $0 == 46
+            })
+        else {
             throw SupervisorAppDefinitionError.invalid("version")
         }
         let imageName: String
@@ -72,9 +75,10 @@ struct SupervisorAppDefinition: Sendable {
             }
             let resolved = template.replacingOccurrences(of: "{arch}", with: "aarch64")
             guard !resolved.contains("{"), !resolved.contains("}"), !resolved.contains("@"),
-                  let imageLast = resolved.split(separator: "/").last, !imageLast.contains(":"),
-                  resolved.utf8.count <= 800,
-                  resolved.utf8.allSatisfy({ (33...126).contains($0) }) else {
+                let imageLast = resolved.split(separator: "/").last, !imageLast.contains(":"),
+                resolved.utf8.count <= 800,
+                resolved.utf8.allSatisfy({ (33...126).contains($0) })
+            else {
                 throw SupervisorAppDefinitionError.invalid("image")
             }
             imageName = resolved
@@ -86,9 +90,11 @@ struct SupervisorAppDefinition: Sendable {
             buildSpec = try SupervisorAppBuildSpec.load(from: sourceDirectory)
             imageName = "local/\(slug)"
         }
-        for field in ["host_network", "host_pid", "host_ipc", "host_uts", "full_access",
-                      "docker_api", "video", "gpio",
-                      "devicetree", "kernel_modules", "udev"] {
+        for field in [
+            "host_network", "host_pid", "host_ipc", "host_uts", "full_access",
+            "docker_api", "video", "gpio",
+            "devicetree", "kernel_modules", "udev",
+        ] {
             if try Self.boolean(field, in: configuration, default: false) {
                 throw SupervisorAppDefinitionError.unsupported(field)
             }
@@ -137,11 +143,12 @@ struct SupervisorAppDefinition: Sendable {
             var seenDiscovery: Set<String> = []
             for entry in list {
                 guard !entry.isEmpty, entry.utf8.count <= 128,
-                      entry.utf8.allSatisfy({
-                          (48...57).contains($0) || (65...90).contains($0) ||
-                              (97...122).contains($0) || $0 == 45 || $0 == 95
-                      }),
-                      seenDiscovery.insert(entry).inserted else {
+                    entry.utf8.allSatisfy({
+                        (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45
+                            || $0 == 95
+                    }),
+                    seenDiscovery.insert(entry).inserted
+                else {
                     throw SupervisorAppDefinitionError.invalid("discovery")
                 }
                 discovery.append(entry)
@@ -172,26 +179,29 @@ struct SupervisorAppDefinition: Sendable {
             let stream = try Self.boolean("ingress_stream", in: configuration, default: false)
             let rawPort = configuration["ingress_port"] ?? 8099
             guard let number = rawPort as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                  number.doubleValue.rounded(.towardZero) == number.doubleValue,
-                  let port = UInt16(exactly: number.int64Value) else {
+                number.doubleValue.rounded(.towardZero) == number.doubleValue,
+                let port = UInt16(exactly: number.int64Value)
+            else {
                 throw SupervisorAppDefinitionError.invalid("ingress port")
             }
             guard configuration["ingress_entry"] == nil || configuration["ingress_entry"] is String else {
                 throw SupervisorAppDefinitionError.invalid("ingress entry")
             }
             guard configuration["panel_title"] == nil || configuration["panel_title"] is String,
-                  configuration["panel_icon"] == nil || configuration["panel_icon"] is String else {
+                configuration["panel_icon"] == nil || configuration["panel_icon"] is String
+            else {
                 throw SupervisorAppDefinitionError.invalid("panel")
             }
             let rawEntry = configuration["ingress_entry"] as? String ?? ""
             let entry = String(rawEntry.drop(while: { $0 == "/" }))
-            ingress = SupervisorAppIngress(port: port, entry: entry,
-                                           admin: try Self.boolean("panel_admin", in: configuration, default: true),
-                                           title: configuration["panel_title"] as? String
-                                               ?? configuration["name"] as? String ?? slug,
-                                           icon: configuration["panel_icon"] as? String ?? "mdi:puzzle",
-                                           stream: stream,
-                                           dynamicPort: port == 0)
+            ingress = SupervisorAppIngress(
+                port: port, entry: entry,
+                admin: try Self.boolean("panel_admin", in: configuration, default: true),
+                title: configuration["panel_title"] as? String
+                    ?? configuration["name"] as? String ?? slug,
+                icon: configuration["panel_icon"] as? String ?? "mdi:puzzle",
+                stream: stream,
+                dynamicPort: port == 0)
         } else {
             ingress = nil
         }
@@ -205,15 +215,17 @@ struct SupervisorAppDefinition: Sendable {
                 if let entry = entry as? String {
                     let parts = entry.split(separator: ":", omittingEmptySubsequences: false)
                     guard (1...2).contains(parts.count),
-                          let folder = SupervisorAppMapping.Folder(rawValue: String(parts[0])),
-                          parts.count == 1 || parts[1] == "ro" || parts[1] == "rw" else {
+                        let folder = SupervisorAppMapping.Folder(rawValue: String(parts[0])),
+                        parts.count == 1 || parts[1] == "ro" || parts[1] == "rw"
+                    else {
                         throw SupervisorAppDefinitionError.unsupported("map")
                     }
                     mapping = .init(folder: folder, readOnly: parts.count == 1 || parts[1] != "rw")
                 } else if let entry = entry as? [String: Any],
-                          Set(entry.keys).isSubset(of: ["type", "read_only", "path"]),
-                          let type = entry["type"] as? String,
-                          let folder = SupervisorAppMapping.Folder(rawValue: type) {
+                    Set(entry.keys).isSubset(of: ["type", "read_only", "path"]),
+                    let type = entry["type"] as? String,
+                    let folder = SupervisorAppMapping.Folder(rawValue: type)
+                {
                     let readOnly = try Self.boolean("read_only", in: entry, default: true)
                     guard entry["path"] == nil || entry["path"] is String else {
                         throw SupervisorAppDefinitionError.invalid("map")
@@ -223,7 +235,8 @@ struct SupervisorAppDefinition: Sendable {
                     throw SupervisorAppDefinitionError.unsupported("map")
                 }
                 guard !mappings.contains(where: { $0.folder == mapping.folder }),
-                      SupervisorAppMapping.validDestination(mapping.destination, data: mapping.folder == .data) else {
+                    SupervisorAppMapping.validDestination(mapping.destination, data: mapping.folder == .data)
+                else {
                     throw SupervisorAppDefinitionError.invalid("map")
                 }
                 mappings.append(mapping)
@@ -235,7 +248,8 @@ struct SupervisorAppDefinition: Sendable {
             var seenLimits: Set<String> = []
             for (rawName, rawValue) in limits.sorted(by: { $0.key < $1.key }) {
                 guard let canonical = SupervisorAppUlimit.canonicalName(rawName),
-                      seenLimits.insert(canonical).inserted else {
+                    seenLimits.insert(canonical).inserted
+                else {
                     throw SupervisorAppDefinitionError.invalid("ulimits")
                 }
                 let soft: UInt64
@@ -244,10 +258,11 @@ struct SupervisorAppDefinition: Sendable {
                     soft = single
                     hard = single
                 } else if let dict = rawValue as? [String: Any],
-                          Set(dict.keys) == ["soft", "hard"],
-                          let parsedSoft = Self.nonNegativeUInt64(dict["soft"] as Any),
-                          let parsedHard = Self.nonNegativeUInt64(dict["hard"] as Any),
-                          parsedSoft <= parsedHard {
+                    Set(dict.keys) == ["soft", "hard"],
+                    let parsedSoft = Self.nonNegativeUInt64(dict["soft"] as Any),
+                    let parsedHard = Self.nonNegativeUInt64(dict["hard"] as Any),
+                    parsedSoft <= parsedHard
+                {
                     soft = parsedSoft
                     hard = parsedHard
                 } else {
@@ -292,7 +307,8 @@ struct SupervisorAppDefinition: Sendable {
         }
         if let minimum = configuration["homeassistant"] {
             guard let minimum = minimum as? String, !minimum.isEmpty,
-                  minimum.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }) else {
+                minimum.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 })
+            else {
                 throw SupervisorAppDefinitionError.unsupported("Home Assistant version requirement")
             }
             guard minimum.compare(currentCoreVersion, options: .numeric) != .orderedDescending else {
@@ -325,15 +341,17 @@ struct SupervisorAppDefinition: Sendable {
                 }
                 if value is NSNull { continue }
                 guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                      number.doubleValue.rounded(.towardZero) == number.doubleValue,
-                      let host = UInt16(exactly: number.int64Value), host > 0 else {
+                    number.doubleValue.rounded(.towardZero) == number.doubleValue,
+                    let host = UInt16(exactly: number.int64Value), host > 0
+                else {
                     throw SupervisorAppDefinitionError.invalid("ports")
                 }
                 ports.append(SupervisorAppPort(host: host, guest: guest, transport: transport))
             }
         }
         if let ingress, ingress.port > 0,
-           ports.contains(where: { $0.transport == .tcp && $0.guest == ingress.port }) {
+            ports.contains(where: { $0.transport == .tcp && $0.guest == ingress.port })
+        {
             throw SupervisorAppDefinitionError.unsupported("exposing an ingress port")
         }
         self.slug = slug
@@ -390,27 +408,31 @@ struct SupervisorAppDefinition: Sendable {
     func record(imageDigest: String, dynamicIngressPort: UInt16? = nil) -> SupervisorAppRecord {
         let resolvedIngress: SupervisorAppIngress? = ingress.map { info in
             guard info.dynamicPort else { return info }
-            let port = dynamicIngressPort ?? Self.allocateIngressPort(
-                excluding: Set(ports.filter { $0.transport == .tcp }.map(\.guest))
-            )
-            return SupervisorAppIngress(port: port, entry: info.entry, admin: info.admin,
-                                        title: info.title, icon: info.icon,
-                                        stream: info.stream ?? false, dynamicPort: true, panel: info.panel)
+            let port =
+                dynamicIngressPort
+                ?? Self.allocateIngressPort(
+                    excluding: Set(ports.filter { $0.transport == .tcp }.map(\.guest))
+                )
+            return SupervisorAppIngress(
+                port: port, entry: info.entry, admin: info.admin,
+                title: info.title, icon: info.icon,
+                stream: info.stream ?? false, dynamicPort: true, panel: info.panel)
         }
-        return SupervisorAppRecord(slug: slug, image: image, imageDigest: imageDigest, version: version, options: options,
-                                   optionsSchema: optionsSchema, supervisorAPI: supervisorAPI, supervisorRole: supervisorRole,
-                                   homeAssistantAPI: homeAssistantAPI, authAPI: authAPI ? true : nil,
-                                   services: services.isEmpty ? nil : services,
-                                   discovery: discovery.isEmpty ? nil : discovery,
-                                   environment: environment, ports: ports, ingress: resolvedIngress,
-                                   useInit: useInit, tmpfs: tmpfs, stdin: stdin, ulimits: ulimits,
-                                   journald: journald, realtime: realtime ? true : nil,
-                                   uart: uart ? true : nil,
-                                   audio: audio ? true : nil, mappings: mappings,
-                                   boot: bootConfig == .auto ? .auto : .manual,
-                                   bootConfig: bootConfig,
-                                   watchdogURL: watchdogURL,
-                                   state: .stopped)
+        return SupervisorAppRecord(
+            slug: slug, image: image, imageDigest: imageDigest, version: version, options: options,
+            optionsSchema: optionsSchema, supervisorAPI: supervisorAPI, supervisorRole: supervisorRole,
+            homeAssistantAPI: homeAssistantAPI, authAPI: authAPI ? true : nil,
+            services: services.isEmpty ? nil : services,
+            discovery: discovery.isEmpty ? nil : discovery,
+            environment: environment, ports: ports, ingress: resolvedIngress,
+            useInit: useInit, tmpfs: tmpfs, stdin: stdin, ulimits: ulimits,
+            journald: journald, realtime: realtime ? true : nil,
+            uart: uart ? true : nil,
+            audio: audio ? true : nil, mappings: mappings,
+            boot: bootConfig == .auto ? .auto : .manual,
+            bootConfig: bootConfig,
+            watchdogURL: watchdogURL,
+            state: .stopped)
     }
 
     static func allocateIngressPort(excluding used: Set<UInt16>, preferred: UInt16? = nil) -> UInt16 {
@@ -431,10 +453,10 @@ struct SupervisorAppDefinition: Sendable {
         for entry in list {
             let name = entry.hasPrefix("!") ? entry.dropFirst() : entry[...]
             guard !name.isEmpty, name.utf8.count <= 128,
-                  name.utf8.allSatisfy({
-                      (48...57).contains($0) || (65...90).contains($0) ||
-                          (97...122).contains($0) || $0 == 45 || $0 == 95
-                  }) else {
+                name.utf8.allSatisfy({
+                    (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+                })
+            else {
                 throw SupervisorAppDefinitionError.invalid("machine")
             }
         }
@@ -471,7 +493,8 @@ struct SupervisorAppDefinition: Sendable {
     private static func isLinuxSerialDevicePath(_ path: String) -> Bool {
         let prefixes = ["/dev/ttyUSB", "/dev/ttyACM", "/dev/ttyAMA", "/dev/ttyS"]
         guard let prefix = prefixes.first(where: { path.hasPrefix($0) }),
-              path.utf8.count <= 128 else {
+            path.utf8.count <= 128
+        else {
             return false
         }
         let suffix = path.dropFirst(prefix.count)
@@ -491,9 +514,10 @@ struct SupervisorAppDefinition: Sendable {
 
     private static func nonNegativeUInt64(_ value: Any) -> UInt64? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              number.doubleValue.isFinite,
-              number.doubleValue.rounded(.towardZero) == number.doubleValue,
-              number.doubleValue >= 0 else { return nil }
+            number.doubleValue.isFinite,
+            number.doubleValue.rounded(.towardZero) == number.doubleValue,
+            number.doubleValue >= 0
+        else { return nil }
         return UInt64(exactly: number.int64Value) ?? (number.uint64Value)
     }
 }

@@ -68,13 +68,16 @@ final class IsolatedGuestInterface: Interface, VZInterface, @unchecked Sendable 
         ipv4Address = address
         guestSocket = FileHandle(fileDescriptor: descriptors[0], closeOnDealloc: true)
         peerSocket = FileHandle(fileDescriptor: descriptors[1], closeOnDealloc: true)
-        reader = DispatchSource.makeReadSource(fileDescriptor: descriptors[1],
-                                               queue: DispatchQueue(label: "macha.isolated-network"))
+        reader = DispatchSource.makeReadSource(
+            fileDescriptor: descriptors[1],
+            queue: DispatchQueue(label: "macha.isolated-network"))
         let peer = peerSocket
         reader.setEventHandler { [weak self] in self?.discardPackets() }
         reader.setCancelHandler {
-            do { try peer.close() }
-            catch { UnifiedLogging.supervisor.error("isolated network socket cleanup failed: \(error.localizedDescription, privacy: .public)") }
+            do { try peer.close() } catch {
+                UnifiedLogging.supervisor.error(
+                    "isolated network socket cleanup failed: \(error.localizedDescription, privacy: .public)")
+            }
         }
         reader.resume()
     }
@@ -163,7 +166,8 @@ struct ContainerGuestRuntime: GuestRuntimeModule {
             let networkIDValue = id
             let address = interface.ipv4Address.address.description
             if let gatewayKey = specification.network.gatewayEnvironmentKey,
-               let gateway = interface.ipv4Gateway {
+                let gateway = interface.ipv4Gateway
+            {
                 process.environmentVariables.removeAll { $0.hasPrefix("\(gatewayKey)=") }
                 process.environmentVariables.append("\(gatewayKey)=\(gateway.description)")
             }
@@ -191,11 +195,12 @@ struct ContainerGuestRuntime: GuestRuntimeModule {
             for mount in specification.mounts {
                 switch mount {
                 case .share(let source, let destination, let readOnly):
-                    configuration.mounts.append(.share(
-                        source: source,
-                        destination: destination,
-                        options: readOnly ? ["ro"] : []
-                    ))
+                    configuration.mounts.append(
+                        .share(
+                            source: source,
+                            destination: destination,
+                            options: readOnly ? ["ro"] : []
+                        ))
                 case .block(let source, let destination, let format):
                     configuration.mounts.append(.block(format: format, source: source, destination: destination))
                 }
@@ -228,19 +233,21 @@ struct ContainerGuestRuntime: GuestRuntimeModule {
                     )
                     serialBridges.append(bridge)
                     let guestDevice = "/dev/hvc\(serialBridges.count)"
-                    configuration.mounts.append(.any(
-                        type: "none",
-                        source: guestDevice,
-                        destination: port.devicePath,
-                        options: ["bind"]
-                    ))
-                    for alias in port.guestAliases {
-                        configuration.mounts.append(.any(
+                    configuration.mounts.append(
+                        .any(
                             type: "none",
                             source: guestDevice,
-                            destination: alias,
+                            destination: port.devicePath,
                             options: ["bind"]
                         ))
+                    for alias in port.guestAliases {
+                        configuration.mounts.append(
+                            .any(
+                                type: "none",
+                                source: guestDevice,
+                                destination: alias,
+                                options: ["bind"]
+                            ))
                     }
                 } catch {
                     if port.optional {
@@ -252,7 +259,8 @@ struct ContainerGuestRuntime: GuestRuntimeModule {
             }
 
             let baseVMM = VZVirtualMachineManager(kernel: kernel, initialFilesystem: initfs)
-            let vmm: any VirtualMachineManager = serialBridges.isEmpty
+            let vmm: any VirtualMachineManager =
+                serialBridges.isEmpty
                 ? baseVMM
                 : SerialPortVirtualMachineManager(base: baseVMM, bridges: serialBridges)
             let container = try LinuxContainer(
@@ -279,8 +287,9 @@ struct ContainerGuestRuntime: GuestRuntimeModule {
             }
             var failures: [String] = []
             if var network = guestNetwork, let id = networkID {
-                do { try network.releaseInterface(id) }
-                catch { failures.append("Network: \(error.localizedDescription)") }
+                do { try network.releaseInterface(id) } catch {
+                    failures.append("Network: \(error.localizedDescription)")
+                }
             }
             do {
                 if FileManager.default.fileExists(atPath: rootPath.path) {
@@ -322,8 +331,10 @@ actor ContainerGuest: ContainerGuestReference {
     private var stopping = false
     private var stopped = false
 
-    init(container: LinuxContainer, network: VmnetNetwork, networkID: String,
-         root: URL, address: String, serialBridges: [SerialPortBridge] = []) {
+    init(
+        container: LinuxContainer, network: VmnetNetwork, networkID: String,
+        root: URL, address: String, serialBridges: [SerialPortBridge] = []
+    ) {
         self.container = container
         self.network = network
         self.networkID = networkID
@@ -436,16 +447,16 @@ actor ContainerGuest: ContainerGuestReference {
         }
         serialBridges.removeAll()
         var failures: [String] = []
-        do { try await container.stop() }
-        catch {
+        do { try await container.stop() } catch {
             throw ContainerGuestRuntimeError.cleanup(
                 "\(original.localizedDescription); Guest: \(error.localizedDescription)"
             )
         }
         created = false
         started = false
-        do { try network.releaseInterface(networkID) }
-        catch { failures.append("Network: \(error.localizedDescription)") }
+        do { try network.releaseInterface(networkID) } catch {
+            failures.append("Network: \(error.localizedDescription)")
+        }
         do {
             if FileManager.default.fileExists(atPath: root.path) {
                 try FileManager.default.removeItem(at: root)

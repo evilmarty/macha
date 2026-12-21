@@ -28,8 +28,10 @@ enum SupervisorPwnedCheck {
             .joined()
     }
 
-    static func isPwned(_ secrets: [String],
-                        lookup: RangeLookup = SupervisorPwnedCheck.fetchHIBPRange) async -> Bool {
+    static func isPwned(
+        _ secrets: [String],
+        lookup: RangeLookup = SupervisorPwnedCheck.fetchHIBPRange
+    ) async -> Bool {
         var seen: Set<String> = []
         for secret in secrets where !secret.isEmpty && seen.insert(secret).inserted {
             let digest = sha1Hex(secret)
@@ -40,9 +42,10 @@ enum SupervisorPwnedCheck {
                 for line in body.split(whereSeparator: \.isNewline) {
                     let parts = line.split(separator: ":", maxSplits: 1)
                     guard parts.count == 2,
-                          parts[0].trimmingCharacters(in: .whitespaces).uppercased() == suffix,
-                          let count = Int(parts[1].trimmingCharacters(in: .whitespaces)),
-                          count > 0 else { continue }
+                        parts[0].trimmingCharacters(in: .whitespaces).uppercased() == suffix,
+                        let count = Int(parts[1].trimmingCharacters(in: .whitespaces)),
+                        count > 0
+                    else { continue }
                     return true
                 }
             } catch {
@@ -54,14 +57,16 @@ enum SupervisorPwnedCheck {
 
     static func fetchHIBPRange(prefix: String) async throws -> String {
         guard prefix.count == 5, prefix.allSatisfy(\.isHexDigit),
-              let url = URL(string: "https://api.pwnedpasswords.com/range/\(prefix)") else {
+            let url = URL(string: "https://api.pwnedpasswords.com/range/\(prefix)")
+        else {
             throw URLError(.badURL)
         }
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.setValue("true", forHTTPHeaderField: "Add-Padding")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let text = String(data: data, encoding: .utf8) else {
+            let text = String(data: data, encoding: .utf8)
+        else {
             throw URLError(.badServerResponse)
         }
         return text
@@ -86,11 +91,12 @@ enum SupervisorAppOptions {
 
     static func loadSecrets(at fileURL: URL) -> [String: Any] {
         guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-              values.isRegularFile == true, values.isSymbolicLink != true,
-              (values.fileSize ?? 0) <= 1_048_576,
-              let data = try? Data(contentsOf: fileURL),
-              let text = String(data: data, encoding: .utf8),
-              let parsed = try? Yams.load(yaml: text) as? [String: Any] else {
+            values.isRegularFile == true, values.isSymbolicLink != true,
+            (values.fileSize ?? 0) <= 1_048_576,
+            let data = try? Data(contentsOf: fileURL),
+            let text = String(data: data, encoding: .utf8),
+            let parsed = try? Yams.load(yaml: text) as? [String: Any]
+        else {
             return [:]
         }
         return parsed
@@ -132,23 +138,29 @@ enum SupervisorAppOptions {
         return value
     }
 
-    static func passwordValues(in options: [String: Any], schema: [String: Any],
-                               resolveSecret: SecretResolver? = nil) -> [String] {
+    static func passwordValues(
+        in options: [String: Any], schema: [String: Any],
+        resolveSecret: SecretResolver? = nil
+    ) -> [String] {
         var result: [String] = []
         collectPasswords(options, schema: schema, resolveSecret: resolveSecret, into: &result)
         return result
     }
 
-    private static func collectPasswords(_ value: [String: Any], schema: [String: Any],
-                                         resolveSecret: SecretResolver?, into result: inout [String]) {
+    private static func collectPasswords(
+        _ value: [String: Any], schema: [String: Any],
+        resolveSecret: SecretResolver?, into result: inout [String]
+    ) {
         for key in schema.keys.sorted() {
             guard let specification = schema[key], let item = value[key] else { continue }
             collectPasswordValue(item, specification: specification, resolveSecret: resolveSecret, into: &result)
         }
     }
 
-    private static func collectPasswordValue(_ value: Any, specification: Any,
-                                             resolveSecret: SecretResolver?, into result: inout [String]) {
+    private static func collectPasswordValue(
+        _ value: Any, specification: Any,
+        resolveSecret: SecretResolver?, into result: inout [String]
+    ) {
         if let nested = specification as? [String: Any], let object = value as? [String: Any] {
             collectPasswords(object, schema: nested, resolveSecret: resolveSecret, into: &result)
             return
@@ -231,8 +243,9 @@ enum SupervisorAppOptions {
             let limits = type[type.index(after: start)..<type.index(before: type.endIndex)]
                 .split(separator: ",", omittingEmptySubsequences: false)
             guard limits.count == 2,
-                  (limits[0].isEmpty || Double(limits[0]) != nil),
-                  (limits[1].isEmpty || Double(limits[1]) != nil) else { return nil }
+                limits[0].isEmpty || Double(limits[0]) != nil,
+                limits[1].isEmpty || Double(limits[1]) != nil
+            else { return nil }
             if let minimum = Double(limits[0]) { result["lengthMin"] = minimum }
             if let maximum = Double(limits[1]) { result["lengthMax"] = maximum }
         }
@@ -240,22 +253,28 @@ enum SupervisorAppOptions {
     }
 
     @discardableResult
-    static func validate(_ options: [String: Any], schema: [String: Any],
-                         resolveSecret: SecretResolver? = nil) throws -> [String: Any] {
+    static func validate(
+        _ options: [String: Any], schema: [String: Any],
+        resolveSecret: SecretResolver? = nil
+    ) throws -> [String: Any] {
         try validateMap(options, schema: schema, resolveSecret: resolveSecret)
     }
 
-    private static func validateMap(_ value: [String: Any], schema: [String: Any],
-                                    resolveSecret: SecretResolver?) throws -> [String: Any] {
+    private static func validateMap(
+        _ value: [String: Any], schema: [String: Any],
+        resolveSecret: SecretResolver?
+    ) throws -> [String: Any] {
         var sanitized: [String: Any] = [:]
         for key in value.keys.sorted() where schema[key] == nil {
             UnifiedLogging.supervisor.warning("ignoring unknown app option '\(key, privacy: .public)'")
         }
         for key in schema.keys.sorted() {
             guard let specification = schema[key] else { continue }
-            let safeKey = !key.isEmpty && key.utf8.count <= 128 && key.utf8.allSatisfy {
-                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 95 || $0 == 45
-            }
+            let safeKey =
+                !key.isEmpty && key.utf8.count <= 128
+                && key.utf8.allSatisfy {
+                    (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 95 || $0 == 45
+                }
             guard let item = value[key] else {
                 if optional(specification) { continue }
                 throw safeKey ? SupervisorAppOptionsError.invalidOption(key) : .invalid
@@ -277,8 +296,10 @@ enum SupervisorAppOptions {
         return false
     }
 
-    private static func validateValue(_ value: Any, specification: Any,
-                                      resolveSecret: SecretResolver?) throws -> Any {
+    private static func validateValue(
+        _ value: Any, specification: Any,
+        resolveSecret: SecretResolver?
+    ) throws -> Any {
         if let nested = specification as? [String: Any] {
             guard let object = value as? [String: Any] else { throw SupervisorAppOptionsError.invalid }
             return try validateMap(object, schema: nested, resolveSecret: resolveSecret)
@@ -301,8 +322,9 @@ enum SupervisorAppOptions {
         if type == "device" || type.hasPrefix("device(") {
             guard validDeviceSpec(type) else { throw SupervisorAppOptionsError.unsupported }
             guard let text = value as? String, text.hasPrefix("/"), text.count > 1,
-                  !text.split(separator: "/").contains(".."),
-                  !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+                !text.split(separator: "/").contains(".."),
+                !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+            else {
                 throw SupervisorAppOptionsError.invalid
             }
             return text
@@ -317,7 +339,8 @@ enum SupervisorAppOptions {
             guard let text = value as? String else { throw SupervisorAppOptionsError.invalid }
             let pattern = String(type.dropFirst(6).dropLast())
             guard let expression = try? NSRegularExpression(pattern: "^(?:\(pattern))"),
-                  expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil else {
+                expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+            else {
                 throw SupervisorAppOptionsError.invalid
             }
             return text
@@ -329,15 +352,17 @@ enum SupervisorAppOptions {
             guard type.hasSuffix(")") else { throw SupervisorAppOptionsError.unsupported }
             let limits = parts[1].dropLast().split(separator: ",", omittingEmptySubsequences: false)
             guard limits.count == 2,
-                  (limits[0].isEmpty || Double(limits[0]) != nil),
-                  (limits[1].isEmpty || Double(limits[1]) != nil) else {
+                limits[0].isEmpty || Double(limits[0]) != nil,
+                limits[1].isEmpty || Double(limits[1]) != nil
+            else {
                 throw SupervisorAppOptionsError.unsupported
             }
             bounds = (Double(limits[0]), Double(limits[1]))
         }
         func checkBounds(_ number: Double) throws {
             guard number.isFinite, bounds.0.map({ number >= $0 }) ?? true,
-                  bounds.1.map({ number <= $0 }) ?? true else { throw SupervisorAppOptionsError.invalid }
+                bounds.1.map({ number <= $0 }) ?? true
+            else { throw SupervisorAppOptionsError.invalid }
         }
         switch name {
         case "str", "password":
@@ -345,7 +370,8 @@ enum SupervisorAppOptions {
             try checkBounds(Double(text.count))
         case "bool":
             guard parts.count == 1, let number = value as? NSNumber,
-                  CFGetTypeID(number) == CFBooleanGetTypeID() else { throw SupervisorAppOptionsError.invalid }
+                CFGetTypeID(number) == CFBooleanGetTypeID()
+            else { throw SupervisorAppOptionsError.invalid }
         case "int", "float", "port":
             guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
                 throw SupervisorAppOptionsError.invalid
@@ -356,13 +382,15 @@ enum SupervisorAppOptions {
             try checkBounds(amount)
         case "url":
             guard parts.count == 1, let text = value as? String,
-                  let url = URLComponents(string: text), url.scheme != nil, url.host != nil else {
+                let url = URLComponents(string: text), url.scheme != nil, url.host != nil
+            else {
                 throw SupervisorAppOptionsError.invalid
             }
         case "email":
             guard parts.count == 1, let text = value as? String,
-                  text.split(separator: "@", omittingEmptySubsequences: false).count == 2,
-                  !text.hasPrefix("@"), !text.hasSuffix("@") else { throw SupervisorAppOptionsError.invalid }
+                text.split(separator: "@", omittingEmptySubsequences: false).count == 2,
+                !text.hasPrefix("@"), !text.hasSuffix("@")
+            else { throw SupervisorAppOptionsError.invalid }
         default:
             throw SupervisorAppOptionsError.unsupported
         }

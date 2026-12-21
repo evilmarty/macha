@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 @MainActor
@@ -31,22 +32,24 @@ final class SupervisorBackupDeleteEndpointTests: XCTestCase {
             #"{"location":".local"}"#,
             #"{"location":".cloud_backup"}"#,
             #"{"location":[null,".cloud_backup"]}"#,
-            #"{"location":[""]}"#
+            #"{"location":[""]}"#,
         ] {
             let response = await endpoint.response(to: request(body))
             XCTAssertEqual(response.status, 200, "Expected 200 for \(body)")
         }
         let recorded = await recorder.recorded
-        XCTAssertEqual(recorded, [
-            nil,
-            nil,
-            [.local],
-            [.local],
-            [.local],
-            [.cloud],
-            [.local, .cloud],
-            [.local]
-        ])
+        XCTAssertEqual(
+            recorded,
+            [
+                nil,
+                nil,
+                [.local],
+                [.local],
+                [.local],
+                [.cloud],
+                [.local, .cloud],
+                [.local],
+            ])
     }
 
     func testRejectsUnsupportedLocationWithoutDeleting() async {
@@ -57,7 +60,7 @@ final class SupervisorBackupDeleteEndpointTests: XCTestCase {
             #"{"location":[".invalid"]}"#,
             #"{"location":"bad/name"}"#,
             #"{"location":[]}"#,
-            #"{"unknown":true}"#
+            #"{"unknown":true}"#,
         ] {
             let response = await endpoint.response(to: request(body))
             XCTAssertEqual(response.status, 400)

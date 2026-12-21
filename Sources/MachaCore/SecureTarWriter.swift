@@ -23,8 +23,10 @@ final class SecureTarWriter {
     private var finished = false
     private let chunkSize = 1024 * 1024
 
-    init(password: String, write: @escaping (Data) throws -> Void,
-         patchSize: @escaping (UInt64) throws -> Void) throws {
+    init(
+        password: String, write: @escaping (Data) throws -> Void,
+        patchSize: @escaping (UInt64) throws -> Void
+    ) throws {
         guard sodium_init() >= 0 else { throw Error.encryptionFailed }
         self.write = write
         self.patchSize = patchSize
@@ -92,8 +94,10 @@ final class SecureTarWriter {
                 crypto_secretstream_xchacha20poly1305_push(
                     &state, output.bindMemory(to: UInt8.self).baseAddress, &length,
                     input.bindMemory(to: UInt8.self).baseAddress, UInt64(buffer.count),
-                    nil, 0, final ? crypto_secretstream_xchacha20poly1305_tag_final() :
-                        crypto_secretstream_xchacha20poly1305_tag_message())
+                    nil, 0,
+                    final
+                        ? crypto_secretstream_xchacha20poly1305_tag_final()
+                        : crypto_secretstream_xchacha20poly1305_tag_message())
             }
         }
         guard result == 0, length == encrypted.count else { throw Error.encryptionFailed }

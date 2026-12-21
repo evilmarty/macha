@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorCoreControlEndpointTests: XCTestCase {
@@ -33,14 +34,16 @@ final class SupervisorCoreControlEndpointTests: XCTestCase {
         let stopCount = await recorder.stops
         XCTAssertEqual(stopCount, 1)
 
-        let rebuildRes = await control.response(to: request("/core/rebuild", method: "POST", body: #"{"safe_mode":true}"#))
+        let rebuildRes = await control.response(
+            to: request("/core/rebuild", method: "POST", body: #"{"safe_mode":true}"#))
         XCTAssertEqual(rebuildRes.status, 200)
         let rebuilds = await recorder.rebuildSafeModes
         XCTAssertEqual(rebuilds, [true])
 
-        let updateRes = await control.response(to: request(
-            "/core/update", method: "POST", body: #"{"version":"2026.12.3","backup":true}"#
-        ))
+        let updateRes = await control.response(
+            to: request(
+                "/core/update", method: "POST", body: #"{"version":"2026.12.3","backup":true}"#
+            ))
         XCTAssertEqual(updateRes.status, 200)
         let updates = await recorder.updates
         XCTAssertEqual(updates.count, 1)
@@ -78,29 +81,34 @@ final class SupervisorCoreControlEndpointTests: XCTestCase {
 
         let blockedRebuild = await control.response(to: request("/core/rebuild", method: "POST"))
         XCTAssertEqual(blockedRebuild.status, 400)
-        let forcedRebuild = await control.response(to: request("/core/rebuild", method: "POST", body: #"{"force":true}"#))
+        let forcedRebuild = await control.response(
+            to: request("/core/rebuild", method: "POST", body: #"{"force":true}"#))
         XCTAssertEqual(forcedRebuild.status, 200)
     }
 
     func testCoreStatsSocketsAndLogsThroughRouter() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("macha-core-ctrl-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
 
         let supervisorLog = try SupervisorLog(directory: root.appendingPathComponent("logs"))
-        let coreStore = try LogStore(directory: root.appendingPathComponent("core-logs"),
-                                     output: { _ in }, fileOutput: { _ in }, fileError: { _ in },
-                                     followFile: false, kind: .core)
+        let coreStore = try LogStore(
+            directory: root.appendingPathComponent("core-logs"),
+            output: { _ in }, fileOutput: { _ in }, fileError: { _ in },
+            followFile: false, kind: .core)
         let coreLog = try SupervisorLog(store: coreStore)
         try coreLog.write(Data("\u{001B}[32mCore started\u{001B}[0m\nSecond line\n".utf8))
 
         let jobsDir = root.appendingPathComponent("jobs")
         let backupsDir = root.appendingPathComponent("backups")
-        try FileManager.default.createDirectory(at: jobsDir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: backupsDir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: jobsDir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: backupsDir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let jobs = try SupervisorJobs(directory: jobsDir)
         let storage = try SupervisorBackupStorage(directory: backupsDir)
         let sampleStats = SupervisorAppStats(
@@ -203,9 +211,10 @@ final class SupervisorCoreControlEndpointTests: XCTestCase {
             start: {}, stop: {}, rebuild: { _ in },
             update: { version, backup in try await recorder.record(version: version, backup: backup) }
         )
-        let blocked = await blockedEndpoint.response(to: request(
-            "/core/update", method: "POST", body: #"{"version":"2026.12.4","backup":true}"#
-        ))
+        let blocked = await blockedEndpoint.response(
+            to: request(
+                "/core/update", method: "POST", body: #"{"version":"2026.12.4","backup":true}"#
+            ))
         XCTAssertEqual(blocked.status, 400)
         let callsAfterBlocked = await recorder.allCalls()
         XCTAssertTrue(callsAfterBlocked.isEmpty)
@@ -215,9 +224,10 @@ final class SupervisorCoreControlEndpointTests: XCTestCase {
             start: {}, stop: {}, rebuild: { _ in },
             update: { version, backup in try await recorder.record(version: version, backup: backup) }
         )
-        let ok = await endpoint.response(to: request(
-            "/core/update", method: "POST", body: #"{"version":"2026.12.4","backup":true}"#
-        ))
+        let ok = await endpoint.response(
+            to: request(
+                "/core/update", method: "POST", body: #"{"version":"2026.12.4","backup":true}"#
+            ))
         XCTAssertEqual(ok.status, 200)
         let okDefault = await endpoint.response(to: request("/core/update", method: "POST"))
         XCTAssertEqual(okDefault.status, 200)
@@ -250,21 +260,27 @@ final class SupervisorCoreControlEndpointTests: XCTestCase {
             ),
             "2026.12.3"
         )
-        XCTAssertThrowsError(try MachaRuntime.resolveCoreUpdateTarget(
-            requestedVersion: "2026.11.9", installedVersion: "2026.12.0", latestVersion: "2026.12.4"
-        ))
-        XCTAssertThrowsError(try MachaRuntime.resolveCoreUpdateTarget(
-            requestedVersion: "2026.12.0", installedVersion: "2026.12.0", latestVersion: "2026.12.4"
-        ))
-        XCTAssertThrowsError(try MachaRuntime.resolveCoreUpdateTarget(
-            requestedVersion: nil, installedVersion: "2026.12.0", latestVersion: nil
-        ))
+        XCTAssertThrowsError(
+            try MachaRuntime.resolveCoreUpdateTarget(
+                requestedVersion: "2026.11.9", installedVersion: "2026.12.0", latestVersion: "2026.12.4"
+            ))
+        XCTAssertThrowsError(
+            try MachaRuntime.resolveCoreUpdateTarget(
+                requestedVersion: "2026.12.0", installedVersion: "2026.12.0", latestVersion: "2026.12.4"
+            ))
+        XCTAssertThrowsError(
+            try MachaRuntime.resolveCoreUpdateTarget(
+                requestedVersion: nil, installedVersion: "2026.12.0", latestVersion: nil
+            ))
     }
 
-    private func request(_ target: String, method: String = "GET", body: String = "",
-                         accept: String? = nil) -> SupervisorHTTPRequest {
-        SupervisorHTTPRequest(method: method, target: target, range: nil,
-                              body: Data(body.utf8), accept: accept)
+    private func request(
+        _ target: String, method: String = "GET", body: String = "",
+        accept: String? = nil
+    ) -> SupervisorHTTPRequest {
+        SupervisorHTTPRequest(
+            method: method, target: target, range: nil,
+            body: Data(body.utf8), accept: accept)
     }
 
     private func decodeData(_ response: SupervisorHTTPResponse) throws -> [String: Any] {

@@ -73,7 +73,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         action: nil
     )
     let hostPowerDisclaimerLabel = NSTextField(
-        wrappingLabelWithString: "Ensure macHA is configured to launch on boot (for example, in System Settings > General > Login Items). Otherwise, rebooting will make Home Assistant unavailable until you log in and open macHA manually."
+        wrappingLabelWithString:
+            "Ensure macHA is configured to launch on boot (for example, in System Settings > General > Login Items). Otherwise, rebooting will make Home Assistant unavailable until you log in and open macHA manually."
     )
     let bluetoothProxyCheckbox = NSButton(
         checkboxWithTitle: "Share this Mac's Bluetooth with Home Assistant",
@@ -81,7 +82,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         action: nil
     )
     let bluetoothProxyDescriptionLabel = NSTextField(
-        wrappingLabelWithString: "Exposes nearby Bluetooth Low Energy devices to Home Assistant via the ESPHome Bluetooth Proxy integration. Takes effect immediately."
+        wrappingLabelWithString:
+            "Exposes nearby Bluetooth Low Energy devices to Home Assistant via the ESPHome Bluetooth Proxy integration. Takes effect immediately."
     )
     let bluetoothProxyStatusLabel = NSTextField(wrappingLabelWithString: "")
     let bluetoothProxyStatusContainer = NSView()
@@ -95,13 +97,15 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     let wifiLocationTitleLabel = NSTextField(wrappingLabelWithString: "")
     let wifiLocationButton = NSButton(title: "", target: nil, action: nil)
     let wifiLocationDescriptionLabel = NSTextField(
-        wrappingLabelWithString: "macOS requires Location Services permission to expose Wi-Fi network names (SSIDs) to Home Assistant."
+        wrappingLabelWithString:
+            "macOS requires Location Services permission to expose Wi-Fi network names (SSIDs) to Home Assistant."
     )
     let microphonePermissionBanner = NSBox()
     let microphonePermissionTitleLabel = NSTextField(wrappingLabelWithString: "")
     let microphonePermissionButton = NSButton(title: "Open Microphone Settings…", target: nil, action: nil)
     let microphonePermissionDescriptionLabel = NSTextField(
-        wrappingLabelWithString: "macOS requires Microphone permission for Home Assistant apps that capture audio input."
+        wrappingLabelWithString:
+            "macOS requires Microphone permission for Home Assistant apps that capture audio input."
     )
 
     var restartNoticeText: String { restartNoticeLabel.stringValue }
@@ -132,11 +136,12 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         let folderChanged = SharedFolder.allCases.contains {
             $0.mountedInCore && origins.customURL(for: $0) != baseline.customURL(for: $0)
         }
-        let serialChanged: Bool = if let serialBaseline = coreRunningSerialPorts {
-            serialPortConfigurations != serialBaseline
-        } else {
-            false
-        }
+        let serialChanged: Bool =
+            if let serialBaseline = coreRunningSerialPorts {
+                serialPortConfigurations != serialBaseline
+            } else {
+                false
+            }
         return folderChanged || serialChanged
     }
 
@@ -144,21 +149,24 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         guard !restartingCore else { return [] }
         return installedApps.compactMap { app in
             guard app.state == .running,
-                  !restartingApps.contains(app.slug) else {
+                !restartingApps.contains(app.slug)
+            else {
                 return nil
             }
-            let folderAffected: Bool = if let baseline = appRunningOrigins[app.slug] {
-                app.sharedFolders.contains {
-                    origins.customURL(for: $0) != baseline.customURL(for: $0)
+            let folderAffected: Bool =
+                if let baseline = appRunningOrigins[app.slug] {
+                    app.sharedFolders.contains {
+                        origins.customURL(for: $0) != baseline.customURL(for: $0)
+                    }
+                } else {
+                    false
                 }
-            } else {
-                false
-            }
-            let serialAffected: Bool = if app.usesUART, let baseline = appRunningSerialPorts[app.slug] {
-                serialPortConfigurations != baseline
-            } else {
-                false
-            }
+            let serialAffected: Bool =
+                if app.usesUART, let baseline = appRunningSerialPorts[app.slug] {
+                    serialPortConfigurations != baseline
+                } else {
+                    false
+                }
             return (folderAffected || serialAffected) ? app.slug : nil
         }.sorted()
     }
@@ -292,10 +300,11 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
 
     func updateRuntimeState(coreState: CoreState?, installedApps: [InstalledApp]) {
         let coreIsRunning: Bool = if case .running = coreState { true } else { false }
-        let coreIsTransitional: Bool = switch coreState {
-        case .stopping, .starting, .downloading: true
-        default: false
-        }
+        let coreIsTransitional: Bool =
+            switch coreState {
+            case .stopping, .starting, .downloading: true
+            default: false
+            }
 
         if restartingCore {
             if coreIsTransitional {
@@ -503,16 +512,20 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
                 let id = String(stripped.dropFirst("usbserial-".count))
                 friendly = id.isEmpty ? "USB Serial" : "USB Serial (\(id))"
             } else if stripped.hasPrefix("usbmodem") {
-                let id = String(stripped.dropFirst("usbmodem".count)).trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
+                let id = String(stripped.dropFirst("usbmodem".count)).trimmingCharacters(
+                    in: CharacterSet(charactersIn: "-_"))
                 friendly = id.isEmpty ? "USB Modem" : "USB Modem (\(id))"
             } else if stripped.hasPrefix("SLAB_USBtoUART") {
-                let suffix = String(stripped.dropFirst("SLAB_USBtoUART".count)).trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
+                let suffix = String(stripped.dropFirst("SLAB_USBtoUART".count)).trimmingCharacters(
+                    in: CharacterSet(charactersIn: "-_"))
                 friendly = suffix.isEmpty ? "Silicon Labs USB-to-UART" : "Silicon Labs USB-to-UART (\(suffix))"
             } else if stripped.hasPrefix("wchusbserial") {
-                let id = String(stripped.dropFirst("wchusbserial".count)).trimmingCharacters(in: CharacterSet(charactersIn: "-_"))
+                let id = String(stripped.dropFirst("wchusbserial".count)).trimmingCharacters(
+                    in: CharacterSet(charactersIn: "-_"))
                 friendly = id.isEmpty ? "CH340 USB Serial" : "CH340 USB Serial (\(id))"
             } else {
-                friendly = stripped
+                friendly =
+                    stripped
                     .replacingOccurrences(of: "-", with: " ")
                     .replacingOccurrences(of: "_", with: " ")
             }

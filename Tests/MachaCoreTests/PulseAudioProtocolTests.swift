@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class PulseAudioProtocolTests: XCTestCase {

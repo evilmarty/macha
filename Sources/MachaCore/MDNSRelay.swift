@@ -28,16 +28,20 @@ enum MDNSDirection: Equatable {
     case ignore
 }
 
-func mdnsDirection(index: UInt32, gateway: UInt32, lan: Set<UInt32>, senderIsGuest: Bool,
-                   senderPort: UInt16, multicastDestination: Bool, response: Bool) -> MDNSDirection {
+func mdnsDirection(
+    index: UInt32, gateway: UInt32, lan: Set<UInt32>, senderIsGuest: Bool,
+    senderPort: UInt16, multicastDestination: Bool, response: Bool
+) -> MDNSDirection {
     guard senderPort == 5353, multicastDestination else { return .ignore }
     if index == gateway, senderIsGuest, !response { return .guestQuery }
     if lan.contains(index), response { return .lanResponse }
     return .ignore
 }
 
-func mdnsIPv6LANResponse(index: UInt32, lan: Set<UInt32>, senderPort: UInt16,
-                         multicastDestination: Bool, response: Bool) -> Bool {
+func mdnsIPv6LANResponse(
+    index: UInt32, lan: Set<UInt32>, senderPort: UInt16,
+    multicastDestination: Bool, response: Bool
+) -> Bool {
     lan.contains(index) && senderPort == 5353 && multicastDestination && response
 }
 
@@ -227,13 +231,14 @@ func mdnsQueryMatchesLocalService(_ packet: Data, service: MDNSLocalService) -> 
         "_services._dns-sd._udp.local",
         service.serviceType.lowercased(),
         service.fullInstanceName.lowercased(),
-        service.hostName.lowercased()
+        service.hostName.lowercased(),
     ]
 
     var offset = 12
     for _ in 0..<questionCount {
         guard let (name, nextOffset) = mdnsReadDNSName(in: packet, from: offset),
-              nextOffset + 4 <= packet.count else {
+            nextOffset + 4 <= packet.count
+        else {
             return false
         }
         if targets.contains(name.lowercased()) {
@@ -307,9 +312,10 @@ final class MDNSRelay: @unchecked Sendable {
         var groupAddress = in_addr()
         var groupIPv6Address = in6_addr()
         guard inet_pton(AF_INET, guest, &guestAddress) == 1,
-              inet_pton(AF_INET, gateway, &gatewayAddress) == 1,
-              inet_pton(AF_INET, "224.0.0.251", &groupAddress) == 1,
-              inet_pton(AF_INET6, "ff02::fb", &groupIPv6Address) == 1 else {
+            inet_pton(AF_INET, gateway, &gatewayAddress) == 1,
+            inet_pton(AF_INET, "224.0.0.251", &groupAddress) == 1,
+            inet_pton(AF_INET6, "ff02::fb", &groupIPv6Address) == 1
+        else {
             throw MDNSRelayError.system("Invalid mDNS address", EINVAL)
         }
         let interfaces = try Self.interfaces(gateway: gatewayAddress)
@@ -416,7 +422,9 @@ final class MDNSRelay: @unchecked Sendable {
         closed = true
         let waiters = stopWaiters
         stopWaiters.removeAll()
-        waiters.forEach { $0.resume() }
+        for waiter in waiters {
+            waiter.resume()
+        }
     }
 
     private func disableIPv6(_ error: Error) {
@@ -428,7 +436,8 @@ final class MDNSRelay: @unchecked Sendable {
     }
 
     private static func interfaces(gateway: in_addr) throws
-        -> (gateway: MDNSInterface, lan: [MDNSInterface], lanIPv6: [UInt32]) {
+        -> (gateway: MDNSInterface, lan: [MDNSInterface], lanIPv6: [UInt32])
+    {
         var first: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&first) == 0 else { throw MDNSRelayError.system("Could not enumerate interfaces", errno) }
         defer { freeifaddrs(first) }
@@ -441,8 +450,9 @@ final class MDNSRelay: @unchecked Sendable {
             let value = entry.pointee
             let flags = Int32(value.ifa_flags)
             guard let address = value.ifa_addr,
-                  flags & IFF_UP != 0, flags & IFF_RUNNING != 0, flags & IFF_MULTICAST != 0,
-                  flags & IFF_POINTOPOINT == 0 else { continue }
+                flags & IFF_UP != 0, flags & IFF_RUNNING != 0, flags & IFF_MULTICAST != 0,
+                flags & IFF_POINTOPOINT == 0
+            else { continue }
             let name = String(cString: value.ifa_name)
             let index = if_nametoindex(value.ifa_name)
             guard index != 0 else { continue }
@@ -522,8 +532,11 @@ final class MDNSRelay: @unchecked Sendable {
             guard bound == 0 else { throw MDNSRelayError.system("Could not bind IPv6 mDNS port", errno) }
             for index in interfaces {
                 var membership = ipv6_mreq(ipv6mr_multiaddr: group, ipv6mr_interface: index)
-                guard setsockopt(fd, IPPROTO_IPV6, IPV6_JOIN_GROUP, &membership,
-                                 socklen_t(MemoryLayout<ipv6_mreq>.size)) == 0 else {
+                guard
+                    setsockopt(
+                        fd, IPPROTO_IPV6, IPV6_JOIN_GROUP, &membership,
+                        socklen_t(MemoryLayout<ipv6_mreq>.size)) == 0
+                else {
                     throw MDNSRelayError.system("Could not join IPv6 mDNS multicast", errno)
                 }
             }
@@ -557,10 +570,12 @@ final class MDNSRelay: @unchecked Sendable {
             for _ in 0..<64 {
                 guard let packet = try readIPv6Packet(fdIPv6) else { return }
                 guard packet.data.count >= 12,
-                      mdnsIPv6LANResponse(index: packet.index, lan: lanIPv6Indices,
-                                         senderPort: UInt16(bigEndian: packet.sender.sin6_port),
-                                         multicastDestination: packet.multicastDestination,
-                                         response: packet.data[2] & 0x80 != 0) else { continue }
+                    mdnsIPv6LANResponse(
+                        index: packet.index, lan: lanIPv6Indices,
+                        senderPort: UInt16(bigEndian: packet.sender.sin6_port),
+                        multicastDestination: packet.multicastDestination,
+                        response: packet.data[2] & 0x80 != 0)
+                else { continue }
                 let now = ProcessInfo.processInfo.systemUptime
                 guard !loopGuard.isEcho(packet.data, index: packet.index, now: now) else { continue }
                 try send(packet.data, via: gateway, now: now)
@@ -610,14 +625,16 @@ final class MDNSRelay: @unchecked Sendable {
             let length = Int(header.cmsg_len)
             guard length >= headerSize, offset + length <= Int(message.msg_controllen) else { break }
             if header.cmsg_level == IPPROTO_IPV6, header.cmsg_type == IPV6_2292PKTINFO,
-               length >= headerSize + MemoryLayout<in6_pktinfo>.size {
+                length >= headerSize + MemoryLayout<in6_pktinfo>.size
+            {
                 let info: in6_pktinfo = control.withUnsafeBytes {
                     $0.loadUnaligned(fromByteOffset: offset + headerSize, as: in6_pktinfo.self)
                 }
                 let destination = withUnsafeBytes(of: info.ipi6_addr) { Data($0) }
                 let group = withUnsafeBytes(of: groupIPv6) { Data($0) }
-                return IPv6Packet(data: Data(bytes.prefix(count)), index: info.ipi6_ifindex,
-                                  multicastDestination: destination == group, sender: sender)
+                return IPv6Packet(
+                    data: Data(bytes.prefix(count)), index: info.ipi6_ifindex,
+                    multicastDestination: destination == group, sender: sender)
             }
             offset += (length + 3) & ~3
         }
@@ -664,12 +681,14 @@ final class MDNSRelay: @unchecked Sendable {
             let length = Int(header.cmsg_len)
             guard length >= headerSize, offset + length <= Int(message.msg_controllen) else { break }
             if header.cmsg_level == IPPROTO_IP, header.cmsg_type == IP_PKTINFO,
-               length >= headerSize + MemoryLayout<in_pktinfo>.size {
+                length >= headerSize + MemoryLayout<in_pktinfo>.size
+            {
                 let info: in_pktinfo = control.withUnsafeBytes {
                     $0.loadUnaligned(fromByteOffset: offset + headerSize, as: in_pktinfo.self)
                 }
-                return Packet(data: Data(bytes.prefix(count)), index: info.ipi_ifindex,
-                              destination: info.ipi_addr, sender: sender)
+                return Packet(
+                    data: Data(bytes.prefix(count)), index: info.ipi_ifindex,
+                    destination: info.ipi_addr, sender: sender)
             }
             offset += (length + 3) & ~3
         }
@@ -680,11 +699,13 @@ final class MDNSRelay: @unchecked Sendable {
         guard packet.data.count >= 12 else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if loopGuard.isEcho(packet.data, index: packet.index, now: now) { return }
-        switch mdnsDirection(index: packet.index, gateway: gateway.index, lan: lanIndices,
-                             senderIsGuest: packet.sender.sin_addr.s_addr == guest.s_addr,
-                             senderPort: UInt16(bigEndian: packet.sender.sin_port),
-                             multicastDestination: packet.destination.s_addr == group.s_addr,
-                             response: packet.data[2] & 0x80 != 0) {
+        switch mdnsDirection(
+            index: packet.index, gateway: gateway.index, lan: lanIndices,
+            senderIsGuest: packet.sender.sin_addr.s_addr == guest.s_addr,
+            senderPort: UInt16(bigEndian: packet.sender.sin_port),
+            multicastDestination: packet.destination.s_addr == group.s_addr,
+            response: packet.data[2] & 0x80 != 0)
+        {
         case .guestQuery:
             if let service = localService, mdnsQueryMatchesLocalService(packet.data, service: service) {
                 let response = mdnsEncodeLocalServiceAnnouncement(service, ttl: 120)
@@ -729,8 +750,11 @@ final class MDNSRelay: @unchecked Sendable {
 
     private func sendIPv6(_ packet: Data, fd: Int32, index: UInt32, now: TimeInterval) throws {
         var outgoing = index
-        guard setsockopt(fd, IPPROTO_IPV6, IPV6_MULTICAST_IF, &outgoing,
-                         socklen_t(MemoryLayout<UInt32>.size)) == 0 else {
+        guard
+            setsockopt(
+                fd, IPPROTO_IPV6, IPV6_MULTICAST_IF, &outgoing,
+                socklen_t(MemoryLayout<UInt32>.size)) == 0
+        else {
             throw MDNSRelayError.system("Could not select IPv6 mDNS interface", errno)
         }
         var destination = sockaddr_in6()

@@ -1,45 +1,54 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorSharedFoldersTests: XCTestCase {
     func testCreatesSharedFolderAndRejectsSymlinks() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
         let share = try SupervisorSharedFolders.prepare(.share, in: root)
         XCTAssertEqual(share.lastPathComponent, "share")
-        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("media"),
-                                                   withDestinationURL: share)
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("media"),
+            withDestinationURL: share)
         XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.media, in: root))
         let config = root.appendingPathComponent("config")
-        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("ssl"),
-                                                   withDestinationURL: share)
+        try FileManager.default.createDirectory(
+            at: config, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("ssl"),
+            withDestinationURL: share)
         XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.ssl, in: root))
         let publicConfigs = try SupervisorSharedFolders.prepare(.allAppConfigs, in: root)
         XCTAssertEqual(publicConfigs.lastPathComponent, "app_configs")
         XCTAssertNotEqual(publicConfigs, root.appendingPathComponent("apps"))
         let appConfig = try SupervisorSharedFolders.prepare(.appConfig, in: root, slug: "core_example")
         XCTAssertEqual(appConfig, publicConfigs.appendingPathComponent("core_example", isDirectory: true))
-        try FileManager.default.createSymbolicLink(at: publicConfigs.appendingPathComponent("core_bad"),
-                                                   withDestinationURL: share)
+        try FileManager.default.createSymbolicLink(
+            at: publicConfigs.appendingPathComponent("core_bad"),
+            withDestinationURL: share)
         XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.appConfig, in: root, slug: "core_bad"))
         XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.appConfig, in: root, slug: "../bad"))
-        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("backups"),
-                                                   withDestinationURL: share)
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("backups"),
+            withDestinationURL: share)
         XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.backup, in: root))
     }
 
     func testCustomOriginsResolveAndValidate() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let customRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: customRoot, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: customRoot, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer {
             try? FileManager.default.removeItem(at: root)
             try? FileManager.default.removeItem(at: customRoot)
@@ -51,11 +60,13 @@ final class SupervisorSharedFoldersTests: XCTestCase {
         let customBackup = customRoot.appendingPathComponent("backup", isDirectory: true)
         let customAppConfigs = customRoot.appendingPathComponent("app_configs", isDirectory: true)
         for dir in [customMedia, customShare, customBackup, customAppConfigs] {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o755])
+            try FileManager.default.createDirectory(
+                at: dir, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o755])
         }
-        try FileManager.default.createDirectory(at: customSSL, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: customSSL, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
 
         var origins = SharedFolderOrigins()
         origins.setCustomURL(customMedia, for: .media)
@@ -103,8 +114,9 @@ final class SupervisorSharedFoldersTests: XCTestCase {
 
     func testLocalAppsAndAddonsResolveToAddonsLocalAndRejectSymlinks() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
 
         let localApps = try SupervisorSharedFolders.prepare(.localApps, in: root)
@@ -112,14 +124,16 @@ final class SupervisorSharedFoldersTests: XCTestCase {
         let expected = root.appendingPathComponent("addons/local", isDirectory: true)
         XCTAssertEqual(localApps, expected)
         XCTAssertEqual(addons, expected)
-        XCTAssertTrue(SupervisorSharedFolders.sharedFolders(for: [
-            .init(folder: .localApps, readOnly: false),
-            .init(folder: .addons, readOnly: true)
-        ]).isEmpty)
+        XCTAssertTrue(
+            SupervisorSharedFolders.sharedFolders(for: [
+                .init(folder: .localApps, readOnly: false),
+                .init(folder: .addons, readOnly: true),
+            ]).isEmpty)
 
         let target = root.appendingPathComponent("target", isDirectory: true)
-        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: target, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         try FileManager.default.removeItem(at: expected)
         try FileManager.default.createSymbolicLink(at: expected, withDestinationURL: target)
         XCTAssertThrowsError(try SupervisorSharedFolders.prepare(.localApps, in: root))

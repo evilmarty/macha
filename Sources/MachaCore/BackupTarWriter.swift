@@ -11,8 +11,10 @@ private final class BackupTarSink {
     }
 }
 
-private func backupTarWrite(_ archive: OpaquePointer?, _ context: UnsafeMutableRawPointer?,
-                            _ bytes: UnsafeRawPointer?, _ count: Int) -> Int {
+private func backupTarWrite(
+    _ archive: OpaquePointer?, _ context: UnsafeMutableRawPointer?,
+    _ bytes: UnsafeRawPointer?, _ count: Int
+) -> Int {
     guard let context, let bytes else { return -1 }
     let sink = Unmanaged<BackupTarSink>.fromOpaque(context).takeUnretainedValue()
     do {
@@ -40,9 +42,11 @@ final class BackupTarWriter {
         self.archive = archive
         sink = BackupTarSink(write: write)
         guard archive_write_set_format_pax_restricted(archive) == 0,
-              (!compressed || archive_write_add_filter_gzip(archive) == 0),
-              archive_write_open(archive, Unmanaged.passUnretained(sink).toOpaque(),
-                                 nil, backupTarWrite, nil) == 0 else {
+            !compressed || archive_write_add_filter_gzip(archive) == 0,
+            archive_write_open(
+                archive, Unmanaged.passUnretained(sink).toOpaque(),
+                nil, backupTarWrite, nil) == 0
+        else {
             _ = archive_write_free(archive)
             throw sink.error ?? Error.archiveFailure
         }

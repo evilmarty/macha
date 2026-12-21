@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 private actor AppTestGuest: SupervisorAppGuest {
@@ -184,9 +185,11 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         try await registry.register(app())
         try await runtime.activate()
         try await runtime.start("core_example")
-        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
-            "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/app"
-        ])
+        let definition = try SupervisorAppDefinition(
+            slug: "core_example",
+            configuration: [
+                "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            ])
         let update = Task { try await runtime.update(definition) }
         await gate.wait()
         await guest.exit(7)
@@ -220,9 +223,11 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         try await registry.register(app())
         try await runtime.activate()
         try await runtime.start("core_example")
-        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
-            "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/app"
-        ])
+        let definition = try SupervisorAppDefinition(
+            slug: "core_example",
+            configuration: [
+                "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            ])
         do {
             try await runtime.update(definition)
             XCTFail("The update should fail")
@@ -240,9 +245,11 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
         let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
-        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
-            "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/app"
-        ])
+        let definition = try SupervisorAppDefinition(
+            slug: "core_example",
+            configuration: [
+                "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            ])
         let first = AppTestGuest()
         let second = AppTestGuest()
         let launches = AppLaunchSequence([first, second])
@@ -267,7 +274,8 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         XCTAssertNil(removed)
         let secondStops = await second.stops
         XCTAssertEqual(secondStops, 1)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("data/core_example").path))
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent("data/core_example").path))
         try await runtime.suspend()
     }
 
@@ -279,8 +287,9 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         let reports = AppReports()
         let guest = AppTestGuest()
         try await registry.register(app())
-        let runtime = SupervisorAppRuntime(registry: registry, data: data, launch: { _, _ in guest },
-                                           report: { reports.append($0) })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data, launch: { _, _ in guest },
+            report: { reports.append($0) })
         try await runtime.activate()
         try await runtime.configure("core_example", options: Data(#"{"password":"secret-value"}"#.utf8))
         try await runtime.start("core_example")
@@ -306,18 +315,24 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         let guest = AppTestGuest()
         let gate = AppLaunchGate()
         try await registry.register(app())
-        let runtime = SupervisorAppRuntime(registry: registry, data: data, launch: { _, _ in
-            await gate.launch(guest)
-        }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data,
+            launch: { _, _ in
+                await gate.launch(guest)
+            }, report: { _ in })
         try await runtime.activate()
         let start = Task { try await runtime.start("core_example") }
         await gate.waitForLaunch()
         let suspend = Task { try await runtime.suspend() }
         var rejected = false
         for _ in 0..<100 {
-            do { try await runtime.start("other") }
-            catch SupervisorAppRuntimeError.unavailable { rejected = true; break }
-            catch SupervisorAppRegistryError.notFound { await Task.yield(); continue }
+            do { try await runtime.start("other") } catch SupervisorAppRuntimeError.unavailable {
+                rejected = true
+                break
+            } catch SupervisorAppRegistryError.notFound {
+                await Task.yield()
+                continue
+            }
             XCTFail("Unexpected runtime state")
             break
         }
@@ -336,12 +351,15 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
         let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
-        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
-            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"
-        ])
+        let definition = try SupervisorAppDefinition(
+            slug: "core_example",
+            configuration: [
+                "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            ])
         let digest = "sha256:" + String(repeating: "a", count: 64)
-        let runtime = SupervisorAppRuntime(registry: registry, data: data, launch: { _, _ in AppTestGuest() },
-                                           resolve: { _ in digest }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data, launch: { _, _ in AppTestGuest() },
+            resolve: { _ in digest }, report: { _ in })
         try await runtime.activate()
         try await runtime.prepare(definition)
         let saved = try await registry.get(definition.slug)
@@ -376,8 +394,9 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         XCTAssertEqual(stopped?.state, .stopped)
         let stops = await guest.stops
         XCTAssertEqual(stops, 1)
-        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("data/core_example/options.json")),
-                       record.options)
+        XCTAssertEqual(
+            try Data(contentsOf: directory.appendingPathComponent("data/core_example/options.json")),
+            record.options)
         try await runtime.suspend()
     }
 
@@ -387,9 +406,11 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
         let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
         try await registry.register(app())
-        let runtime = SupervisorAppRuntime(registry: registry, data: data, launch: { _, _ in
-            throw CocoaError(.fileReadUnknown)
-        }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data,
+            launch: { _, _ in
+                throw CocoaError(.fileReadUnknown)
+            }, report: { _ in })
         try await runtime.activate()
         do {
             try await runtime.start("core_example")
@@ -405,9 +426,11 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
         let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
-        let definition = try SupervisorAppDefinition(slug: "core_example", configuration: [
-            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app"
-        ])
+        let definition = try SupervisorAppDefinition(
+            slug: "core_example",
+            configuration: [
+                "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/app",
+            ])
         let firstDigest = "sha256:" + String(repeating: "a", count: 64)
         let secondDigest = "sha256:" + String(repeating: "b", count: 64)
         let digests = LockedBox([firstDigest, secondDigest])
@@ -494,18 +517,21 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
         let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
-        let autoApp = SupervisorAppRecord(slug: "core_auto", image: "ghcr.io/example/app:1",
-                                          imageDigest: "sha256:" + String(repeating: "a", count: 64),
-                                          version: "1", options: Data("{}".utf8),
-                                          boot: .auto, bootConfig: .auto, state: .stopped)
-        let manualApp = SupervisorAppRecord(slug: "core_manual", image: "ghcr.io/example/app:1",
-                                            imageDigest: "sha256:" + String(repeating: "a", count: 64),
-                                            version: "1", options: Data("{}".utf8),
-                                            boot: .manual, bootConfig: .manual, state: .stopped)
+        let autoApp = SupervisorAppRecord(
+            slug: "core_auto", image: "ghcr.io/example/app:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+            version: "1", options: Data("{}".utf8),
+            boot: .auto, bootConfig: .auto, state: .stopped)
+        let manualApp = SupervisorAppRecord(
+            slug: "core_manual", image: "ghcr.io/example/app:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+            version: "1", options: Data("{}".utf8),
+            boot: .manual, bootConfig: .manual, state: .stopped)
         try await registry.register(autoApp)
         try await registry.register(manualApp)
-        let runtime = SupervisorAppRuntime(registry: registry, data: data,
-                                           launch: { _, _ in AppTestGuest() }, report: { _ in })
+        let runtime = SupervisorAppRuntime(
+            registry: registry, data: data,
+            launch: { _, _ in AppTestGuest() }, report: { _ in })
         try await runtime.activate()
         await runtime.startAutoBootApps()
         let autoState = try await registry.get("core_auto")?.state
@@ -520,10 +546,11 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
         let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
-        let record = SupervisorAppRecord(slug: "core_example", image: "ghcr.io/example/app:1",
-                                         imageDigest: "sha256:" + String(repeating: "a", count: 64),
-                                         version: "1", options: Data("{}".utf8),
-                                         watchdog: true, state: .stopped)
+        let record = SupervisorAppRecord(
+            slug: "core_example", image: "ghcr.io/example/app:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+            version: "1", options: Data("{}".utf8),
+            watchdog: true, state: .stopped)
         try await registry.register(record)
         let guests = LockedGuestList()
         let runtime = SupervisorAppRuntime(
@@ -569,11 +596,12 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("state"))
         let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
-        let record = SupervisorAppRecord(slug: "core_example", image: "ghcr.io/example/app:1",
-                                         imageDigest: "sha256:" + String(repeating: "a", count: 64),
-                                         version: "1", options: Data("{}".utf8),
-                                         watchdog: true, watchdogURL: "http://[HOST]:[PORT:8099]/health",
-                                         state: .stopped)
+        let record = SupervisorAppRecord(
+            slug: "core_example", image: "ghcr.io/example/app:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64),
+            version: "1", options: Data("{}".utf8),
+            watchdog: true, watchdogURL: "http://[HOST]:[PORT:8099]/health",
+            state: .stopped)
         try await registry.register(record)
         let guests = LockedGuestList()
         let probedURLs = LockedURLBox()
@@ -617,14 +645,18 @@ final class SupervisorAppRuntimeTests: XCTestCase {
             report: { _ in }
         )
         try await runtime.activate()
-        let first = try SupervisorAppDefinition(slug: "core_first", configuration: [
-            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/first",
-            "ingress": true, "ingress_port": 0
-        ])
-        let second = try SupervisorAppDefinition(slug: "core_second", configuration: [
-            "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/second",
-            "ingress": true, "ingress_port": 0
-        ])
+        let first = try SupervisorAppDefinition(
+            slug: "core_first",
+            configuration: [
+                "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/first",
+                "ingress": true, "ingress_port": 0,
+            ])
+        let second = try SupervisorAppDefinition(
+            slug: "core_second",
+            configuration: [
+                "version": "1", "arch": ["aarch64"], "image": "ghcr.io/example/second",
+                "ingress": true, "ingress_port": 0,
+            ])
         try await runtime.prepare(first)
         try await runtime.prepare(second)
         let firstRecord = try await registry.get("core_first")
@@ -635,10 +667,12 @@ final class SupervisorAppRuntimeTests: XCTestCase {
         XCTAssertTrue(SupervisorAppIngress.dynamicPortRange.contains(secondPort))
         XCTAssertNotEqual(firstPort, secondPort)
 
-        let firstV2 = try SupervisorAppDefinition(slug: "core_first", configuration: [
-            "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/first",
-            "ingress": true, "ingress_port": 0
-        ])
+        let firstV2 = try SupervisorAppDefinition(
+            slug: "core_first",
+            configuration: [
+                "version": "2", "arch": ["aarch64"], "image": "ghcr.io/example/first",
+                "ingress": true, "ingress_port": 0,
+            ])
         try await runtime.update(firstV2)
         let updatedFirstRecord = try await registry.get("core_first")
         let preservedPort = try XCTUnwrap(updatedFirstRecord?.ingress?.port)
@@ -647,15 +681,17 @@ final class SupervisorAppRuntimeTests: XCTestCase {
     }
 
     private func app() -> SupervisorAppRecord {
-        SupervisorAppRecord(slug: "core_example", image: "ghcr.io/example/app:1",
-                            imageDigest: "sha256:" + String(repeating: "a", count: 64), version: "1",
-                            options: Data("{}".utf8), state: .stopped)
+        SupervisorAppRecord(
+            slug: "core_example", image: "ghcr.io/example/app:1",
+            imageDigest: "sha256:" + String(repeating: "a", count: 64), version: "1",
+            options: Data("{}".utf8), state: .stopped)
     }
 
     private func makeDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         return directory
     }
 }

@@ -27,19 +27,23 @@ actor SupervisorSecurityEndpoint {
 
     func response(to request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
         guard request.range == nil, request.upload == nil,
-              let url = URLComponents(string: request.target),
-              url.scheme == nil, url.host == nil, url.query == nil,
-              url.fragment == nil, url.percentEncodedPath == url.path else {
+            let url = URLComponents(string: request.target),
+            url.scheme == nil, url.host == nil, url.query == nil,
+            url.fragment == nil, url.percentEncodedPath == url.path
+        else {
             return .error(400, "Invalid security request")
         }
         switch url.path {
         case "/security/info":
             guard request.method == "GET" else { return .error(405, "Method not allowed") }
             guard validEmptyBody(request.body) else { return .error(400, "Invalid security request") }
-            return json(["result": "ok", "data": [
-                "pwned": configuration.pwned,
-                "force_security": configuration.forceSecurity
-            ]])
+            return json([
+                "result": "ok",
+                "data": [
+                    "pwned": configuration.pwned,
+                    "force_security": configuration.forceSecurity,
+                ],
+            ])
         case "/security/options":
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
             return updateOptions(request)
@@ -53,8 +57,9 @@ actor SupervisorSecurityEndpoint {
 
     private func updateOptions(_ request: SupervisorHTTPRequest) -> SupervisorHTTPResponse {
         guard !request.body.isEmpty,
-              let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
-              Set(body.keys).isSubset(of: ["pwned", "force_security"]) else {
+            let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+            Set(body.keys).isSubset(of: ["pwned", "force_security"])
+        else {
             return .error(400, "Invalid security options")
         }
         var updated = configuration
@@ -114,14 +119,16 @@ actor SupervisorSecurityEndpoint {
         defer { close(fileFD) }
         var fileStat = stat()
         guard fstat(fileFD, &fileStat) == 0, (fileStat.st_mode & S_IFMT) == S_IFREG,
-              fileStat.st_uid == getuid(), fileStat.st_mode & 0o077 == 0 else { return nil }
+            fileStat.st_uid == getuid(), fileStat.st_mode & 0o077 == 0
+        else { return nil }
         let handle = FileHandle(fileDescriptor: fileFD, closeOnDealloc: false)
         return try? handle.readToEnd()
     }
 
     private static func savePrivateFile(_ data: Data, named name: String, in directory: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let dirFD = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard dirFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(dirFD) }

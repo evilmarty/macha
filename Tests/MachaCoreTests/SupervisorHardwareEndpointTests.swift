@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import MachaCore
 
 final class SupervisorHardwareEndpointTests: XCTestCase {
@@ -42,7 +43,7 @@ final class SupervisorHardwareEndpointTests: XCTestCase {
                         name: "USB Audio Interface",
                         hasInput: true,
                         hasOutput: true
-                    )
+                    ),
                 ])
             }
         )
@@ -67,19 +68,29 @@ final class SupervisorHardwareEndpointTests: XCTestCase {
         let audio = try XCTUnwrap(audioData["audio"] as? [String: Any])
         let input = try XCTUnwrap(audio["input"] as? [String: String])
         let output = try XCTUnwrap(audio["output"] as? [String: String])
-        XCTAssertEqual(input, [
-            "macha_input.BuiltInMicrophoneDevice": "MacBook Pro Microphone",
-            "macha_input.USB_Audio_Interface_1": "USB Audio Interface"
-        ])
-        XCTAssertEqual(output, [
-            "macha_output.BuiltInSpeakerDevice": "MacBook Pro Speakers",
-            "macha_output.USB_Audio_Interface_1": "USB Audio Interface"
-        ])
+        XCTAssertEqual(
+            input,
+            [
+                "macha_input.BuiltInMicrophoneDevice": "MacBook Pro Microphone",
+                "macha_input.USB_Audio_Interface_1": "USB Audio Interface",
+            ])
+        XCTAssertEqual(
+            output,
+            [
+                "macha_output.BuiltInSpeakerDevice": "MacBook Pro Speakers",
+                "macha_output.USB_Audio_Interface_1": "USB Audio Interface",
+            ])
 
         // Method checks and 404
-        XCTAssertEqual(endpoint.response(to: .init(method: "POST", target: "/hardware/info", range: nil, body: Data())).status, 405)
-        XCTAssertEqual(endpoint.response(to: .init(method: "POST", target: "/hardware/audio", range: nil, body: Data())).status, 405)
-        XCTAssertEqual(endpoint.response(to: .init(method: "GET", target: "/hardware/unknown", range: nil, body: Data())).status, 404)
+        XCTAssertEqual(
+            endpoint.response(to: .init(method: "POST", target: "/hardware/info", range: nil, body: Data())).status, 405
+        )
+        XCTAssertEqual(
+            endpoint.response(to: .init(method: "POST", target: "/hardware/audio", range: nil, body: Data())).status,
+            405)
+        XCTAssertEqual(
+            endpoint.response(to: .init(method: "GET", target: "/hardware/unknown", range: nil, body: Data())).status,
+            404)
     }
 
     func testSystemSerialDeviceEnumerationFiltersAndSortsCalloutDevices() throws {
@@ -102,8 +113,9 @@ final class SupervisorHardwareEndpointTests: XCTestCase {
         let jobsDir = dir.appendingPathComponent("jobs", isDirectory: true)
         let backupsDir = dir.appendingPathComponent("backups", isDirectory: true)
         for sub in [logsDir, jobsDir, backupsDir] {
-            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: sub, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
         }
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -115,10 +127,12 @@ final class SupervisorHardwareEndpointTests: XCTestCase {
             hardware: hardware
         )
 
-        let info = try decodeData(await router.response(to: .init(method: "GET", target: "/hardware/info", range: nil, body: Data())))
+        let info = try decodeData(
+            await router.response(to: .init(method: "GET", target: "/hardware/info", range: nil, body: Data())))
         XCTAssertTrue((info["devices"] as? [[String: Any]])?.isEmpty == true)
 
-        let audio = try decodeData(await router.response(to: .init(method: "GET", target: "/hardware/audio", range: nil, body: Data())))
+        let audio = try decodeData(
+            await router.response(to: .init(method: "GET", target: "/hardware/audio", range: nil, body: Data())))
         XCTAssertNotNil(audio["audio"])
     }
 
@@ -167,21 +181,25 @@ final class SupervisorHardwareEndpointTests: XCTestCase {
         XCTAssertFalse(bluetooth.isUSB)
         XCTAssertNil(bluetooth.byID)
         XCTAssertNil(bluetooth.displayName)
-        XCTAssertEqual(bluetooth.udevAttributes, [
-            "DEVNAME": "/dev/cu.Bluetooth-Incoming-Port",
-            "SUBSYSTEM": "tty",
-        ])
+        XCTAssertEqual(
+            bluetooth.udevAttributes,
+            [
+                "DEVNAME": "/dev/cu.Bluetooth-Incoming-Port",
+                "SUBSYSTEM": "tty",
+            ])
     }
 
     func testHostAudioDeviceSnapshotDisambiguatesCollidingSanitizedUIDs() {
         let snapshot = HostAudioDeviceSnapshot(devices: [
             HostAudioDeviceInfo(deviceID: 21, uid: "usb:mic/1", name: "Mic A", hasInput: true, hasOutput: false),
-            HostAudioDeviceInfo(deviceID: 22, uid: "usb/mic:1", name: "Mic B", hasInput: true, hasOutput: false)
+            HostAudioDeviceInfo(deviceID: 22, uid: "usb/mic:1", name: "Mic B", hasInput: true, hasOutput: false),
         ])
-        XCTAssertEqual(snapshot.inputs, [
-            "macha_input.usb_mic_1": "Mic A",
-            "macha_input.usb_mic_1_22": "Mic B"
-        ])
+        XCTAssertEqual(
+            snapshot.inputs,
+            [
+                "macha_input.usb_mic_1": "Mic A",
+                "macha_input.usb_mic_1_22": "Mic B",
+            ])
         XCTAssertTrue(snapshot.outputs.isEmpty)
         XCTAssertTrue(HostAudioDeviceInfo.isValidProfileName("macha_input.usb_mic_1"))
         XCTAssertFalse(HostAudioDeviceInfo.isValidProfileName(""))

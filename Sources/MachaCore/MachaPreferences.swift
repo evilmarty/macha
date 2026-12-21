@@ -145,8 +145,9 @@ public struct MachaPreferences: Sendable {
         func integer(_ key: String, default fallback: Int, range: ClosedRange<Int>) throws -> Int {
             guard let value = defaults.object(forKey: key) else { return fallback }
             guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                  CFNumberIsFloatType(number as CFNumber) == false,
-                  let result = Int(exactly: number.int64Value), range.contains(result) else {
+                CFNumberIsFloatType(number as CFNumber) == false,
+                let result = Int(exactly: number.int64Value), range.contains(result)
+            else {
                 throw invalid(key)
             }
             return result
@@ -173,9 +174,10 @@ public struct MachaPreferences: Sendable {
             var parsed: [SharedFolder: String] = [:]
             for (rawKey, rawValue) in dictionary {
                 guard let folder = SharedFolder(rawValue: rawKey),
-                      let path = rawValue as? String,
-                      path.hasPrefix("/"),
-                      !path.utf8.contains(0) else {
+                    let path = rawValue as? String,
+                    path.hasPrefix("/"),
+                    !path.utf8.contains(0)
+                else {
                     throw invalid(Self.sharedFolderOriginsKey)
                 }
                 parsed[folder] = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
@@ -192,17 +194,19 @@ public struct MachaPreferences: Sendable {
             var seen: Set<String> = []
             for entry in entries {
                 guard let path = entry["devicePath"] as? String,
-                      SerialPortConfiguration.isValidDevicePath(path),
-                      seen.insert(path).inserted else {
+                    SerialPortConfiguration.isValidDevicePath(path),
+                    seen.insert(path).inserted
+                else {
                     throw invalid(Self.serialPortConfigurationsKey)
                 }
                 let baudRate: UInt32
                 if let rawBaud = entry["baudRate"] {
                     guard let number = rawBaud as? NSNumber,
-                          CFGetTypeID(number) != CFBooleanGetTypeID(),
-                          CFNumberIsFloatType(number as CFNumber) == false,
-                          let parsedRate = UInt32(exactly: number.int64Value),
-                          SerialPortConfiguration.isValidBaudRate(parsedRate) else {
+                        CFGetTypeID(number) != CFBooleanGetTypeID(),
+                        CFNumberIsFloatType(number as CFNumber) == false,
+                        let parsedRate = UInt32(exactly: number.int64Value),
+                        SerialPortConfiguration.isValidBaudRate(parsedRate)
+                    else {
                         throw invalid(Self.serialPortConfigurationsKey)
                     }
                     baudRate = parsedRate
@@ -220,7 +224,7 @@ public struct MachaPreferences: Sendable {
             Self.allowHostPowerControlKey: allowHostPowerControl,
             Self.bluetoothProxyEnabledKey: bluetoothProxyEnabled,
             "LogMaxBytes": logMaxBytes,
-            "LogGenerations": logGenerations
+            "LogGenerations": logGenerations,
         ]
         for (key, value) in initialValues where defaults.object(forKey: key) == nil {
             defaults.set(value, forKey: key)

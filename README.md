@@ -10,6 +10,7 @@ macHA runs Home Assistant Core and each app in lightweight, isolated Linux virtu
 - **Networking & local discovery**: Automatic HTTP port forwarding on your local network, `.local` (Bonjour) hostname access, and mDNS query relaying for discovering LAN devices.
 - **Supervisor Apps (Add-ons)**: Official and custom repositories, installing and managing apps in isolated Linux VMs, live logs, stats, boot/auto-update/watchdog policies, shared folders, TCP/UDP port forwarding, Ingress (including sidebar panels), and building local Dockerfile apps from source.
 - **USB-serial port bridging (`uart` / `usb`)**: Bridging macOS USB-serial devices (such as Zigbee, Z-Wave, or Thread dongles) into Home Assistant Core and compatible apps (`uart`, `usb`, or serial `devices`) with configurable host baud rates, USB device metadata, stable device aliases, and automatic reconnect after unplug/re-plug.
+- **Bluetooth Low Energy (BLE) Proxy**: Optionally share your Mac's built-in Bluetooth radio with Home Assistant via a built-in ESPHome Bluetooth Proxy (`_esphomelib._tcp.local.`) exposed strictly over the private VM link. Enable it in **Preferences…** to discover and read BLE sensors (BTHome, RuuviTag, SwitchBot, Xiaomi, iBeacon, etc.) without a USB dongle. See [Bluetooth Proxy Design](docs/bluetooth-proxy.md) for details.
 - **Backups & restores**: Creating, downloading, uploading, and restoring full and partial backups of Home Assistant Core, installed apps, and shared folders (`ssl`, `share`, `media`, `addons/local`, `addon_configs`), including encrypted archives.
 - **External disks & storage mounts**: Discovering macOS-mounted external disks and configuring external disk or network mounts for `backup`, `media`, and `share` (`media` and `share` mount changes require restarting Core and affected apps).
 - **Supervisor API & macOS integration**: Core checks/restarts, Supervisor logs, job tracking, and macOS-adapted time, host, network, and hardware info, plus Console.app log streaming.
@@ -84,6 +85,7 @@ Open **Preferences…** from the macHA menu bar icon to configure:
 
 - **Folders**: Map `/media`, `/share`, and `/backup` to custom host directories. Custom folders must be real directories owned by your user without group/world write permissions (`700` for `/ssl`). Changes require restarting Core or affected apps.
 - **Serial Ports**: Choose a baud rate for detected USB-serial devices (shown with USB product/vendor metadata and refreshed live when adapters are plugged or unplugged) to bridge them into Home Assistant Core and compatible apps, or leave them **Disabled**. Changes require restarting Home Assistant Core or affected apps.
+- **Bluetooth**: Optionally share this Mac's Bluetooth radio with Home Assistant as a native ESPHome Bluetooth Proxy for BLE advertisement scanning. Takes effect immediately without restarting Core.
 - **Host power control**: Optionally allow Home Assistant to reboot and shut down your Mac. If enabled, configure macHA to launch on boot (for example, in Login Items) so Home Assistant remains available after a reboot.
 
 If macOS Location Services permission has not been granted, a banner at the top of Preferences prompts you to allow access so Wi-Fi network names (SSIDs) can be exposed to Home Assistant. Once granted, the banner disappears.
@@ -96,6 +98,7 @@ Preferences are stored in the `app.macha.supervisor` domain. Keys marked *on lau
 | --- | --- | --- |
 | `StartCoreAutomatically` | `true` | Automatically start Home Assistant Core when macHA launches (*on launch*). |
 | `AllowHostPowerControl` | `false` | Advertise and allow `/host/reboot` and `/host/shutdown`. |
+| `BluetoothProxyEnabled` | `false` | Expose this Mac's Bluetooth radio to Home Assistant as an ESPHome Bluetooth Proxy. |
 | `LogMaxBytes` | `1048576` | Max bytes per captured Core, Supervisor, or app log file (`1`–`67108864`, *on launch*). |
 | `LogGenerations` | `3` | Number of rotated log files (`1`–`100`; `LogMaxBytes × LogGenerations ≤ 67108864`, *on launch*). |
 | `SharedFolderOrigins` | `{}` | Custom host folder overrides (`media`, `share`, `backup`, plus `ssl` and `app_configs` via `defaults`). |
@@ -108,3 +111,14 @@ defaults delete app.macha.supervisor <key> # restore a default
 ```
 
 macHA's private state uses property lists. Older JSON state is not migrated; stop the old app and its guests and use a new data directory when switching formats. Home Assistant and app-owned JSON remains unchanged.
+
+## Documentation
+
+Detailed technical documentation is available in [`docs/`](docs/README.md):
+
+- [Architecture](docs/architecture.md)
+- [Caveats & Limitations](docs/caveats.md)
+- [Data Layout, Security & Recovery](docs/data-security-and-recovery.md)
+- [Development & Testing](docs/development.md)
+- [Bluetooth Proxy Design](docs/bluetooth-proxy.md)
+

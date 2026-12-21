@@ -190,8 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         if menu === item.menu {
             supervisor?.refreshInstalledApps()
-        } else if menu === item.menu?.items[2].submenu {
-            menu.items.first(where: { $0.action == #selector(showLogs) })?.isEnabled = coreLogAvailable
+        } else if let logsItem = menu.items.first(where: { $0.action == #selector(showLogs) }) {
+            logsItem.isEnabled = coreLogAvailable
         } else if let appItem = item.menu?.items.first(where: { $0.submenu === menu }),
                   let slug = appItem.representedObject as? String,
                   let logsItem = menu.items.first(where: { $0.action == #selector(showAppLogs(_:)) }) {

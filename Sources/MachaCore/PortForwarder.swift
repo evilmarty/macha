@@ -130,20 +130,51 @@ private final class ListenerGate: @unchecked Sendable {
     }
 }
 
-private final class TCPRelay: @unchecked Sendable {
+private protocol ActiveRelay: AnyObject, Sendable {
+    func cancel()
+}
+
+private final class RelayTracker: @unchecked Sendable {
+    private var relays: [ObjectIdentifier: any ActiveRelay] = [:]
+    private var closed = false
+
+    func add(_ relay: any ActiveRelay) -> Bool {
+        guard !closed else { return false }
+        relays[ObjectIdentifier(relay)] = relay
+        return true
+    }
+
+    func remove(_ id: ObjectIdentifier) {
+        relays.removeValue(forKey: id)
+    }
+
+    func closeAll() {
+        closed = true
+        let active = Array(relays.values)
+        relays.removeAll()
+        for relay in active {
+            relay.cancel()
+        }
+    }
+}
+
+private final class TCPRelay: ActiveRelay, @unchecked Sendable {
     private let incoming: NWConnection
     private let outgoing: NWConnection
     private let queue: DispatchQueue
     private let onFailure: @Sendable (String) -> Void
+    private let onClose: @Sendable (ObjectIdentifier) -> Void
     private var completed = 0
     private var cancelled = false
 
     init(incoming: NWConnection, guest: String, port: NWEndpoint.Port, queue: DispatchQueue,
-         onFailure: @escaping @Sendable (String) -> Void) {
+         onFailure: @escaping @Sendable (String) -> Void,
+         onClose: @escaping @Sendable (ObjectIdentifier) -> Void) {
         self.incoming = incoming
         self.outgoing = NWConnection(host: NWEndpoint.Host(guest), port: port, using: .tcp)
         self.queue = queue
         self.onFailure = onFailure
+        self.onClose = onClose
     }
 
     func start() {
@@ -185,28 +216,32 @@ private final class TCPRelay: @unchecked Sendable {
         })
     }
 
-    private func cancel() {
+    func cancel() {
         guard !cancelled else { return }
         cancelled = true
         incoming.cancel()
         outgoing.cancel()
+        onClose(ObjectIdentifier(self))
     }
 }
 
-private final class UDPRelay: @unchecked Sendable {
+private final class UDPRelay: ActiveRelay, @unchecked Sendable {
     private let incoming: NWConnection
     private let outgoing: NWConnection
     private let queue: DispatchQueue
     private let onFailure: @Sendable (String) -> Void
+    private let onClose: @Sendable (ObjectIdentifier) -> Void
     private var idleTimer: DispatchWorkItem?
     private var cancelled = false
 
     init(incoming: NWConnection, guest: String, port: NWEndpoint.Port, queue: DispatchQueue,
-         onFailure: @escaping @Sendable (String) -> Void) {
+         onFailure: @escaping @Sendable (String) -> Void,
+         onClose: @escaping @Sendable (ObjectIdentifier) -> Void) {
         self.incoming = incoming
         self.outgoing = NWConnection(host: NWEndpoint.Host(guest), port: port, using: .udp)
         self.queue = queue
         self.onFailure = onFailure
+        self.onClose = onClose
     }
 
     func start() {
@@ -246,19 +281,21 @@ private final class UDPRelay: @unchecked Sendable {
         }
     }
 
-    private func cancel() {
+    func cancel() {
         guard !cancelled else { return }
         cancelled = true
         idleTimer?.cancel()
         idleTimer = nil
         incoming.cancel()
         outgoing.cancel()
+        onClose(ObjectIdentifier(self))
     }
 }
 
 actor PortForwarder {
     private let queue = DispatchQueue(label: "app.macha.forwarder")
     private var listeners: [(NWListener, ListenerGate)] = []
+    private var relayTracker: RelayTracker?
     private var stopping: Task<Void, Error>?
     let addresses: [String]
     private let port: NWEndpoint.Port
@@ -272,6 +309,8 @@ actor PortForwarder {
 
     func start(guest: String, guestPort: NWEndpoint.Port? = nil,
                onFailure: @escaping @Sendable (String) -> Void) async throws {
+        let tracker = RelayTracker()
+        relayTracker = tracker
         do {
             for address in addresses {
                 let parameters: NWParameters = transport == .udp ? .udp : .tcp
@@ -279,14 +318,20 @@ actor PortForwarder {
                 parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(address), port: port)
                 let listener = try NWListener(using: parameters)
                 let transport = self.transport
-                listener.newConnectionHandler = { [queue, port] connection in
+                listener.newConnectionHandler = { [queue, port, tracker] connection in
                     switch transport {
                     case .tcp:
-                        TCPRelay(incoming: connection, guest: guest, port: guestPort ?? port, queue: queue,
-                                 onFailure: onFailure).start()
+                        let relay = TCPRelay(
+                            incoming: connection, guest: guest, port: guestPort ?? port, queue: queue,
+                            onFailure: onFailure, onClose: { tracker.remove($0) }
+                        )
+                        if tracker.add(relay) { relay.start() } else { connection.cancel() }
                     case .udp:
-                        UDPRelay(incoming: connection, guest: guest, port: guestPort ?? port, queue: queue,
-                                 onFailure: onFailure).start()
+                        let relay = UDPRelay(
+                            incoming: connection, guest: guest, port: guestPort ?? port, queue: queue,
+                            onFailure: onFailure, onClose: { tracker.remove($0) }
+                        )
+                        if tracker.add(relay) { relay.start() } else { connection.cancel() }
                     }
                 }
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -312,7 +357,12 @@ actor PortForwarder {
         }
         let current = listeners
         listeners = []
+        let tracker = relayTracker
+        relayTracker = nil
         for (listener, gate) in current { gate.cancel(listener) }
+        if let tracker {
+            queue.async { tracker.closeAll() }
+        }
         let task = Task {
             for (_, gate) in current { try await gate.waitForStop(on: queue) }
         }

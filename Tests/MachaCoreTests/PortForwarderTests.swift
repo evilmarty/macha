@@ -205,4 +205,69 @@ final class PortForwarderTests: XCTestCase {
         }
         try await forwarder.stop()
     }
+
+    func testStopClosesActiveTCPRelays() async throws {
+        let target = try NWListener(using: .tcp, on: .any)
+        let targetReady = expectation(description: "target listener ready")
+        let targetAccepted = expectation(description: "target accepted relayed connection")
+        target.stateUpdateHandler = { state in
+            if case .ready = state { targetReady.fulfill() }
+        }
+        final class ConnectionBox: @unchecked Sendable {
+            var connection: NWConnection?
+        }
+        let heldServerConnection = ConnectionBox()
+        target.newConnectionHandler = { connection in
+            heldServerConnection.connection = connection
+            connection.start(queue: .global())
+            targetAccepted.fulfill()
+        }
+        target.start(queue: .global())
+        defer {
+            heldServerConnection.connection?.cancel()
+            target.cancel()
+        }
+        await fulfillment(of: [targetReady], timeout: 3)
+        let targetPort = try XCTUnwrap(target.port)
+
+        let socketFD = socket(AF_INET, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(socketFD, 0)
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr = in_addr(s_addr: in_addr_t(INADDR_LOOPBACK).bigEndian)
+        XCTAssertEqual(withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }, 0)
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        XCTAssertEqual(withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socketFD, $0, &length) }
+        }, 0)
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: UInt16(bigEndian: address.sin_port)))
+        close(socketFD)
+
+        let forwarder = PortForwarder(addresses: ["127.0.0.1"], port: port)
+        try await forwarder.start(guest: "127.0.0.1", guestPort: targetPort) { _ in }
+
+        let clientReady = expectation(description: "client connected")
+        let clientClosed = expectation(description: "client observed EOF or error after stop")
+        let client = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        defer { client.cancel() }
+        client.stateUpdateHandler = { state in
+            if case .ready = state { clientReady.fulfill() }
+        }
+        client.start(queue: .global())
+        await fulfillment(of: [clientReady, targetAccepted], timeout: 3)
+
+        client.receive(minimumIncompleteLength: 1, maximumLength: 64) { _, _, isComplete, error in
+            if isComplete || error != nil {
+                clientClosed.fulfill()
+            }
+        }
+
+        try await forwarder.stop()
+        await fulfillment(of: [clientClosed], timeout: 3)
+    }
 }

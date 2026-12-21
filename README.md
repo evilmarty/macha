@@ -119,5 +119,4 @@ Detailed technical documentation is available in [`docs/`](docs/README.md):
 - [Caveats & Limitations](docs/caveats.md)
 - [Data Layout, Security & Recovery](docs/data-security-and-recovery.md)
 - [Development & Testing](docs/development.md)
-- [Bluetooth Proxy Design](docs/bluetooth-proxy.md)
 

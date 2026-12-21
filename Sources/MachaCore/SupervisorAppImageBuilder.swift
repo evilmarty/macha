@@ -89,7 +89,11 @@ struct SupervisorAppBuildSpec: Equatable, Sendable {
                 if let text = value as? String {
                     args[key] = text
                 } else if let number = value as? NSNumber {
-                    args[key] = number.stringValue
+                    if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                        args[key] = number.boolValue ? "true" : "false"
+                    } else {
+                        args[key] = number.stringValue
+                    }
                 } else {
                     throw SupervisorAppBuildError.invalidBuildConfig("args")
                 }

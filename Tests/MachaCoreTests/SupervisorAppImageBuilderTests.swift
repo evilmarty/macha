@@ -64,13 +64,13 @@ final class SupervisorAppImageBuilderTests: XCTestCase {
             XCTAssertEqual(error as? SupervisorAppBuildError, .invalidBuildConfig("build_from"))
         }
 
-        // build.json works when build.yaml is absent
+        // build.json works when build.yaml is absent (including boolean args)
         try FileManager.default.removeItem(at: directory.appendingPathComponent("build.yaml"))
-        try Data(#"{"build_from":"alpine:3.20","args":{"MODE":"prod"}}"# .utf8)
+        try Data(#"{"build_from":"alpine:3.20","args":{"MODE":"prod","DEBUG":true,"STRIP":false,"COUNT":1}}"# .utf8)
             .write(to: directory.appendingPathComponent("build.json"))
         let jsonSpec = try SupervisorAppBuildSpec.load(from: directory)
         XCTAssertEqual(jsonSpec.buildFrom, "alpine:3.20")
-        XCTAssertEqual(jsonSpec.args, ["MODE": "prod"])
+        XCTAssertEqual(jsonSpec.args, ["MODE": "prod", "DEBUG": "true", "STRIP": "false", "COUNT": "1"])
     }
 
     func testDefinitionWithoutImageUsesLocalBuildSpec() throws {

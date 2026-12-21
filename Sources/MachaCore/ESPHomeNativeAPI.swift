@@ -379,7 +379,7 @@ struct ESPHomeFrameDecoder: Sendable {
 struct ESPHomeProxyIdentity: Sendable, Equatable {
     static let apiVersionMajor: UInt32 = 1
     static let apiVersionMinor: UInt32 = 10
-    static let esphomeVersion = "2025.5.0"
+    static let esphomeVersion = "2026.5.1"
 
     let name: String
     let friendlyName: String

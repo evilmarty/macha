@@ -187,7 +187,7 @@ macOS `CoreBluetooth` intentionally abstracts away low-level BLE details for pri
 - When `BluetoothProxyService` is active, `MDNSRelay` synthesizes and sends standard mDNS response packets **only on the `gateway` interface** (never on LAN `en*` interfaces):
   - **PTR**: `_esphomelib._tcp.local.` → `macha-bluetooth-proxy._esphomelib._tcp.local.`
   - **SRV**: `macha-bluetooth-proxy._esphomelib._tcp.local.` → `macha-bluetooth-proxy.local.:<port>`
-  - **TXT**: `friendly_name=macHA Bluetooth Proxy`, `version=2025.1.0`, `mac=<proxy-mac-no-colons>`, `platform=macOS`, `board=mac`, `network=vmnet`
+  - **TXT**: `friendly_name=macHA Bluetooth Proxy`, `version=2026.5.1`, `mac=<proxy-mac-no-colons>`, `platform=macOS`, `board=mac`, `network=ethernet`
   - **A**: `macha-bluetooth-proxy.local.` → `<gateway-ipv4>`
 - Announcements are sent when the proxy starts, in response to guest PTR/ANY queries for `_esphomelib._tcp.local.`, and followed by `TTL=0` goodbye packets when the proxy stops.
 - Home Assistant's `zeroconf` integration immediately surfaces a **"Discovered: macHA Bluetooth Proxy"** card under **Settings → Devices & Services**.

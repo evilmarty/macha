@@ -188,6 +188,7 @@ final class ESPHomeNativeAPITests: XCTestCase {
         XCTAssertEqual(uuid128.1, 0x090A_0B0C_0D0E_0F10)
 
         let identity = ESPHomeProxyIdentity(macAddress: "02:11:22:33:44:55")
+        XCTAssertEqual(ESPHomeProxyIdentity.esphomeVersion, "2026.5.1")
         XCTAssertTrue(identity.featureFlags.contains(.activeConnections))
         var session = ESPHomeSessionStateMachine(identity: identity)
 

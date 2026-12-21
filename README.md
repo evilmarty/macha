@@ -10,14 +10,15 @@ macHA runs Home Assistant Core and each app in lightweight, isolated Linux virtu
 - **Networking & local discovery**: Automatic HTTP port forwarding on your local network, `.local` (Bonjour) hostname access, and mDNS query relaying for discovering LAN devices.
 - **Supervisor Apps (Add-ons)**: Official and custom repositories, installing and managing apps in isolated Linux VMs, live logs, stats, boot/auto-update/watchdog policies, shared folders, TCP/UDP port forwarding, Ingress (including sidebar panels), and building local Dockerfile apps from source.
 - **USB-serial port bridging (`uart` / `usb`)**: Bridging macOS USB-serial devices (such as Zigbee, Z-Wave, or Thread dongles) into Home Assistant Core and compatible apps (`uart`, `usb`, or serial `devices`) with configurable host baud rates, USB device metadata, stable device aliases, and automatic reconnect after unplug/re-plug.
+- **Host audio (`audio`)**: Bridging macOS CoreAudio playback and microphone capture into Supervisor apps declaring `audio: true` via a native PulseAudio socket (`/run/audio/pulse.sock` + ALSA `asound.conf`), with host audio device discovery via `/hardware/audio` and per-app `audio_input` / `audio_output` selection.
 - **Bluetooth Low Energy (BLE) Proxy**: Optionally share your Mac's built-in Bluetooth radio with Home Assistant via a built-in ESPHome Bluetooth Proxy (`_esphomelib._tcp.local.`) exposed strictly over the private VM link. Enable it in **Preferences…** to discover and read BLE sensors (BTHome, RuuviTag, SwitchBot, Xiaomi, iBeacon, etc.) and control active GATT devices without a USB dongle. See [Bluetooth Proxy Design](docs/bluetooth-proxy.md) for details.
 - **Backups & restores**: Creating, downloading, uploading, and restoring full and partial backups of Home Assistant Core, installed apps, and shared folders (`ssl`, `share`, `media`, `addons/local`, `addon_configs`), including encrypted archives.
 - **External disks & storage mounts**: Discovering macOS-mounted external disks and configuring external disk or network mounts for `backup`, `media`, and `share` (`media` and `share` mount changes require restarting Core and affected apps).
-- **Supervisor API & macOS integration**: Core checks/restarts, Supervisor logs, job tracking, and macOS-adapted time, host, network, and hardware info, plus Console.app log streaming.
+- **Supervisor API, updates, & macOS integration**: Core checks/restarts, Supervisor logs, job tracking, built-in macHA update checks and verified self-updates (via **Check for Updates…** in the menu bar or `POST /supervisor/update`), macOS-adapted time, host, network, and hardware info, plus Console.app log streaming.
 
 ## What's Not Supported
 
-- **Hardware & device passthrough**: Direct raw USB (non-serial devices such as cameras, Bluetooth/SDR dongles, HID, or mass storage), GPIO, audio, video, and other raw device passthrough (not exposed to guest VMs by Apple's `containerization` runtime on macOS 26). USB-serial adapters are supported in Home Assistant Core and compatible apps via `virtio-console` byte-stream bridging rather than raw USB passthrough (see caveats below). macOS 27 introduces native USB passthrough in `Virtualization.framework` (`VZUSBPassthroughDevice` and `AccessoryAccess`), which macHA may adopt in the future—supporting it will require macOS 27+, the `com.apple.developer.accessory-access.usb` entitlement, Dock-app presentation for accessory permissions, and a USB-enabled Linux guest kernel.
+- **Hardware & device passthrough**: Direct raw USB (non-serial devices such as cameras, Bluetooth/SDR dongles, HID, or mass storage), GPIO, raw ALSA/hardware audio, video, and other raw device passthrough (not exposed to guest VMs by Apple's `containerization` runtime on macOS 26). USB-serial adapters are supported via `virtio-console` byte-stream bridging, and Supervisor apps declaring `audio: true` are supported via macHA's PulseAudio bridge (see caveats below). macOS 27 introduces native USB passthrough in `Virtualization.framework` (`VZUSBPassthroughDevice` and `AccessoryAccess`), which macHA may adopt in the future—supporting it will require macOS 27+, the `com.apple.developer.accessory-access.usb` entitlement, Dock-app presentation for accessory permissions, and a USB-enabled Linux guest kernel.
 - **Host-level & privileged apps**: Apps requiring host networking, Docker API access, privileged/full access, or non-ARM64 (`aarch64`) images.
 - **HAOS, Docker, & host-control APIs**: Home Assistant OS management, Docker engine/registry management, host disk/service control, and modifying macOS network or NTP settings. Host reboot and shutdown are optional and disabled by default in **Preferences…**.
 - **Full host networking, IPv6, & privileged ports**: No host networking, no IPv6 connectivity from Core, no SSDP or guest-to-LAN service advertisements, and no binding privileged host ports below `1024`.
@@ -26,12 +27,30 @@ macHA runs Home Assistant Core and each app in lightweight, isolated Linux virtu
 ## Requirements
 
 - Apple silicon Mac running macOS 26 or later.
-- Swift 6.2 or later and Xcode Command Line Tools.
-- An Apple Development signing identity capable of the `com.apple.security.virtualization` entitlement.
 - Internet access and sufficient disk space for the Linux kernel, guest runtime, and Home Assistant image (first launch downloads more than 1 GB).
 - Optional: `docker`, `podman`, or `container` CLI if you want to build local Dockerfile-based apps from source.
+- **Building from source only**: Swift 6.2 or later, Xcode Command Line Tools, and an Apple Development signing identity (or ad-hoc signing `-`) capable of the `com.apple.security.virtualization` entitlement.
 
-## Building and Running
+## Download & Install
+
+Pre-built releases are published on the [GitHub Releases](https://github.com/evilmarty/macha/releases/latest) page as `macHA-<version>.zip`:
+
+1. Download the latest `macHA-<version>.zip` archive from [GitHub Releases](https://github.com/evilmarty/macha/releases/latest).
+2. Unzip the archive and move `macHA.app` into `/Applications` (running from `/Applications` avoids macOS App Translocation and enables automatic in-app updates).
+3. Because pre-built releases are ad-hoc signed rather than notarized with an Apple Developer ID, macOS Gatekeeper may block the first launch. Clear the quarantine attribute or allow it in **System Settings > Privacy & Security**, then open the app:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/macHA.app
+open /Applications/macHA.app
+```
+
+On first launch, macHA downloads the Linux guest kernel, VM runtime, and official Home Assistant Core image, and prompts for macOS local network access.
+
+### Updating macHA
+
+macHA checks GitHub Releases automatically (every 6 hours) and on demand via **Check for Updates…** in the menu bar, or through Home Assistant's Supervisor update flow (`POST /supervisor/update`). Updates verify the release archive's SHA-256 checksum and code-signing identity before replacing `macHA.app` and relaunching.
+
+## Building from Source
 
 Build the release app bundle and launch it:
 
@@ -40,15 +59,13 @@ sh scripts/build-app.sh
 open dist/macHA.app
 ```
 
-The build script automatically selects a valid Apple Development signing identity when exactly one is available. If none or several are installed, list your identities with `security find-identity -v -p codesigning` and pass `CODE_SIGN_IDENTITY` explicitly:
+The build script automatically selects a valid Apple Development signing identity when exactly one is available. If none or several are installed, list your identities with `security find-identity -v -p codesigning` and pass `CODE_SIGN_IDENTITY` explicitly (or pass `CODE_SIGN_IDENTITY="-"` for an ad-hoc signed local build):
 
 ```sh
 CODE_SIGN_IDENTITY="Apple Development: ..." sh scripts/build-app.sh
 ```
 
 The app must be signed with `com.apple.security.virtualization`.
-
-On first launch, macHA downloads the Linux guest kernel, VM runtime, and official Home Assistant Core image, and prompts for macOS local network access.
 
 ## Running Tests
 
@@ -88,7 +105,7 @@ Open **Preferences…** from the macHA menu bar icon to configure:
 - **Bluetooth**: Optionally share this Mac's Bluetooth radio with Home Assistant as a native ESPHome Bluetooth Proxy for BLE advertisement scanning and active GATT connections, with live connection status shown in Preferences. Takes effect immediately without restarting Core.
 - **Host power control**: Optionally allow Home Assistant to reboot and shut down your Mac. If enabled, configure macHA to launch on boot (for example, in Login Items) so Home Assistant remains available after a reboot.
 
-If macOS Location Services permission has not been granted, a banner at the top of Preferences prompts you to allow access so Wi-Fi network names (SSIDs) can be exposed to Home Assistant. Once granted, the banner disappears.
+If macOS Location Services or Microphone permission has not been granted, banners at the top of Preferences prompt you to allow access so Wi-Fi network names (SSIDs) or microphone capture for audio apps can be used in Home Assistant. Once granted, each banner disappears.
 
 #### Advanced (`defaults`)
 

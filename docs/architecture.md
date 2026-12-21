@@ -17,6 +17,8 @@ flowchart TB
         Ingress["SupervisorIngress<br/>(HTTP / WS / upload proxy)"]
         Fwd["PortForwarder (TCP/UDP + Bonjour)"]
         MDNS["MDNSRelay (IPv4/IPv6 mDNS)"]
+        BT["BluetoothProxyService<br/>(CoreBluetooth → ESPHome API)"]
+        Audio["PulseAudioBridge<br/>(CoreAudio ↔ /run/audio/pulse.sock)"]
         Serial["SerialPortBridge<br/>(virtio-console ↔ /dev/cu.*)"]
         Backup["Backup & Restore Pipeline<br/>(CBackupArchive + SecureTarV3)"]
 
@@ -28,7 +30,9 @@ flowchart TB
         Router --> Ingress
         RT --> Fwd
         RT --> MDNS
+        RT --> BT
         RT --> Serial
+        Session --> Audio
         Session --> Backup
     end
 
@@ -44,6 +48,8 @@ flowchart TB
     Fwd <-- "vmnet TCP/UDP" --> CoreVM
     Fwd <-- "vmnet TCP/UDP" --> AppVM
     MDNS <-- "vmnet multicast" --> CoreVM
+    BT <-- "vmnet TCP (gateway:6053)" --> CoreVM
+    Audio <-- "/run/audio/pulse.sock" --> AppVM
     Serial <-- "/dev/hvcN bind mounts" --> CoreVM
     Serial <-- "/dev/hvcN bind mounts" --> AppVM
 ```
@@ -54,8 +60,8 @@ flowchart TB
 
 | Target | Role |
 | --- | --- |
-| `Macha` | Executable macOS menu bar app (`LSUIElement = true`). Owns `AppDelegate`, status bar icon/menu, `PreferencesWindowController`, and `WiFiLocationPermissionController`. |
-| `MachaCore` | Core library containing the VM runtime, Supervisor HTTP server and endpoints, app lifecycle manager, networking/discovery relays, USB-serial bridge, storage/mount management, and backup/restore engine. |
+| `Macha` | Executable macOS menu bar app (`LSUIElement = true`). Owns `AppDelegate`, status bar icon/menu, `PreferencesWindowController`, and permission controllers (`WiFiLocationPermissionController`, `BluetoothPermissionController`, `MicrophonePermissionController`). |
+| `MachaCore` | Core library containing the VM runtime, Supervisor HTTP server and endpoints, app lifecycle manager, networking/discovery relays, ESPHome Bluetooth proxy, PulseAudio host audio bridge, USB-serial bridge, storage/mount management, backup/restore engine, and macHA self-updater. |
 | `CBackupArchive` | Small C helper bridging `libarchive`, `zlib`, and ICU (`icucore`) for streaming tar/gzip archive creation/extraction and Unicode case-folding/combining-class normalization. |
 | `MachaCoreTests` | Unit and opt-in VM integration tests for `MachaCore`. |
 | `MachaTests` | Menu bar and UI state tests for `Macha`. |
@@ -114,6 +120,20 @@ Shared VM infrastructure sits behind a small internal interface in `GuestRuntime
 - **`HostUSBSerialDevices`** enumerates macOS `/dev/cu.*` USB-serial devices via IOKit, extracting vendor/product metadata and generating deterministic `/dev/serial/by-id/...` aliases.
 - **`SerialPortRegistry`** enforces exclusive single-VM ownership across Core and running apps. Devices referenced in an app's options are claimed by that app; other enabled devices are passed to Core.
 - **`SerialPortBridge`** opens the host `/dev/cu.*` character device with the configured baud rate (300–4,000,000 bps, default 115,200) and bridges bytes bidirectionally over a `virtio-console` device (`/dev/hvcN`), which `ContainerGuestRuntime` bind-mounts inside the guest at both `/dev/cu.*` and its `/dev/serial/by-id/*` aliases. If an already-bridged adapter is unplugged and re-plugged, the bridge monitors for reappearance and reconnects automatically.
+
+## Host Audio Bridge (PulseAudio)
+
+- **`HostAudioDevices`** enumerates macOS CoreAudio input and output devices for `/hardware/audio` and per-app `audio_input` / `audio_output` options.
+- **`PulseAudioBridge`** (`PulseAudioClientSession`, `PulseAudioProtocol`, `HostAudioPlayback`, `HostAudioCapture`) speaks the PulseAudio Native Protocol over a per-app Unix domain socket bridged into Supervisor app VMs declaring `audio: true` at `/run/audio/pulse.sock` (with `/etc/pulse/client.conf`, `/etc/asound.conf`, and `PULSE_SERVER` configured automatically). Playback and recording streams are routed directly to macOS CoreAudio devices.
+
+## Bluetooth Proxy
+
+- **`BluetoothProxyService`** (`CoreBluetoothBridge`, `ESPHomeNativeAPI`) exposes the Mac's built-in Bluetooth radio to Home Assistant Core over the private `vmnet` gateway as an ESPHome Bluetooth Proxy (`_esphomelib._tcp.local.` announced exclusively to the Core VM via `MDNSRelay`). See [Bluetooth Proxy Design](bluetooth-proxy.md) for protocol and lifecycle details.
+
+## Self-Updating
+
+- **`MachaUpdateChecker`** polls GitHub Releases (`evilmarty/macha`) for the configured Supervisor channel (`stable`, `beta`, `dev`) with ETag caching.
+- **`MachaUpdater`** validates the install location (rejecting non-bundle or translocated paths), downloads `macHA-<version>.zip`, verifies its SHA-256 digest and code-signing identity (`MachaCodeSignatureVerifier`), and swaps/relaunches `macHA.app` atomically via **Check for Updates…** or `POST /supervisor/update`.
 
 ## Backups & Restores
 

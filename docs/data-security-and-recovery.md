@@ -48,7 +48,8 @@ Configured in `Support/entitlements.plist` and `Support/Info.plist`:
 | `NSLocationUsageDescription` | Optional. Allows reading the Mac's current Wi-Fi SSID to report host network status in Home Assistant. Prompted via a banner in **Preferences…** until granted. |
 | `NSRemovableVolumesUsageDescription` | Required when external USB/Thunderbolt drives are configured for `backup`, `media`, or `share` mounts. |
 | `NSAppleEventsUsageDescription` | Required only if **Host power control** (`AllowHostPowerControl`) is enabled so macHA can request macOS reboot/shutdown. |
-| `NSBluetoothAlwaysUsageDescription` | Declared for scanning nearby BLE devices (see [Bluetooth Proxy Design](bluetooth-proxy.md)). |
+| `NSBluetoothAlwaysUsageDescription` | Required when the built-in **Bluetooth Proxy** (`BluetoothProxyEnabled`) is enabled to scan and connect to nearby BLE devices (see [Bluetooth Proxy Design](bluetooth-proxy.md)). |
+| `NSMicrophoneUsageDescription` | Required when Supervisor apps with `audio: true` capture audio from the Mac's microphone via `PulseAudioBridge`. |
 
 ## Logging
 

@@ -16,7 +16,7 @@ sh scripts/build-app.sh
 open dist/macHA.app
 ```
 
-If you have zero or multiple `Apple Development:` identities installed, find the identity hash with `security find-identity -v -p codesigning` and pass `CODE_SIGN_IDENTITY`:
+If you have zero or multiple `Apple Development:` identities installed, find the identity hash with `security find-identity -v -p codesigning` and pass `CODE_SIGN_IDENTITY` explicitly (or pass `CODE_SIGN_IDENTITY="-"` for an ad-hoc signed local build):
 
 ```sh
 CODE_SIGN_IDENTITY="Apple Development: ..." sh scripts/build-app.sh
@@ -26,7 +26,7 @@ CODE_SIGN_IDENTITY="Apple Development: ..." sh scripts/build-app.sh
 
 ## Creating a GitHub Release
 
-Use `scripts/release.sh` to build `dist/macHA.app`, package it as `dist/macHA-<version>.zip`, and publish a GitHub release tagged `v<version>` using `CFBundleShortVersionString` from `Support/Info.plist`:
+Use `scripts/release.sh` to build `dist/macHA.app` (defaulting to ad-hoc signing `CODE_SIGN_IDENTITY="-"` unless overridden), package it as `dist/macHA-<version>.zip`, and publish a GitHub release tagged `v<version>` using `CFBundleShortVersionString` from `Support/Info.plist`:
 
 ```sh
 sh scripts/release.sh
@@ -68,6 +68,7 @@ User preferences live in the `app.macha.supervisor` domain (`Sources/MachaCore/M
 | --- | --- | --- | --- |
 | `StartCoreAutomatically` | `Bool` | `true` | Auto-start Core when macHA launches (*on launch*). |
 | `AllowHostPowerControl` | `Bool` | `false` | Enable `/host/reboot` and `/host/shutdown`. |
+| `BluetoothProxyEnabled` | `Bool` | `false` | Expose this Mac's Bluetooth radio as an ESPHome Bluetooth Proxy. |
 | `LogMaxBytes` | `Int` | `1048576` | Max bytes per rotated log file (`1`–`67108864`, *on launch*). |
 | `LogGenerations` | `Int` | `3` | Rotated log file count (`1`–`100`; product with `LogMaxBytes` ≤ `67108864`, *on launch*). |
 | `SharedFolderOrigins` | `Dictionary` | `{}` | Custom absolute directory paths for `media`, `share`, `backup`, `ssl`, `app_configs`. |

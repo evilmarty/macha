@@ -25,7 +25,7 @@ macHA bridges the Mac's built-in Bluetooth radio into Home Assistant Core by run
 flowchart LR
     subgraph macOS["macOS Host (macHA)"]
         CB["CoreBluetooth<br/>(CBCentralManager)"]
-        Bridge["CoreBluetoothBridge<br/>• MAC resolution + fallback<br/>• BLE AD TLV encoder<br/>• GATT handle table (Phase 2)"]
+        Bridge["CoreBluetoothBridge<br/>• MAC resolution + fallback<br/>• BLE AD TLV encoder<br/>• GATT handle table"]
         API["ESPHomeNativeAPI<br/>• Protobuf varint codec<br/>• Plaintext / Noise framing<br/>• Keepalive pings"]
         Proxy["BluetoothProxyService<br/>TCP listener on vmnet gateway:6053<br/>(accepts Core guest IP only)"]
         MDNS["MDNSRelay<br/>Guest-only _esphomelib._tcp.local.<br/>PTR / SRV / TXT / A records"]
@@ -111,7 +111,7 @@ Each frame consists of:
 | `FEATURE_STATE_AND_MODE` | `1 << 6` | Phase 1 / 3 | Enables `BluetoothScannerStateResponse` (`126`) and mode reporting. |
 | `CONNECTION_PARAMS_SETTING` | `1 << 7` | Not supported | `CoreBluetooth` does not expose connection interval/latency tuning. |
 
-#### Phase 2 — Active GATT Connections (Planned)
+#### Phase 2 — Active GATT Connections (Implemented)
 - `SubscribeBluetoothConnectionsFreeRequest` (`80`) / `BluetoothConnectionsFreeResponse` (`81`)
 - `BluetoothDeviceRequest` (`68`) / `BluetoothDeviceConnectionResponse` (`69`)
 - `BluetoothGATTGetServicesRequest` (`70`) / `BluetoothGATTGetServicesResponse` (`71`) / `BluetoothGATTGetServicesDoneResponse` (`72`)
@@ -160,14 +160,14 @@ macOS `CoreBluetooth` intentionally abstracts away low-level BLE details for pri
 - Setting `CBCentralManagerScanOptionActive` (`"kCBScanOptionActive"`) to `false` enables passive scanning on macOS, avoiding extra radio traffic and battery drain on nearby sensors.
 - `CBCentralManagerScanOptionAllowDuplicatesKey: true` is required so Home Assistant receives continuous RSSI updates and changing sensor payloads (e.g., BTHome temperature/humidity ticks).
 
-### 5.4 Active GATT Connections & Synthetic ATT Handles (Phase 2)
+### 5.4 Active GATT Connections & Synthetic ATT Handles
 - `CoreBluetooth` does not expose 16-bit ATT handles for `CBService`, `CBCharacteristic`, or `CBDescriptor`.
 - Home Assistant (`bleak-esphome`) caches GATT tables by handle and reuses those handles on subsequent connections.
 - **Strategy**:
   - On connect, discover all services → all characteristics → all descriptors **before** emitting `BluetoothDeviceConnectionResponse(connected: true)`.
   - Assign deterministic sequential 16-bit synthetic handles (`0x0001`, `0x0002`, …) in stable table order so handle numbers match across reconnects.
   - Intercept descriptor writes to the Client Characteristic Configuration Descriptor (`0x2902` / CCCD) and translate them to `CBPeripheral.setNotifyValue(_:for:)`, since `CoreBluetooth` rejects direct CCCD writes.
-  - Limit concurrent connections (e.g., default `5` slots) and report availability via `BluetoothConnectionsFreeResponse`.
+  - Limit concurrent connections (default `3` slots via `defaultMaxConnections`) and report availability via `BluetoothConnectionsFreeResponse`.
 
 ### 5.5 Pairing & Connection Parameters
 - `CoreBluetooth` manages BLE pairing/bonding automatically when a characteristic requires encryption; explicit pairing/unpairing RPCs are not supported and are omitted from `bluetooth_proxy_feature_flags`.

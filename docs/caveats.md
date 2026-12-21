@@ -5,13 +5,14 @@ Because macHA runs Home Assistant Core and Supervisor apps inside unprivileged m
 ## Platform & Signing Requirements
 
 - **Apple silicon & macOS 26+ only**: Intel Macs and macOS versions earlier than 26 are not supported (`Package.swift` targets `.macOS(.v26)` and apps must support `aarch64`).
-- **Virtualization entitlement required**: The app binary must be signed with `com.apple.security.virtualization` (`Support/entitlements.plist`) using a valid Apple Development signing identity. Unsigned builds cannot boot VMs.
+- **Virtualization entitlement required**: The app binary must be signed with `com.apple.security.virtualization` (`Support/entitlements.plist`). Pre-built GitHub Releases are ad-hoc signed (`CODE_SIGN_IDENTITY="-"`) and require clearing Gatekeeper quarantine on first launch; local builds via `scripts/build-app.sh` default to an Apple Development identity (or accept `CODE_SIGN_IDENTITY="-"`). Unsigned builds cannot boot VMs.
 - **First-launch download footprint**: First launch downloads the Kata arm64 Linux kernel, Apple's `vminit` filesystem, and the official Home Assistant Core image (over 1 GB total).
 
 ## Hardware & Device Passthrough
 
-- **No raw USB, GPIO, audio, video, or Bluetooth controller passthrough**: Apple's `containerization` runtime on macOS 26 does not expose raw USB, PCI, GPIO, V4L2 video, ALSA/PulseAudio, or Bluetooth HCI devices to guest VMs.
-  - Built-in Mac Bluetooth support is designed as a native Swift ESPHome Bluetooth Proxy (`CoreBluetooth` → ESPHome Native API) rather than raw HCI/D-Bus passthrough; see [Bluetooth Proxy Design](bluetooth-proxy.md).
+- **No raw USB, GPIO, raw ALSA/hardware audio, video, or Bluetooth controller passthrough**: Apple's `containerization` runtime on macOS 26 does not expose raw USB, PCI, GPIO, V4L2 video, hardware ALSA, or Bluetooth HCI devices to guest VMs.
+  - Built-in Mac Bluetooth is exposed to Home Assistant Core via a native Swift ESPHome Bluetooth Proxy (`CoreBluetooth` → ESPHome Native API) rather than raw HCI/D-Bus passthrough; see [Bluetooth Proxy Design](bluetooth-proxy.md).
+  - Host audio playback and microphone capture for Supervisor apps declaring `audio: true` are bridged via a native PulseAudio Unix socket (`PulseAudioBridge` → CoreAudio) with device enumeration at `/hardware/audio`.
   - Native external USB passthrough (`VZUSBPassthroughDevice` + `AccessoryAccess`) arrives in macOS 27 and would require macOS 27+, the `com.apple.developer.accessory-access.usb` entitlement, Dock-app presentation for accessory permissions, and a USB-enabled guest kernel.
 
 ### USB-Serial Bridging Caveats (`uart` / `usb`)
@@ -44,8 +45,8 @@ USB-serial adapters (Zigbee, Z-Wave, Thread/Matter dongles) are bridged as raw b
 
 | Tier | Capabilities | Behavior in macHA |
 | --- | --- | --- |
-| **Supported** | `aarch64` images, `hassio_api`, `hassio_role`, `homeassistant_api`, `auth_api`, `ingress`, `ingress_stream`, `services`, `discovery`, `ports` (host ports ≥ 1024), `map` (`config`, `ssl`, `addons`, `backup`, `share`, `media`, `addon_config`, `all_addon_configs`, `homeassistant_config`), `uart`, `stdin`, `tmpfs`, `ulimits`, `realtime` (best-effort), `boot`, `watchdog`, local `Dockerfile` builds | Fully supported within isolated app VMs. `realtime` grants `CAP_SYS_NICE` and raises `RLIMIT_RTPRIO` / `RLIMIT_MEMLOCK` for compatibility (`sched_setscheduler` / `mlock`), but macOS schedules VM vCPU threads as normal user-space threads so hard real-time guarantees do not apply. |
-| **Degraded (allowed with warning)** | `host_dbus`, `audio`, `usb`, Linux serial device paths in `devices` (e.g., `/dev/ttyUSB*`, `/dev/ttyACM*`) | App is allowed to install and run, but the unavailable macOS capability is omitted and logged as degraded. Serial devices work when configured via macHA's USB-serial bridge. |
+| **Supported** | `aarch64` images, `hassio_api`, `hassio_role`, `homeassistant_api`, `auth_api`, `ingress`, `ingress_stream`, `services`, `discovery`, `ports` (host ports ≥ 1024), `map` (`config`, `ssl`, `addons`, `backup`, `share`, `media`, `addon_config`, `all_addon_configs`, `homeassistant_config`), `audio`, `uart`, `stdin`, `tmpfs`, `ulimits`, `realtime` (best-effort), `boot`, `watchdog`, local `Dockerfile` builds | Fully supported within isolated app VMs. `audio` bridges CoreAudio playback and microphone capture over `/run/audio/pulse.sock` (with `/etc/asound.conf` ALSA fallback). `realtime` grants `CAP_SYS_NICE` and raises `RLIMIT_RTPRIO` / `RLIMIT_MEMLOCK` for compatibility (`sched_setscheduler` / `mlock`), but macOS schedules VM vCPU threads as normal user-space threads so hard real-time guarantees do not apply. |
+| **Degraded (allowed with warning)** | `host_dbus`, `usb`, Linux serial device paths in `devices` (e.g., `/dev/ttyUSB*`, `/dev/ttyACM*`) | App is allowed to install and run, but the unavailable macOS capability is omitted and logged as degraded. Serial devices work when configured via macHA's USB-serial bridge. |
 | **Rejected (unsupported)** | Non-`aarch64` images, `host_network`, `host_pid`, `host_ipc`, `host_uts`, `full_access`, `docker_api`, `privileged` (non-empty), `video`, `gpio`, `devicetree`, `kernel_modules`, `udev`, non-serial `devices`, SBC-specific `machine` requirements | Installation is rejected with an unsupported-capability error. |
 
 - **Local Dockerfile builds**: Apps without a pre-built `image` field require `docker`, `podman`, or Apple's `container` CLI to be installed on the Mac.
@@ -65,6 +66,6 @@ USB-serial adapters (Zigbee, Z-Wave, Thread/Matter dongles) are bridged as raw b
 
 - **HAOS (`/os/*`)**: `os/update` instructs updating via macOS System Settings; `os/config`, `os/datadisk`, `os/boot-slot`, and `os/boards` return `400` (unsupported on macOS).
 - **Docker (`/docker/*`)**: `/docker/info` reports `"version": "not installed"` and `"storage": "containerization"`. Registry management and engine/storage-driver mutations are rejected.
-- **Supervisor plugins (`/dns/*`, `/audio/*`, `/cli/*`, `/multicast/*`, `/observer/*`, `/app/*`)**: Info/stats endpoints return empty/macOS-adapted metadata where expected by Core; mutation/control actions return `400` (or `404` for the unbundled standalone `/app/*` panel).
+- **Supervisor plugins (`/dns/*`, `/audio/*`, `/cli/*`, `/multicast/*`, `/observer/*`, `/app/*`)**: Info/stats endpoints return empty/macOS-adapted metadata where expected by Core; mutation/control actions return `400` (or `404` for the unbundled standalone `/app/*` panel). Host macOS audio devices are enumerated via `/hardware/audio` and bridged directly to apps declaring `audio: true` via `PulseAudioBridge`.
 - **Host network & NTP mutations**: macHA exposes host network/time info (including Wi-Fi SSID if Location Services is granted), but does not modify macOS network interfaces or NTP settings.
 - **Host power control**: `/host/reboot` and `/host/shutdown` are **disabled by default**. Enable them in **Preferences…** (`AllowHostPowerControl`) and add macHA to macOS Login Items if you want Home Assistant to come back up after a reboot.

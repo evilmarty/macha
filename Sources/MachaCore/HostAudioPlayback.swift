@@ -60,14 +60,19 @@ struct CoreAudioOutputBackend: AudioOutputBackend {
 private final class CoreAudioQueueOutputStream: AudioOutputStream, @unchecked Sendable {
     private static let bufferCount = 4
     private static let bufferDurationMs = 20
+    private static let maxPendingBytes = 4 * 1024 * 1024
+    private static let compactionThreshold = 64 * 1024
 
     private struct State {
         var pending = Data()
+        var pendingOffset = 0
         var corked: Bool
         var closed = false
         var gain: Float = 1.0
         var muted = false
         var drainWaiters: [@Sendable () -> Void] = []
+
+        var pendingCount: Int { pending.count - pendingOffset }
     }
 
     private let sampleSpec: PulseAudioSampleSpec
@@ -75,10 +80,10 @@ private final class CoreAudioQueueOutputStream: AudioOutputStream, @unchecked Se
     private let sourceBytesPerFloatByteRatio: Double
     private let onConsumed: @Sendable (Int) -> Void
     private let state: OSAllocatedUnfairLock<State>
+    private let queueLock = NSLock()
     private let bufferByteSize: UInt32
-    private var queue: AudioQueueRef!
+    private var queue: AudioQueueRef?
     private var buffers: [AudioQueueBufferRef] = []
-    private var retainedSelf: Unmanaged<CoreAudioQueueOutputStream>?
 
     init(
         deviceUID: String?,
@@ -115,9 +120,6 @@ private final class CoreAudioQueueOutputStream: AudioOutputStream, @unchecked Se
         self.bufferByteSize = UInt32(framesPerBuffer) * bytesPerFrame
 
         var createdQueue: AudioQueueRef?
-        let unmanaged = Unmanaged.passRetained(self)
-        self.retainedSelf = unmanaged
-
         let createStatus = AudioQueueNewOutput(
             &asbd,
             { userData, queue, buffer in
@@ -125,31 +127,29 @@ private final class CoreAudioQueueOutputStream: AudioOutputStream, @unchecked Se
                 let stream = Unmanaged<CoreAudioQueueOutputStream>.fromOpaque(userData).takeUnretainedValue()
                 stream.fillAndEnqueue(buffer: buffer, on: queue)
             },
-            unmanaged.toOpaque(),
+            Unmanaged.passUnretained(self).toOpaque(),
             nil,
             nil,
             0,
             &createdQueue
         )
         guard createStatus == noErr, let createdQueue else {
-            self.retainedSelf = nil
-            unmanaged.release()
             throw HostAudioPlaybackError.queueCreationFailed(createStatus)
         }
         self.queue = createdQueue
 
         if let deviceUID, !deviceUID.isEmpty {
-            var cfUID: CFString = deviceUID as CFString
+            let cfUID = deviceUID as CFString
+            var cfUIDPointer = Unmanaged.passUnretained(cfUID).toOpaque()
             let selectStatus = AudioQueueSetProperty(
                 createdQueue,
                 kAudioQueueProperty_CurrentDevice,
-                &cfUID,
-                UInt32(MemoryLayout<CFString>.size)
+                &cfUIDPointer,
+                UInt32(MemoryLayout<UnsafeMutableRawPointer>.size)
             )
             if selectStatus != noErr {
+                self.queue = nil
                 AudioQueueDispose(createdQueue, true)
-                self.retainedSelf = nil
-                unmanaged.release()
                 throw HostAudioPlaybackError.deviceSelectionFailed(deviceUID, selectStatus)
             }
         }
@@ -160,9 +160,8 @@ private final class CoreAudioQueueOutputStream: AudioOutputStream, @unchecked Se
             var buffer: AudioQueueBufferRef?
             let allocStatus = AudioQueueAllocateBuffer(createdQueue, bufferByteSize, &buffer)
             guard allocStatus == noErr, let buffer else {
+                self.queue = nil
                 AudioQueueDispose(createdQueue, true)
-                self.retainedSelf = nil
-                unmanaged.release()
                 throw HostAudioPlaybackError.queueCreationFailed(allocStatus)
             }
             allocated.append(buffer)
@@ -178,12 +177,15 @@ private final class CoreAudioQueueOutputStream: AudioOutputStream, @unchecked Se
         if !corked {
             let startStatus = AudioQueueStart(createdQueue, nil)
             if startStatus != noErr {
+                self.queue = nil
                 AudioQueueDispose(createdQueue, true)
-                self.retainedSelf = nil
-                unmanaged.release()
                 throw HostAudioPlaybackError.queueStartFailed(startStatus)
             }
         }
+    }
+
+    deinit {
+        close()
     }
 
     func enqueue(_ data: Data) {
@@ -198,11 +200,34 @@ private final class CoreAudioQueueOutputStream: AudioOutputStream, @unchecked Se
         guard !floatData.isEmpty else { return }
         state.withLock { state in
             guard !state.closed else { return }
+            if state.pendingOffset > 0 && state.pendingCount == 0 {
+                state.pending.removeAll(keepingCapacity: true)
+                state.pendingOffset = 0
+            }
+            let maxBytes = Self.maxPendingBytes - (Self.maxPendingBytes % max(1, floatFrameBytes))
+            if floatData.count >= maxBytes {
+                let keep = floatData.suffix(maxBytes)
+                state.pending = Data(keep)
+                state.pendingOffset = 0
+                return
+            }
             state.pending.append(floatData)
+            let excess = state.pendingCount - maxBytes
+            if excess > 0 {
+                let alignedExcess = ((excess + floatFrameBytes - 1) / max(1, floatFrameBytes)) * max(1, floatFrameBytes)
+                state.pendingOffset = min(state.pending.count, state.pendingOffset + alignedExcess)
+                if state.pendingOffset >= Self.compactionThreshold {
+                    state.pending.removeFirst(state.pendingOffset)
+                    state.pendingOffset = 0
+                }
+            }
         }
     }
 
     func setCorked(_ corked: Bool) {
+        queueLock.lock()
+        defer { queueLock.unlock() }
+        guard let queue else { return }
         let shouldUpdate = state.withLock { state -> Bool in
             guard !state.closed, state.corked != corked else { return false }
             state.corked = corked
@@ -226,6 +251,7 @@ private final class CoreAudioQueueOutputStream: AudioOutputStream, @unchecked Se
     func flush() {
         let waiters = state.withLock { state -> [@Sendable () -> Void] in
             state.pending.removeAll(keepingCapacity: true)
+            state.pendingOffset = 0
             let existing = state.drainWaiters
             state.drainWaiters.removeAll()
             return existing
@@ -235,7 +261,7 @@ private final class CoreAudioQueueOutputStream: AudioOutputStream, @unchecked Se
 
     func drain(completion: @escaping @Sendable () -> Void) {
         let immediate = state.withLock { state -> Bool in
-            if state.closed || state.pending.isEmpty {
+            if state.closed || state.pendingCount == 0 {
                 return true
             }
             state.drainWaiters.append(completion)
@@ -247,70 +273,77 @@ private final class CoreAudioQueueOutputStream: AudioOutputStream, @unchecked Se
     }
 
     func bufferedBytes() -> Int {
-        let floatBytes = state.withLock { $0.pending.count }
+        let floatBytes = state.withLock { $0.pendingCount }
         return Int((Double(floatBytes) * sourceBytesPerFloatByteRatio).rounded())
     }
 
     func close() {
+        queueLock.lock()
+        let queueToDispose = queue
+        queue = nil
         let (wasClosed, waiters) = state.withLock { state -> (Bool, [@Sendable () -> Void]) in
             if state.closed { return (true, []) }
             state.closed = true
             state.pending.removeAll()
+            state.pendingOffset = 0
             let existing = state.drainWaiters
             state.drainWaiters.removeAll()
             return (false, existing)
         }
-        guard !wasClosed else { return }
-        AudioQueueStop(queue, true)
-        AudioQueueDispose(queue, true)
-        for waiter in waiters { waiter() }
-        if let retained = retainedSelf {
-            retainedSelf = nil
-            retained.release()
+        if let queueToDispose {
+            AudioQueueStop(queueToDispose, true)
+            AudioQueueDispose(queueToDispose, true)
         }
+        queueLock.unlock()
+        guard !wasClosed else { return }
+        for waiter in waiters { waiter() }
     }
 
     private func fillAndEnqueue(buffer: AudioQueueBufferRef, on queue: AudioQueueRef) {
         let capacity = Int(bufferByteSize)
-        let (chunk, closed, waiters): (Data, Bool, [@Sendable () -> Void]) = state.withLock { state in
+        nonisolated(unsafe) let destination = buffer.pointee.mAudioData
+        let (copied, closed, waiters): (Int, Bool, [@Sendable () -> Void]) = state.withLock { state in
             if state.closed {
-                return (Data(), true, [])
+                return (0, true, [])
             }
-            let take = min(capacity, state.pending.count)
-            let bytes: Data
+            let available = state.pendingCount
+            let take = min(capacity, available)
             if take > 0 {
-                bytes = Data(state.pending.prefix(take))
-                state.pending.removeFirst(take)
-            } else {
-                bytes = Data()
+                let offset = state.pendingOffset
+                state.pending.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress {
+                        memcpy(destination, base.advanced(by: offset), take)
+                    }
+                }
+                state.pendingOffset += take
+                if state.pendingOffset == state.pending.count {
+                    state.pending.removeAll(keepingCapacity: true)
+                    state.pendingOffset = 0
+                } else if state.pendingOffset >= Self.compactionThreshold {
+                    state.pending.removeFirst(state.pendingOffset)
+                    state.pendingOffset = 0
+                }
             }
             let readyWaiters: [@Sendable () -> Void]
-            if state.pending.isEmpty && !state.drainWaiters.isEmpty {
+            if state.pendingCount == 0 && !state.drainWaiters.isEmpty {
                 readyWaiters = state.drainWaiters
                 state.drainWaiters.removeAll()
             } else {
                 readyWaiters = []
             }
-            return (bytes, false, readyWaiters)
+            return (take, false, readyWaiters)
         }
 
         guard !closed else { return }
 
-        if !chunk.isEmpty {
-            chunk.withUnsafeBytes { raw in
-                if let base = raw.baseAddress {
-                    memcpy(buffer.pointee.mAudioData, base, chunk.count)
-                }
-            }
-        }
-        if chunk.count < capacity {
-            memset(buffer.pointee.mAudioData.advanced(by: chunk.count), 0, capacity - chunk.count)
+        if copied < capacity {
+            memset(buffer.pointee.mAudioData.advanced(by: copied), 0, capacity - copied)
         }
         buffer.pointee.mAudioDataByteSize = bufferByteSize
         AudioQueueEnqueueBuffer(queue, buffer, 0, nil)
 
-        if !chunk.isEmpty {
-            let consumedSourceBytes = Int((Double(chunk.count) * sourceBytesPerFloatByteRatio).rounded())
+        if copied > 0 {
+            let consumedSourceBytes = Int((Double(copied) * sourceBytesPerFloatByteRatio).rounded())
             if consumedSourceBytes > 0 {
                 onConsumed(consumedSourceBytes)
             }

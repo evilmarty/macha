@@ -92,10 +92,10 @@ private final class CoreAudioQueueInputStream: AudioInputStream, @unchecked Send
     private let sampleSpec: PulseAudioSampleSpec
     private let onData: @Sendable (Data) -> Void
     private let state: OSAllocatedUnfairLock<State>
+    private let queueLock = NSLock()
     private let bufferByteSize: UInt32
-    private var queue: AudioQueueRef!
+    private var queue: AudioQueueRef?
     private var buffers: [AudioQueueBufferRef] = []
-    private var retainedSelf: Unmanaged<CoreAudioQueueInputStream>?
 
     init(
         deviceUID: String?,
@@ -130,9 +130,6 @@ private final class CoreAudioQueueInputStream: AudioInputStream, @unchecked Send
         self.bufferByteSize = UInt32(framesPerBuffer) * bytesPerFrame
 
         var createdQueue: AudioQueueRef?
-        let unmanaged = Unmanaged.passRetained(self)
-        self.retainedSelf = unmanaged
-
         let createStatus = AudioQueueNewInput(
             &asbd,
             { userData, queue, buffer, _, _, _ in
@@ -140,31 +137,29 @@ private final class CoreAudioQueueInputStream: AudioInputStream, @unchecked Send
                 let stream = Unmanaged<CoreAudioQueueInputStream>.fromOpaque(userData).takeUnretainedValue()
                 stream.handleCapturedBuffer(buffer, on: queue)
             },
-            unmanaged.toOpaque(),
+            Unmanaged.passUnretained(self).toOpaque(),
             nil,
             nil,
             0,
             &createdQueue
         )
         guard createStatus == noErr, let createdQueue else {
-            self.retainedSelf = nil
-            unmanaged.release()
             throw HostAudioCaptureError.queueCreationFailed(createStatus)
         }
         self.queue = createdQueue
 
         if let deviceUID, !deviceUID.isEmpty {
-            var cfUID: CFString = deviceUID as CFString
+            let cfUID = deviceUID as CFString
+            var cfUIDPointer = Unmanaged.passUnretained(cfUID).toOpaque()
             let selectStatus = AudioQueueSetProperty(
                 createdQueue,
                 kAudioQueueProperty_CurrentDevice,
-                &cfUID,
-                UInt32(MemoryLayout<CFString>.size)
+                &cfUIDPointer,
+                UInt32(MemoryLayout<UnsafeMutableRawPointer>.size)
             )
             if selectStatus != noErr {
+                self.queue = nil
                 AudioQueueDispose(createdQueue, true)
-                self.retainedSelf = nil
-                unmanaged.release()
                 throw HostAudioCaptureError.deviceSelectionFailed(deviceUID, selectStatus)
             }
         }
@@ -175,9 +170,8 @@ private final class CoreAudioQueueInputStream: AudioInputStream, @unchecked Send
             var buffer: AudioQueueBufferRef?
             let allocStatus = AudioQueueAllocateBuffer(createdQueue, bufferByteSize, &buffer)
             guard allocStatus == noErr, let buffer else {
+                self.queue = nil
                 AudioQueueDispose(createdQueue, true)
-                self.retainedSelf = nil
-                unmanaged.release()
                 throw HostAudioCaptureError.queueCreationFailed(allocStatus)
             }
             AudioQueueEnqueueBuffer(createdQueue, buffer, 0, nil)
@@ -188,15 +182,21 @@ private final class CoreAudioQueueInputStream: AudioInputStream, @unchecked Send
         if !corked {
             let startStatus = AudioQueueStart(createdQueue, nil)
             if startStatus != noErr {
+                self.queue = nil
                 AudioQueueDispose(createdQueue, true)
-                self.retainedSelf = nil
-                unmanaged.release()
                 throw HostAudioCaptureError.queueStartFailed(startStatus)
             }
         }
     }
 
+    deinit {
+        close()
+    }
+
     func setCorked(_ corked: Bool) {
+        queueLock.lock()
+        defer { queueLock.unlock() }
+        guard let queue else { return }
         let shouldUpdate = state.withLock { s -> Bool in
             guard !s.closed, s.corked != corked else { return false }
             s.corked = corked
@@ -211,24 +211,29 @@ private final class CoreAudioQueueInputStream: AudioInputStream, @unchecked Send
     }
 
     func flush() {
+        queueLock.lock()
+        defer { queueLock.unlock() }
+        guard let queue else { return }
         let isClosed = state.withLock { $0.closed }
         guard !isClosed else { return }
         AudioQueueFlush(queue)
     }
 
     func close() {
+        queueLock.lock()
+        let queueToDispose = queue
+        queue = nil
         let alreadyClosed = state.withLock { s -> Bool in
             if s.closed { return true }
             s.closed = true
             return false
         }
-        guard !alreadyClosed else { return }
-        AudioQueueStop(queue, true)
-        AudioQueueDispose(queue, true)
-        if let retained = retainedSelf {
-            retainedSelf = nil
-            retained.release()
+        if let queueToDispose {
+            AudioQueueStop(queueToDispose, true)
+            AudioQueueDispose(queueToDispose, true)
         }
+        queueLock.unlock()
+        _ = alreadyClosed
     }
 
     private func handleCapturedBuffer(_ buffer: AudioQueueBufferRef, on queue: AudioQueueRef) {

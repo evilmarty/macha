@@ -239,6 +239,7 @@ final class PulseAudioBridge: @unchecked Sendable {
 private final class ClientSession: @unchecked Sendable {
     private static let maxProtocolVersion: UInt32 = 32
     private static let invalidIndex: UInt32 = 0xFFFF_FFFF
+    private static let maxReadBufferBytes = PulseAudioFrame.descriptorLength + Int(PulseAudioFrame.maxPayloadLength)
 
     private final class PlaybackStreamState: @unchecked Sendable {
         let channel: UInt32
@@ -404,8 +405,12 @@ private final class ClientSession: @unchecked Sendable {
                 stream.stream.close()
             }
             recordStreams.removeAll()
-            readSource?.cancel()
-            readSource = nil
+            if let readSource {
+                self.readSource = nil
+                readSource.cancel()
+            } else {
+                Darwin.close(fd)
+            }
             onClose(id)
         }
     }
@@ -417,6 +422,10 @@ private final class ClientSession: @unchecked Sendable {
             let count = Darwin.read(fd, &chunk, chunk.count)
             if count > 0 {
                 readBuffer.append(contentsOf: chunk[0..<count])
+                if readBuffer.count > Self.maxReadBufferBytes {
+                    close()
+                    return
+                }
             } else if count == 0 {
                 close()
                 return
@@ -1027,64 +1036,81 @@ private final class ClientSession: @unchecked Sendable {
             ? max(fragsize * 8, 1024 * 1024)
             : max(fragsize, min(requestedMaxLength, 4 * 1024 * 1024))
 
-        let inputStream: any AudioInputStream
-        do {
-            inputStream = try inputBackend.openInputStream(
-                deviceUID: deviceUID,
-                sampleSpec: sampleSpec,
-                corked: corked,
-                onData: { [weak self] pcm in
-                    self?.queue.async { [weak self] in
-                        self?.handleCapturedPCM(channel: channel, data: pcm)
+        let backend = inputBackend
+        let sessionQueue = queue
+        let protoVersion = protocolVersion
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result: Result<any AudioInputStream, Error>
+            do {
+                let opened = try backend.openInputStream(
+                    deviceUID: deviceUID,
+                    sampleSpec: sampleSpec,
+                    corked: corked,
+                    onData: { [weak self] pcm in
+                        sessionQueue.async { [weak self] in
+                            self?.handleCapturedPCM(channel: channel, data: pcm)
+                        }
+                    }
+                )
+                result = .success(opened)
+            } catch {
+                result = .failure(error)
+            }
+
+            sessionQueue.async { [weak self] in
+                guard let self, !self.closed else {
+                    if case .success(let opened) = result {
+                        opened.close()
+                    }
+                    return
+                }
+                switch result {
+                case .failure(HostAudioCaptureError.permissionDenied):
+                    self.sendError(tag: tag, code: .access)
+                case .failure:
+                    self.sendError(tag: tag, code: .internal)
+                case .success(let inputStream):
+                    let streamState = RecordStreamState(
+                        channel: channel,
+                        sourceOutputIndex: sourceOutputIndex,
+                        sampleSpec: sampleSpec,
+                        channelMap: channelMap,
+                        sourceIndex: sourceIndex,
+                        sourceName: sourceName,
+                        stream: inputStream,
+                        corked: corked,
+                        maxlength: maxlength,
+                        fragsize: fragsize
+                    )
+                    self.recordStreams[channel] = streamState
+
+                    var writer = self.replyWriter(tag: tag)
+                    writer.writeU32(channel)
+                    writer.writeU32(sourceOutputIndex)
+                    if protoVersion >= 9 {
+                        writer.writeU32(maxlength)
+                        writer.writeU32(fragsize)
+                    }
+                    if protoVersion >= 12 {
+                        writer.writeSampleSpec(sampleSpec)
+                        writer.writeChannelMap(channelMap)
+                        writer.writeU32(sourceIndex)
+                        writer.writeString(sourceName)
+                        writer.writeBool(false) // source_suspended
+                    }
+                    if protoVersion >= 13 {
+                        writer.writeUsec(20_000) // configured_source_latency
+                    }
+                    if protoVersion >= 22 {
+                        writer.writeFormatInfo(.pcm)
+                    }
+                    self.sendCommand(writer.data)
+
+                    if !corked && protoVersion >= 15 {
+                        self.sendStarted(channel: channel)
                     }
                 }
-            )
-        } catch HostAudioCaptureError.permissionDenied {
-            sendError(tag: tag, code: .access)
-            return
-        } catch {
-            sendError(tag: tag, code: .internal)
-            return
-        }
-
-        let streamState = RecordStreamState(
-            channel: channel,
-            sourceOutputIndex: sourceOutputIndex,
-            sampleSpec: sampleSpec,
-            channelMap: channelMap,
-            sourceIndex: sourceIndex,
-            sourceName: sourceName,
-            stream: inputStream,
-            corked: corked,
-            maxlength: maxlength,
-            fragsize: fragsize
-        )
-        recordStreams[channel] = streamState
-
-        var writer = replyWriter(tag: tag)
-        writer.writeU32(channel)
-        writer.writeU32(sourceOutputIndex)
-        if protocolVersion >= 9 {
-            writer.writeU32(maxlength)
-            writer.writeU32(fragsize)
-        }
-        if protocolVersion >= 12 {
-            writer.writeSampleSpec(sampleSpec)
-            writer.writeChannelMap(channelMap)
-            writer.writeU32(sourceIndex)
-            writer.writeString(sourceName)
-            writer.writeBool(false) // source_suspended
-        }
-        if protocolVersion >= 13 {
-            writer.writeUsec(20_000) // configured_source_latency
-        }
-        if protocolVersion >= 22 {
-            writer.writeFormatInfo(.pcm)
-        }
-        sendCommand(writer.data)
-
-        if !corked && protocolVersion >= 15 {
-            sendStarted(channel: channel)
+            }
         }
     }
 

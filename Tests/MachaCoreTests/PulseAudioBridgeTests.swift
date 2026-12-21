@@ -490,6 +490,139 @@ final class PulseAudioBridgeTests: XCTestCase {
         XCTAssertEqual(try reader.readU32(), PulseAudioErrorCode.access.rawValue)
     }
 
+    func testSlowRecordStreamOpenDoesNotBlockOtherClients() throws {
+        final class BlockingInputBackend: AudioInputBackend, @unchecked Sendable {
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            func openInputStream(
+                deviceUID: String?,
+                sampleSpec: PulseAudioSampleSpec,
+                corked: Bool,
+                onData: @escaping @Sendable (Data) -> Void
+            ) throws -> any AudioInputStream {
+                entered.signal()
+                _ = release.wait(timeout: .now() + .seconds(5))
+                throw HostAudioCaptureError.permissionDenied
+            }
+        }
+
+        let directory = URL(fileURLWithPath: "/tmp/macha-pa-a-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let socketURL = directory.appendingPathComponent("pulse.sock")
+        let blockingBackend = BlockingInputBackend()
+        let bridge = PulseAudioBridge(
+            socketURL: socketURL,
+            enumerateAudio: { HostAudioDeviceSnapshot(devices: []) },
+            outputBackend: MockOutputBackend(),
+            inputBackend: blockingBackend
+        )
+        try bridge.start()
+        defer {
+            blockingBackend.release.signal()
+            bridge.stop()
+        }
+
+        let fd1 = try connectUnixSocket(at: socketURL.path)
+        defer { Darwin.close(fd1) }
+        var buf1 = Data()
+
+        // Authenticate client 1
+        var auth1 = PulseAudioTagWriter()
+        auth1.writeU32(PulseAudioCommand.auth.rawValue)
+        auth1.writeU32(1)
+        auth1.writeU32(32)
+        auth1.writeArbitrary(Data(repeating: 0, count: 16))
+        try sendFrame(PulseAudioFrame(channel: PulseAudioFrame.commandChannel, payload: auth1.data), to: fd1)
+        _ = try receiveFrame(from: fd1, buffer: &buf1)
+
+        // Start a record stream on client 1 (blocks inside BlockingInputBackend)
+        var record = PulseAudioTagWriter()
+        record.writeU32(PulseAudioCommand.createRecordStream.rawValue)
+        record.writeU32(2)
+        record.writeSampleSpec(PulseAudioSampleSpec(format: .s16le, channels: 1, rate: 16_000))
+        record.writeChannelMap(.defaultMap(channels: 1))
+        record.writeU32(0xFFFF_FFFF)
+        record.writeString(nil)
+        record.writeU32(0xFFFF_FFFF)
+        record.writeBool(false)
+        record.writeU32(0xFFFF_FFFF)
+        for _ in 0..<7 { record.writeBool(false) }
+        record.writeBool(false)
+        record.writeBool(false)
+        record.writeProplist([:])
+        record.writeU32(0xFFFF_FFFF)
+        record.writeBool(false)
+        record.writeBool(false)
+        record.writeBool(false)
+        try sendFrame(PulseAudioFrame(channel: PulseAudioFrame.commandChannel, payload: record.data), to: fd1)
+
+        XCTAssertEqual(blockingBackend.entered.wait(timeout: .now() + .seconds(2)), .success)
+
+        // Client 2 must still be able to connect and get a server-info reply while client 1 is blocked.
+        let fd2 = try connectUnixSocket(at: socketURL.path)
+        defer { Darwin.close(fd2) }
+        var buf2 = Data()
+
+        var auth2 = PulseAudioTagWriter()
+        auth2.writeU32(PulseAudioCommand.auth.rawValue)
+        auth2.writeU32(10)
+        auth2.writeU32(32)
+        auth2.writeArbitrary(Data(repeating: 0, count: 16))
+        try sendFrame(PulseAudioFrame(channel: PulseAudioFrame.commandChannel, payload: auth2.data), to: fd2)
+        let auth2Reply = try receiveFrame(from: fd2, buffer: &buf2)
+        var auth2Reader = PulseAudioTagReader(auth2Reply.payload)
+        XCTAssertEqual(try auth2Reader.readU32(), PulseAudioCommand.reply.rawValue)
+        XCTAssertEqual(try auth2Reader.readU32(), 10)
+
+        blockingBackend.release.signal()
+        let reply1 = try receiveFrame(from: fd1, buffer: &buf1)
+        var reader1 = PulseAudioTagReader(reply1.payload)
+        XCTAssertEqual(try reader1.readU32(), PulseAudioCommand.error.rawValue)
+        XCTAssertEqual(try reader1.readU32(), 2)
+    }
+
+    func testOversizedFrameClosesClientConnection() throws {
+        let directory = URL(fileURLWithPath: "/tmp/macha-pa-l-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let socketURL = directory.appendingPathComponent("pulse.sock")
+        let bridge = PulseAudioBridge(
+            socketURL: socketURL,
+            enumerateAudio: { HostAudioDeviceSnapshot(devices: []) },
+            outputBackend: MockOutputBackend(),
+            inputBackend: MockInputBackend()
+        )
+        try bridge.start()
+        defer { bridge.stop() }
+
+        let fd = try connectUnixSocket(at: socketURL.path)
+        defer { Darwin.close(fd) }
+
+        // 20-byte PulseAudio header with length = maxPayloadLength + 1
+        var badHeader = Data()
+        var length = (PulseAudioFrame.maxPayloadLength + 1).bigEndian
+        var channel = PulseAudioFrame.commandChannel.bigEndian
+        var zero32: UInt32 = 0
+        withUnsafeBytes(of: &length) { badHeader.append(contentsOf: $0) }
+        withUnsafeBytes(of: &channel) { badHeader.append(contentsOf: $0) }
+        withUnsafeBytes(of: &zero32) { badHeader.append(contentsOf: $0) }
+        withUnsafeBytes(of: &zero32) { badHeader.append(contentsOf: $0) }
+        withUnsafeBytes(of: &zero32) { badHeader.append(contentsOf: $0) }
+
+        _ = badHeader.withUnsafeBytes { raw in
+            Darwin.write(fd, raw.baseAddress!, badHeader.count)
+        }
+
+        var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        XCTAssertGreaterThan(poll(&pfd, 1, 2000), 0)
+        var byte: UInt8 = 0
+        let n = Darwin.read(fd, &byte, 1)
+        XCTAssertEqual(n, 0, "Expected bridge to close connection on oversized frame header")
+    }
+
     private func connectUnixSocket(at path: String) throws -> Int32 {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         XCTAssertGreaterThanOrEqual(fd, 0)

@@ -114,7 +114,7 @@ private final class LocalRedirectPolicy: NSObject, URLSessionTaskDelegate {
     }
 }
 
-private struct ActiveInstance {
+struct ActiveInstance {
     let id: String
     let rootfs: URL
     let container: LinuxContainer
@@ -131,39 +131,39 @@ public actor MachaRuntime: SupervisorRuntime {
     static let minimumCoreVersion = CoreVersion.minimumSupportedString
     public static let imageReference = "ghcr.io/home-assistant/home-assistant:stable"
     private static let supervisorEnabled = true
-    private let directory: URL
+    let directory: URL
     private let lockFD: Int32
-    private let session: URLSession
+    let session: URLSession
     private let supervisedActivation: Bool
-    private let hostPortOverride: UInt16?
-    private let preferences: MachaPreferences?
-    private let coreUpdateChecker: CoreUpdateChecker
-    private let macOSUpdateChecker: MacOSUpdateChecker
-    private var installedCoreVersion: String = CoreVersion.minimumSupportedString
-    private var sharedFolderOrigins: SharedFolderOrigins
-    private var allowHostPowerControl: Bool
-    private var bluetoothProxyEnabled: Bool
-    private var serialPortConfigurations: [SerialPortConfiguration]
+    let hostPortOverride: UInt16?
+    let preferences: MachaPreferences?
+    let coreUpdateChecker: CoreUpdateChecker
+    let macOSUpdateChecker: MacOSUpdateChecker
+    var installedCoreVersion: String = CoreVersion.minimumSupportedString
+    var sharedFolderOrigins: SharedFolderOrigins
+    var allowHostPowerControl: Bool
+    var bluetoothProxyEnabled: Bool
+    var serialPortConfigurations: [SerialPortConfiguration]
     public nonisolated let logs: LogStore
-    private nonisolated let coreLog: SupervisorLog
+    nonisolated let coreLog: SupervisorLog
     public nonisolated let supervisorLog: SupervisorLog
-    private var active: ActiveInstance?
-    private var lastCoreCPUSample: (usageUsec: UInt64, timestamp: ContinuousClock.Instant)?
-    private var watcher: Task<Void, Never>?
-    private var portWatcher: Task<Void, Never>?
-    private var notificationWatcher: Task<Void, Never>?
-    private var retentionWatcher: Task<Void, Never>?
-    private var launchID: UUID?
-    private var cleanupTask: Task<Void, Error>?
-    private var cleanupFailure: String?
-    private var reportEvent: (@Sendable (RuntimeEvent) -> Void)?
-    private var isStarting = false
-    private var startupFailure: String?
-    private var startupExited = false
-    private var supervisorSession: SupervisorRuntimeSession?
-    private var guestFence: SupervisorGuestFence?
-    private var guestBoot: UUID?
-    private var supervisorNetwork: (guest: String, gateway: String, subnet: String)?
+    var active: ActiveInstance?
+    var lastCoreCPUSample: (usageUsec: UInt64, timestamp: ContinuousClock.Instant)?
+    var watcher: Task<Void, Never>?
+    var portWatcher: Task<Void, Never>?
+    var notificationWatcher: Task<Void, Never>?
+    var retentionWatcher: Task<Void, Never>?
+    var launchID: UUID?
+    var cleanupTask: Task<Void, Error>?
+    var cleanupFailure: String?
+    var reportEvent: (@Sendable (RuntimeEvent) -> Void)?
+    var isStarting = false
+    var startupFailure: String?
+    var startupExited = false
+    var supervisorSession: SupervisorRuntimeSession?
+    var guestFence: SupervisorGuestFence?
+    var guestBoot: UUID?
+    var supervisorNetwork: (guest: String, gateway: String, subnet: String)?
 
     public init(directory: URL) throws {
         try self.init(directory: directory, preferences: MachaPreferences())
@@ -238,79 +238,6 @@ public actor MachaRuntime: SupervisorRuntime {
         allowHostPowerControl = allow
     }
 
-    public func updateBluetoothProxyEnabled(_ enabled: Bool) async {
-        bluetoothProxyEnabled = enabled
-        guard active != nil, hostPortOverride == nil else { return }
-        if enabled {
-            await startBluetoothProxyIfEnabled()
-        } else {
-            await stopBluetoothProxy()
-        }
-    }
-
-    private func startBluetoothProxyIfEnabled() async {
-        guard bluetoothProxyEnabled,
-              active?.bluetoothProxy == nil,
-              let network = supervisorNetwork else {
-            return
-        }
-        let identity = BluetoothProxyService.defaultIdentity(directory: directory)
-        let proxy = BluetoothProxyService(
-            bindHost: network.gateway,
-            preferredPort: BluetoothProxyService.defaultPort,
-            allowedPeerIP: network.guest,
-            identity: identity,
-            onWarning: { [supervisorLog] message in
-                do { try supervisorLog.record("Bluetooth proxy: \(message)") }
-                catch { UnifiedLogging.supervisor.warning("Bluetooth proxy: \(message, privacy: .public)") }
-            },
-            onStatusChange: { [weak self] status in
-                Task { await self?.handleBluetoothProxyStatus(status) }
-            }
-        )
-        do {
-            let port = try await proxy.start()
-            guard active != nil, bluetoothProxyEnabled else {
-                await proxy.stop()
-                return
-            }
-            active?.bluetoothProxy = proxy
-            active?.discoveryRelay?.publishLocalService(proxy.localServiceAnnouncement(port: port))
-            try? supervisorLog.record("Bluetooth proxy listening on \(network.gateway):\(port) for \(network.guest).")
-        } catch {
-            let message = "Bluetooth proxy could not start: \(error.localizedDescription)"
-            try? supervisorLog.record(message)
-            reportEvent?(.bluetoothProxyStatus(BluetoothProxyStatus(
-                isRunning: false,
-                scannerState: .failed,
-                scannerMode: .passive,
-                connectedClients: 0,
-                activeGATTConnections: 0,
-                maxGATTConnections: 3,
-                lastWarning: error.localizedDescription
-            )))
-            reportEvent?(.discoveryWarning(message))
-        }
-    }
-
-    private func handleBluetoothProxyStatus(_ status: BluetoothProxyStatus) {
-        reportEvent?(.bluetoothProxyStatus(status))
-        if status.isRunning {
-            try? supervisorLog.record("Bluetooth proxy status: \(status.summaryText)")
-        }
-    }
-
-    private func stopBluetoothProxy() async {
-        active?.discoveryRelay?.unpublishLocalService()
-        guard let proxy = active?.bluetoothProxy else {
-            reportEvent?(.bluetoothProxyStatus(.stopped))
-            return
-        }
-        active?.bluetoothProxy = nil
-        await proxy.stop()
-        reportEvent?(.bluetoothProxyStatus(.stopped))
-        try? supervisorLog.record("Bluetooth proxy stopped.")
-    }
 
     public func updateSerialPortConfigurations(_ configurations: [SerialPortConfiguration]) {
         serialPortConfigurations = configurations.sorted { $0.devicePath < $1.devicePath }
@@ -334,7 +261,7 @@ public actor MachaRuntime: SupervisorRuntime {
         try await startSupervised(report: report, decision: .ready, completingRestore: job)
     }
 
-    private func startSupervised(
+    func startSupervised(
         report: @escaping @Sendable (RuntimeEvent) -> Void, decision: SupervisorSetup.Decision,
         completingRestore requestedRestore: SupervisorJob?, existingPermit: UUID? = nil,
         completingCoreUpdate coreUpdateJobID: UUID? = nil
@@ -652,7 +579,7 @@ public actor MachaRuntime: SupervisorRuntime {
         }
     }
 
-    private func launchSupervisedGuest(
+    func launchSupervisedGuest(
         _ session: SupervisorRuntimeSession, generation: UUID, initializing: Bool, restore: SupervisorJob?
     ) async throws -> (guest: String, gateway: String, addresses: [String]) {
         let sessionImage = await session.image
@@ -882,614 +809,6 @@ public actor MachaRuntime: SupervisorRuntime {
         }
     }
 
-    private func currentCore() throws -> LinuxContainer {
-        guard let instance = active, instance.started else { throw RuntimeError.exitedDuringStartup }
-        return instance.container
-    }
-
-    private func refreshCoreUpdates() async {
-        let channel: String
-        if let session = supervisorSession {
-            channel = await session.status.currentChannel
-        } else {
-            channel = (try? SupervisorSetup.readOptions(directory: directory).channel) ?? "stable"
-        }
-        _ = await coreUpdateChecker.refreshBestEffort(channel: channel)
-        await emitCoreUpdateAvailability()
-    }
-
-    private func emitCoreUpdateAvailability() async {
-        let latest = await coreUpdateChecker.currentLatestVersion()
-        let available: String? = if let latest, CoreVersion.isNewer(latest, than: installedCoreVersion) {
-            latest
-        } else {
-            nil
-        }
-        reportEvent?(.coreUpdateAvailable(available))
-    }
-
-    private func supervisorFacts(image: Image, apps: SupervisorAppsEndpoint) async throws -> SupervisorStatusEndpoint.Facts {
-        guard let network = supervisorNetwork else { throw RuntimeError.exitedDuringStartup }
-        let filesystem = try FileManager.default.attributesOfFileSystem(forPath: directory.path)
-        guard let total = (filesystem[.systemSize] as? NSNumber)?.doubleValue,
-              let free = (filesystem[.systemFreeSize] as? NSNumber)?.doubleValue else {
-            throw RuntimeError.startup("Unable to read storage capacity.")
-        }
-        let summary = try await apps.supervisorSummary()
-        let latestCoreVersion = await coreUpdateChecker.currentLatestVersion()
-        let latestOSVersion = await macOSUpdateChecker.currentLatestVersion()
-        let internet = await coreUpdateChecker.internetAvailable()
-        let gib = Double(1024 * 1024 * 1024)
-        return .init(supervisorVersion: "0.1.0", coreVersion: installedCoreVersion,
-                     coreVersionLatest: latestCoreVersion, image: image.digest,
-                     guestAddress: network.guest, gateway: network.gateway, subnet: network.subnet,
-                     hostname: Host.current().localizedName ?? "macha",
-                     operatingSystem: SupervisorStatusEndpoint.hostOperatingSystemString(),
-                     osVersionLatest: latestOSVersion,
-                     architecture: "aarch64", port: 8123, ssl: false, diskFree: free / gib,
-                     diskTotal: total / gib, diskUsed: (total - free) / gib,
-                     healthy: cleanupFailure == nil, internetAvailable: internet,
-                     addons: summary.addons, addonsRepositories: summary.repositories,
-                     features: ["mount", "disk"] + (allowHostPowerControl ? ["reboot", "shutdown"] : []))
-    }
-
-    private func performHostPowerAction(_ action: HostPowerAction) async throws {
-        do { try supervisorLog.record("Host \(action.rawValue) requested by Home Assistant") }
-        catch { UnifiedLogging.supervisor.error("unable to write host power log") }
-        try? await Task.sleep(for: .milliseconds(250))
-        do {
-            try await stop()
-            try SupervisorHostEndpoint.sendLoginWindowPowerEvent(action)
-        } catch {
-            do { try supervisorLog.record("Host \(action.rawValue) failed: \(error.localizedDescription)") }
-            catch { UnifiedLogging.supervisor.error("unable to write host power failure log") }
-            reportEvent?(.failed(error.localizedDescription))
-            throw error
-        }
-    }
-
-    private func notifyCore(_ job: SupervisorJob, image: Image) async throws {
-        _ = try currentCore()
-        guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
-        _ = try await CoreSupervisorControl.run(socket: session.coreSocket,
-                                                request: SupervisorJobEndpoint.event(for: job))
-    }
-
-    private func retrySupervisorNotifications(_ session: SupervisorRuntimeSession, generation: UUID) async {
-        var reportedFailure = false
-        while !Task.isCancelled, launchID == generation {
-            do {
-                try await session.service.retryNotifications()
-                reportedFailure = false
-            } catch {
-                if !reportedFailure {
-                    do { try supervisorLog.record("Supervisor job notifications will be retried.") }
-                    catch { UnifiedLogging.supervisor.error("unable to write Supervisor notification warning") }
-                    reportedFailure = true
-                }
-            }
-            do { try await Task.sleep(for: .seconds(5)) }
-            catch { return }
-        }
-    }
-
-    private func expireSupervisorBackups(_ session: SupervisorRuntimeSession, generation: UUID) async {
-        while !Task.isCancelled, launchID == generation {
-            do {
-                let permit = try await session.jobs.beginLifecycleChange()
-                do {
-                    try await session.storage.expireCloudBackups(olderThan: Date().addingTimeInterval(-48 * 60 * 60))
-                    try await session.jobs.endLifecycleChange(permit)
-                } catch {
-                    do { try await session.jobs.endLifecycleChange(permit) }
-                    catch { UnifiedLogging.supervisor.error("unable to release backup retention permit") }
-                    throw error
-                }
-            } catch SupervisorJobError.busy {
-                // Retry when the current operation has finished.
-            } catch {
-                do { try supervisorLog.record("Temporary backup cleanup failed: \(error.localizedDescription)") }
-                catch { UnifiedLogging.supervisor.error("unable to write backup retention warning") }
-            }
-            do { try await Task.sleep(for: .seconds(3600)) }
-            catch { return }
-        }
-    }
-
-    private func stopForRestore(_ job: SupervisorJob) async throws {
-        guard let session = supervisorSession else { throw SupervisorJobError.invalidTransition }
-        try await session.jobs.authorizeRestoreLifecycle(job.id)
-        reportEvent?(.progress("Restoring Home Assistant"))
-        try await session.appRuntime.suspend()
-        try await stopActive(graceful: true)
-        launchID = nil
-    }
-
-    func restartRunningCore(safeMode: Bool = false) async throws {
-        guard let session = supervisorSession, let report = reportEvent,
-              active != nil, launchID != nil, !isStarting, cleanupTask == nil else {
-            throw RuntimeError.exitedDuringStartup
-        }
-        let permit = try await session.jobs.beginLifecycleChange()
-        var stopped = false
-        do {
-            guard active != nil, launchID != nil, !isStarting else { throw RuntimeError.exitedDuringStartup }
-            try SupervisorRestoreJournal.requireClearForStartup(directory: directory, completingRestore: nil)
-            report(.progress("Restarting Core"))
-            stopped = true
-            try await stopActive(graceful: true)
-            launchID = nil
-            if safeMode {
-                try Self.createSafeModeMarker(in: directory)
-            }
-            let endpoints = try await startSupervised(report: report, decision: .ready,
-                                                      completingRestore: nil, existingPermit: permit)
-            try await session.jobs.endLifecycleChange(permit)
-            report(.endpoints(endpoints))
-        } catch {
-            let original = error
-            UnifiedLogging.supervisor.error("Core restart failed: \(original.localizedDescription, privacy: .public)")
-            do { try await session.jobs.endLifecycleChange(permit) }
-            catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
-            if stopped { report(.failed("Core restart failed. Open Logs for details.")) }
-            throw original
-        }
-    }
-
-    struct StartupCoreResolution: Equatable, Sendable {
-        let version: String
-        let reference: String
-        let reuseExistingReference: String?
-    }
-
-    static func readConfiguredCoreVersion(in directory: URL) -> String? {
-        let versionFile = directory
-            .appendingPathComponent("config", isDirectory: true)
-            .appendingPathComponent(".HA_VERSION")
-        guard let contents = try? String(contentsOf: versionFile, encoding: .utf8) else {
-            return nil
-        }
-        let trimmed = contents.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parsed = CoreVersion(trimmed), parsed.isSupported else {
-            return nil
-        }
-        return parsed.rawValue
-    }
-
-    static func coreVersion(fromLabels labels: [String: String]?) -> String? {
-        guard let labels else { return nil }
-        for key in ["io.hass.version", "org.opencontainers.image.version"] {
-            if let raw = labels[key], let parsed = CoreVersion(raw), parsed.isSupported {
-                return parsed.rawValue
-            }
-        }
-        return nil
-    }
-
-    static func resolveStartupCore(
-        savedVersion: String?,
-        repository: String = CoreUpdateChecker.defaultImageRepository,
-        hasExistingLegacyImage: Bool,
-        existingLegacyImageVersion: String?,
-        configuredVersion: String?,
-        fetchLatestVersion: () async -> String?
-    ) async -> StartupCoreResolution {
-        if let savedVersion, CoreVersion.isSupported(savedVersion) {
-            return StartupCoreResolution(
-                version: savedVersion,
-                reference: CoreUpdateChecker.imageReference(for: savedVersion, repository: repository),
-                reuseExistingReference: nil
-            )
-        }
-        if hasExistingLegacyImage {
-            let version = existingLegacyImageVersion
-                ?? configuredVersion
-                ?? CoreVersion.minimumSupportedString
-            return StartupCoreResolution(
-                version: version,
-                reference: CoreUpdateChecker.imageReference(for: version, repository: repository),
-                reuseExistingReference: CoreUpdateChecker.imageReference(for: "stable", repository: repository)
-            )
-        }
-        if let configuredVersion, CoreVersion.isSupported(configuredVersion) {
-            return StartupCoreResolution(
-                version: configuredVersion,
-                reference: CoreUpdateChecker.imageReference(for: configuredVersion, repository: repository),
-                reuseExistingReference: nil
-            )
-        }
-        if let latest = await fetchLatestVersion(), CoreVersion.isSupported(latest) {
-            return StartupCoreResolution(
-                version: latest,
-                reference: CoreUpdateChecker.imageReference(for: latest, repository: repository),
-                reuseExistingReference: nil
-            )
-        }
-        return StartupCoreResolution(
-            version: CoreVersion.minimumSupportedString,
-            reference: CoreUpdateChecker.imageReference(for: "stable", repository: repository),
-            reuseExistingReference: nil
-        )
-    }
-
-    static func resolveCoreUpdateTarget(
-        requestedVersion: String?,
-        installedVersion: String,
-        latestVersion: String?
-    ) throws -> String {
-        let rawTarget: String
-        if let requestedVersion {
-            let trimmed = requestedVersion.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else {
-                throw SupervisorCoreControlError.unsupported("Invalid Home Assistant Core version")
-            }
-            rawTarget = trimmed
-        } else if let latestVersion, !latestVersion.isEmpty {
-            rawTarget = latestVersion
-        } else {
-            throw SupervisorCoreControlError.unsupported("Unable to determine the latest Home Assistant Core version")
-        }
-        guard CoreVersion.isSupported(rawTarget) else {
-            throw SupervisorCoreControlError.unsupported(
-                "Home Assistant Core \(rawTarget) is below the minimum supported version \(CoreVersion.minimumSupportedString)"
-            )
-        }
-        guard rawTarget != installedVersion else {
-            throw SupervisorCoreControlError.unsupported("Home Assistant Core is already on version \(rawTarget)")
-        }
-        return rawTarget
-    }
-
-    public func updateCore(version requestedVersion: String? = nil, backup: Bool = false) async throws {
-        guard let session = supervisorSession, let report = reportEvent,
-              active != nil, launchID != nil, !isStarting, cleanupTask == nil else {
-            throw RuntimeError.exitedDuringStartup
-        }
-        try SupervisorRestoreJournal.requireClearForStartup(directory: directory, completingRestore: nil)
-
-        let job = try await session.jobs.start(.coreUpdate)
-        var stoppedForSwap = false
-        let previousVersion = installedCoreVersion
-        let previousImage = await session.image
-
-        do {
-            let channel = await session.status.currentChannel
-            let latestVersion: String?
-            if requestedVersion == nil {
-                latestVersion = try await coreUpdateChecker.refresh(channel: channel)
-            } else {
-                latestVersion = await coreUpdateChecker.currentLatestVersion()
-            }
-            let targetVersion = try Self.resolveCoreUpdateTarget(
-                requestedVersion: requestedVersion,
-                installedVersion: previousVersion,
-                latestVersion: latestVersion
-            )
-
-            let repository = await session.status.currentCoreImage ?? CoreUpdateChecker.defaultImageRepository
-            let reference = CoreUpdateChecker.imageReference(for: targetVersion, repository: repository)
-            _ = await session.jobs.updateProgress(job.id, progress: 10, stage: "downloading")
-            report(.progress("Downloading Home Assistant Core \(targetVersion)"))
-            let newImage = try await installedImage(store: session.store, reference: reference, report: report)
-            guard try await newImage.config(for: .current).config != nil else {
-                throw RuntimeError.imageConfiguration
-            }
-            let newDigest = try await newImage.descriptor(for: .current).digest
-            _ = await session.jobs.updateProgress(job.id, progress: 65, stage: "downloading")
-
-            if backup {
-                _ = await session.jobs.updateProgress(job.id, progress: 70, stage: "backup")
-                report(.progress("Backing up Home Assistant Core before update"))
-                try await createCorePreUpdateBackup(
-                    session: session, image: previousImage, coreVersion: previousVersion
-                )
-            }
-
-            _ = await session.jobs.updateProgress(job.id, progress: 85, stage: "restarting")
-            report(.progress("Updating Home Assistant Core to \(targetVersion)"))
-            stoppedForSwap = true
-            try await stopActive(graceful: true)
-            launchID = nil
-
-            await session.updateImage(newImage)
-            installedCoreVersion = targetVersion
-
-            let endpoints = try await startSupervised(
-                report: report, decision: .ready, completingRestore: nil, completingCoreUpdate: job.id
-            )
-            try SupervisorSetup.saveCoreImage(version: targetVersion, digest: newDigest, directory: directory)
-            let completed = try await session.jobs.succeed(job.id, reference: targetVersion)
-            try? await notifyCore(completed, image: newImage)
-            report(.endpoints(endpoints))
-            await emitCoreUpdateAvailability()
-        } catch {
-            let original = error
-            var rolledBack = false
-            if stoppedForSwap {
-                await session.updateImage(previousImage)
-                installedCoreVersion = previousVersion
-                report(.progress("Rolling back Home Assistant Core to \(previousVersion)"))
-                try? await stopActive(graceful: false)
-                launchID = nil
-                if let endpoints = try? await startSupervised(
-                    report: report, decision: .ready, completingRestore: nil, completingCoreUpdate: job.id
-                ) {
-                    rolledBack = true
-                    report(.endpoints(endpoints))
-                } else {
-                    report(.failed("Core update failed and rollback could not restart Core. Open Logs for details."))
-                }
-            }
-            let failed = try? await session.jobs.fail(job.id, message: original.localizedDescription)
-            if let failed, (!stoppedForSwap || rolledBack) {
-                try? await notifyCore(failed, image: previousImage)
-            }
-            throw original
-        }
-    }
-
-    private func createCorePreUpdateBackup(
-        session: SupervisorRuntimeSession, image: Image, coreVersion: String
-    ) async throws {
-        let backupSlug = String(UUID().uuidString.lowercased().prefix(8))
-        let options = SupervisorBackupRequest(
-            type: .partial, name: "core_\(coreVersion)",
-            password: nil, compressed: true,
-            includeHomeAssistant: true, includeDatabase: true,
-            folders: [], addons: [], background: false,
-            locations: [.local], extra: [:], filename: nil
-        )
-        let archiveRequest = try options.archiveInput(
-            slug: backupSlug, date: Date(), resolvedAddons: [], repositories: []
-        )
-        let maxArchiveBytes: UInt64 = 32 * 1024 * 1024 * 1024
-        let maxExpandedBytes: Int64 = 64 * 1024 * 1024 * 1024
-        let maxEntries = 1_000_000
-        let workspaceID = UUID()
-        let workspace = try await session.storage.createWorkspace(job: workspaceID, slug: backupSlug, location: .local)
-        let output = workspace.appendingPathComponent("output", isDirectory: true)
-        let config = try SupervisorConfigurationLayout.configuration(directory: directory)
-        do {
-            try await SupervisorBackupPipeline.archive(
-                coreSocket: session.coreSocket, image: image, workspace: output,
-                config: config, ssl: nil, folders: [:], addons: [],
-                includeHomeAssistant: true, coreVersion: coreVersion,
-                request: archiveRequest, maxArchiveBytes: maxArchiveBytes
-            )
-            let inspection = try SupervisorBackupMetadataInspector.inspect(
-                workspace: output, maxArchiveBytes: maxArchiveBytes
-            )
-            _ = try await BackupArchiveValidator.validateWithTimeout(
-                workspace: output, seal: inspection.seal, password: nil,
-                maxEntries: maxEntries, maxBytes: maxExpandedBytes,
-                currentCoreVersion: coreVersion
-            )
-            try await session.storage.publishInspected(
-                job: workspaceID, provisional: backupSlug, location: .local,
-                inspection: inspection, maxArchiveBytes: maxArchiveBytes
-            )
-        } catch {
-            try? await session.storage.discardWorkspaceIfPresent(job: workspaceID)
-            throw error
-        }
-    }
-
-    func startStoppedCore() async throws {
-        if active != nil { throw SupervisorCoreControlError.alreadyRunning }
-        guard let session = supervisorSession, let report = reportEvent,
-              !isStarting, cleanupTask == nil else {
-            throw RuntimeError.exitedDuringStartup
-        }
-        let permit = try await session.jobs.beginLifecycleChange()
-        do {
-            if active != nil { throw SupervisorCoreControlError.alreadyRunning }
-            try SupervisorRestoreJournal.requireClearForStartup(directory: directory, completingRestore: nil)
-            report(.progress("Starting Core"))
-            let endpoints = try await startSupervised(report: report, decision: .ready,
-                                                      completingRestore: nil, existingPermit: permit)
-            try await session.jobs.endLifecycleChange(permit)
-            report(.endpoints(endpoints))
-        } catch {
-            let original = error
-            do { try await session.jobs.endLifecycleChange(permit) }
-            catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
-            throw original
-        }
-    }
-
-    func stopRunningCore() async throws {
-        if active == nil { throw SupervisorCoreControlError.notRunning }
-        guard let session = supervisorSession, let report = reportEvent,
-              !isStarting, cleanupTask == nil else {
-            throw RuntimeError.exitedDuringStartup
-        }
-        let permit = try await session.jobs.beginLifecycleChange()
-        do {
-            guard active != nil else { throw SupervisorCoreControlError.notRunning }
-            report(.progress("Stopping Core"))
-            try await stopActive(graceful: true)
-            launchID = nil
-            lastCoreCPUSample = nil
-            try await session.jobs.endLifecycleChange(permit)
-        } catch {
-            let original = error
-            do { try await session.jobs.endLifecycleChange(permit) }
-            catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
-            throw original
-        }
-    }
-
-    func coreStats() async throws -> SupervisorAppStats {
-        guard let container = active?.container else { return .zero }
-        let raw = try await container.statistics(categories: .all)
-        let now = ContinuousClock.now
-        let cpuPercent: Double
-        if let cpu = raw.cpu {
-            if let previous = lastCoreCPUSample, cpu.usageUsec >= previous.usageUsec {
-                let elapsed = previous.timestamp.duration(to: now)
-                let elapsedUsec = Double(elapsed.components.seconds) * 1_000_000.0
-                    + Double(elapsed.components.attoseconds) / 1_000_000_000_000.0
-                if elapsedUsec > 0 {
-                    let delta = Double(cpu.usageUsec - previous.usageUsec)
-                    cpuPercent = ((delta / elapsedUsec) * 100.0 * 100.0).rounded() / 100.0
-                } else {
-                    cpuPercent = 0.0
-                }
-            } else {
-                cpuPercent = 0.0
-            }
-            lastCoreCPUSample = (cpu.usageUsec, now)
-        } else {
-            cpuPercent = 0.0
-        }
-        let memoryUsage = raw.memory?.usageBytes ?? 0
-        let memoryLimit = raw.memory?.limitBytes ?? 0
-        let memoryPercent: Double = memoryLimit > 0
-            ? ((Double(memoryUsage) / Double(memoryLimit)) * 100.0 * 100.0).rounded() / 100.0
-            : 0.0
-        let nonLoopback = (raw.networks ?? []).filter { $0.interface != "lo" }
-        let networkRx = nonLoopback.reduce(UInt64(0)) { $0 &+ $1.receivedBytes }
-        let networkTx = nonLoopback.reduce(UInt64(0)) { $0 &+ $1.transmittedBytes }
-        let devices = raw.blockIO?.devices ?? []
-        let blkRead = devices.reduce(UInt64(0)) { $0 &+ $1.readBytes }
-        let blkWrite = devices.reduce(UInt64(0)) { $0 &+ $1.writeBytes }
-        return SupervisorAppStats(
-            cpuPercent: cpuPercent,
-            cpuUsage: (raw.cpu?.usageUsec ?? 0) * 1_000,
-            cpuSystemUsage: (raw.cpu?.systemUsec ?? 0) * 1_000,
-            onlineCPUs: 4,
-            memoryUsage: memoryUsage,
-            memoryLimit: memoryLimit,
-            memoryPercent: memoryPercent,
-            networkRx: networkRx,
-            networkTx: networkTx,
-            blkRead: blkRead,
-            blkWrite: blkWrite
-        )
-    }
-
-    func coreSockets() -> [CoreSocketInfo] {
-        guard let session = supervisorSession else { return [] }
-        return [
-            CoreSocketInfo(path: session.coreSocket.path, type: "unix"),
-            CoreSocketInfo(path: session.socket.path, type: "unix")
-        ]
-    }
-
-    private static func createSafeModeMarker(in directory: URL) throws {
-        let configPath = try SupervisorConfigurationLayout.configuration(directory: directory).path
-        let config = open(configPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard config >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        defer { close(config) }
-        let fd = openat(config, "safe-mode", O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        defer { close(fd) }
-        guard fcntl(fd, F_FULLFSYNC) == 0, fsync(config) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-    }
-
-    #if DEBUG
-    func supervisorRouterForTesting() throws -> SupervisorRouter {
-        guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
-        return session.service.router
-    }
-
-    func supervisorCoreSocketForTesting() throws -> URL {
-        guard let session = supervisorSession else { throw RuntimeError.exitedDuringStartup }
-        return session.coreSocket
-    }
-
-    func appRuntimeForTesting() throws -> (SupervisorAppRuntime, String) {
-        guard let session = supervisorSession, let network = supervisorNetwork else {
-            throw RuntimeError.exitedDuringStartup
-        }
-        return (session.appRuntime, network.gateway)
-    }
-    #endif
-
-    private func restartForRestore(_ job: SupervisorJob) async throws {
-        guard let report = reportEvent else { throw SupervisorJobError.invalidTransition }
-        _ = try await startRestoredCore(job: job, report: report)
-    }
-
-    private func finalizeRestore(_ job: SupervisorJob) throws {
-        try SupervisorRestoreJournal(directory: directory).finalize(job: job)
-    }
-
-    private func restoreNeedsAttention() {
-        reportEvent?(.failed("Restore requires manual recovery. Restart the Mac before retrying."))
-    }
-
-    private func reportInstalledApps(_ installed: [InstalledApp]) {
-        reportEvent?(.installedApps(installed))
-    }
-
-    private func reportCoreRestartRequired(_ required: Bool) {
-        reportEvent?(.coreRestartRequired(required))
-    }
-
-    private func reportJobProgress(_ job: SupervisorJob?) {
-        guard let job, job.state == .running, let progress = job.progress else {
-            reportEvent?(.operationProgress([]))
-            return
-        }
-        if job.kind == .coreUpdate && job.stage == "downloading" {
-            reportEvent?(.operationProgress([]))
-            return
-        }
-        reportEvent?(.operationProgress([Double(min(max(progress, 0), 100)) / 100.0]))
-    }
-
-    public func startApp(_ slug: String) async throws {
-        guard let session = supervisorSession else { throw SupervisorAppRuntimeError.unavailable }
-        try await session.appRuntime.start(slug)
-    }
-
-    public func stopApp(_ slug: String) async throws {
-        guard let session = supervisorSession else { throw SupervisorAppRuntimeError.unavailable }
-        try await session.appRuntime.stop(slug)
-    }
-
-    public func restartApp(_ slug: String) async throws {
-        guard let session = supervisorSession else { throw SupervisorAppRuntimeError.unavailable }
-        try await session.appRuntime.restart(slug)
-    }
-
-    public func updateApp(_ slug: String) async throws {
-        guard let session = supervisorSession else { throw SupervisorAppRuntimeError.unavailable }
-        try await session.apps.updateApp(slug)
-        let apps = await session.apps.installedApps()
-        reportEvent?(.installedApps(apps))
-    }
-
-    public func updateCore() async throws {
-        try await updateCore(version: nil, backup: false)
-    }
-
-    public func installedApps() async -> [InstalledApp] {
-        if let session = supervisorSession {
-            return await session.apps.installedApps()
-        }
-        let runtimeDirectory = directory.appendingPathComponent("apps/runtime", isDirectory: true)
-        guard let records = try? SupervisorAppRegistry.readSnapshot(in: runtimeDirectory), !records.isEmpty else {
-            return []
-        }
-        let appsDirectory = directory.appendingPathComponent("apps", isDirectory: true)
-        if let endpoint = try? SupervisorAppsEndpoint(directory: appsDirectory) {
-            return await endpoint.installedApps(from: records)
-        }
-        return records.map { record in
-            InstalledApp(
-                slug: record.slug,
-                name: record.slug,
-                state: InstalledApp.State(record.state),
-                hasIngress: record.ingress != nil,
-                sharedFolders: SupervisorSharedFolders.sharedFolders(for: record.mappings),
-                usesUART: record.usesUART
-            )
-        }
-    }
 
     private func start(
         report: @escaping @Sendable (RuntimeEvent) -> Void, completingRestore job: SupervisorJob?
@@ -1663,14 +982,14 @@ public actor MachaRuntime: SupervisorRuntime {
             + ["SUPERVISOR_RESTORE_JOB_ID=\(job.hexID)"]
     }
 
-    private func stop(graceful: Bool) async throws {
+    func stop(graceful: Bool) async throws {
         launchID = nil
         reportEvent = nil
         try await supervisorSession?.appRuntime.suspend()
         try await stopActive(graceful: graceful)
     }
 
-    private func stopActive(graceful: Bool, requireSuccessfulExit: Bool = false) async throws {
+    func stopActive(graceful: Bool, requireSuccessfulExit: Bool = false) async throws {
         if let cleanupTask {
             try await cleanupTask.value
             return
@@ -1765,7 +1084,7 @@ public actor MachaRuntime: SupervisorRuntime {
         return image
     }
 
-    private func pullImage(
+    func pullImage(
         store: ImageStore, reference: String,
         report: @escaping @Sendable (RuntimeEvent) -> Void
     ) async throws -> Image {
@@ -1777,185 +1096,6 @@ public actor MachaRuntime: SupervisorRuntime {
         }
     }
 
-    private func configuredPorts() throws -> [UInt16]? {
-        let file = try SupervisorConfigurationLayout.configuration(directory: directory)
-            .appendingPathComponent(".storage/http")
-        let data: Data
-        do {
-            data = try Data(contentsOf: file)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return nil
-        }
-        return try CoreHTTPPorts.candidates(from: data)
-    }
-
-    private func activePort(guest: String) async throws -> UInt16? {
-        guard let candidates = try configuredPorts() else { return nil }
-        let session = self.session
-        let port = try await CoreHTTPPorts.activePort(in: candidates) { candidate in
-            let url = URL(string: "http://\(guest):\(candidate)/")!
-            do {
-                let (body, response) = try await session.data(from: url)
-                return (response as? HTTPURLResponse)?.statusCode == 200
-                    && String(decoding: body, as: UTF8.self).contains("Home Assistant")
-            } catch let error as URLError {
-                switch error.code {
-                case .cancelled:
-                    throw CancellationError()
-                case .timedOut, .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet:
-                    return false
-                default:
-                    throw error
-                }
-            }
-        }
-        if port == nil {
-            try await CoreHTTPPorts.checkLocalAccess(to: guest, port: candidates[0])
-        }
-        return port
-    }
-
-    private func waitForActivePort(guest: String, generation: UUID) async throws -> UInt16 {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(180))
-        while ContinuousClock.now < deadline {
-            try checkStartup(generation)
-            if let port = try await activePort(guest: guest) { return port }
-            try await Task.sleep(for: .seconds(2))
-        }
-        throw RuntimeError.readinessTimedOut("The active Home Assistant HTTP port could not be determined.")
-    }
-
-    private func startForwarder(port: UInt16, guest: String, addresses: [String], generation: UUID) async throws {
-        try checkStartup(generation)
-        let forwarder = PortForwarder(addresses: addresses, port: NWEndpoint.Port(rawValue: hostPortOverride ?? port)!)
-        active?.forwarder = forwarder
-        try await forwarder.start(guest: guest, guestPort: NWEndpoint.Port(rawValue: port)) { [weak self] message in
-            Task { await self?.forwarderFailed(generation, message: message) }
-        }
-        try checkStartup(generation)
-    }
-
-    private func endpointSelection(addresses: [String], vmGateway: String, port: UInt16,
-                                   generation: UUID) async throws -> CoreEndpoints.Selection {
-        if let hostPortOverride {
-            try checkStartup(generation)
-            return .init(listenerAddresses: ["127.0.0.1"], urls: ["http://127.0.0.1:\(hostPortOverride)"])
-        }
-        let available = try localAddresses(including: vmGateway)
-        let gateway = available.contains(vmGateway) ? vmGateway : nil
-        let result = await Task.detached {
-            CoreEndpoints.current(addresses: addresses, vmGateway: gateway, port: port)
-        }.value
-        try checkStartup(generation)
-        return result
-    }
-
-    private func monitorPort(_ initialPort: UInt16, guest: String, addresses: [String],
-                             vmGateway: String, generation: UUID) async {
-        var current = initialPort
-        do {
-            while true {
-                try await Task.sleep(for: .seconds(5))
-                try checkStartup(generation)
-                let found = try await activePort(guest: guest)
-                try checkStartup(generation)
-                if found == current { continue }
-                try await active?.forwarder?.stop()
-                try checkStartup(generation)
-                active?.forwarder = nil
-                reportEvent?(.progress("Waiting for Core to respond"))
-                let port: UInt16
-                if let found {
-                    port = found
-                } else {
-                    port = try await waitForActivePort(guest: guest, generation: generation)
-                }
-                let endpoints = try await endpointSelection(addresses: addresses, vmGateway: vmGateway,
-                                                            port: port, generation: generation)
-                try await startForwarder(port: port, guest: guest, addresses: endpoints.listenerAddresses,
-                                         generation: generation)
-                try await waitForHTTP(port: port, generation: generation)
-                try checkStartup(generation)
-                current = port
-                reportEvent?(.endpoints(endpoints.urls))
-            }
-        } catch is CancellationError {
-            return
-        } catch {
-            guard launchID == generation else { return }
-            let report = reportEvent
-            do {
-                try await stop(graceful: true)
-                report?(.failed("Core's HTTP endpoint failed: \(error.localizedDescription)"))
-            } catch let cleanupError {
-                report?(.failed("Core's HTTP endpoint failed: \(error.localizedDescription) Cleanup failed: \(cleanupError.localizedDescription)"))
-            }
-        }
-    }
-
-    private func waitForHTTP(port: UInt16, generation: UUID) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(180))
-        let url = URL(string: "http://127.0.0.1:\(hostPortOverride ?? port)/")!
-        var detail = "No HTTP response."
-        while ContinuousClock.now < deadline {
-            try checkStartup(generation)
-            do {
-                let (_, response) = try await session.data(from: url)
-                if (response as? HTTPURLResponse)?.statusCode == 200 { return }
-                if let status = (response as? HTTPURLResponse)?.statusCode {
-                    detail = "HTTP \(status)."
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                detail = error.localizedDescription
-            }
-            try await Task.sleep(for: .seconds(2))
-        }
-        throw RuntimeError.readinessTimedOut(detail)
-    }
-
-    private func checkStartup(_ generation: UUID) throws {
-        try Task.checkCancellation()
-        if let startupFailure { throw RuntimeError.startup(startupFailure) }
-        guard launchID == generation, active != nil else { throw RuntimeError.exitedDuringStartup }
-    }
-
-    private func unexpectedExit(_ generation: UUID, message: String) async {
-        guard launchID == generation else { return }
-        if isStarting {
-            startupFailure = message
-            startupExited = true
-            return
-        }
-        let report = reportEvent
-        do {
-            try await stop(graceful: false)
-            report?(.failed(message))
-        } catch {
-            report?(.failed("\(message) Cleanup failed: \(error.localizedDescription)"))
-        }
-    }
-
-    private func discoveryRelayFailed(_ generation: UUID, message: String) {
-        guard launchID == generation else { return }
-        reportEvent?(.discoveryWarning("Network discovery: \(message)"))
-    }
-
-    private func forwarderFailed(_ generation: UUID, message: String) async {
-        guard launchID == generation else { return }
-        if isStarting {
-            startupFailure = "The LAN endpoint failed: \(message)"
-            return
-        }
-        let report = reportEvent
-        do {
-            try await stop(graceful: true)
-            report?(.failed("The LAN endpoint failed: \(message)"))
-        } catch {
-            report?(.failed("The LAN endpoint failed: \(message) Cleanup failed: \(error.localizedDescription)"))
-        }
-    }
 
     private func removeStaleRoots(in runs: URL) throws {
         for file in try FileManager.default.contentsOfDirectory(at: runs, includingPropertiesForKeys: nil) {

@@ -92,6 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             supervisor.onCoreRestartRequiredChange = { [weak self] _ in
                 self?.updateMenu()
             }
+            supervisor.onCoreBackupActivityChange = { [weak self] _ in
+                self?.updateMenu()
+            }
             supervisor.onProgressChange = { [weak self] _ in
                 self?.updateMenu()
             }
@@ -168,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                    logsAvailable: coreLogAvailable, installedApps: supervisor?.installedApps ?? [],
                    coreUpdateAvailable: supervisor?.coreUpdateVersion != nil,
                    coreRestartRequired: supervisor?.coreRestartRequired ?? false,
+                   coreBackupActivity: supervisor?.coreBackupActivity,
                    activeProgress: supervisor?.activeProgress ?? [])
     }
 
@@ -202,20 +206,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func updateMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
                     installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false,
                     coreRestartRequired: Bool = false,
+                    coreBackupActivity: CoreBackupActivity? = nil,
                     activeProgress: [Double] = []) {
         if let menu = item.menu {
             updateMenu(menu, state: state, launchError: launchError,
                        logsAvailable: logsAvailable, installedApps: installedApps,
                        coreUpdateAvailable: coreUpdateAvailable,
-                       coreRestartRequired: coreRestartRequired)
+                       coreRestartRequired: coreRestartRequired,
+                       coreBackupActivity: coreBackupActivity)
         } else {
             item.menu = makeMenu(state: state, launchError: launchError,
                                  logsAvailable: logsAvailable, installedApps: installedApps,
                                  coreUpdateAvailable: coreUpdateAvailable,
-                                 coreRestartRequired: coreRestartRequired)
+                                 coreRestartRequired: coreRestartRequired,
+                                 coreBackupActivity: coreBackupActivity)
         }
-        item.button?.toolTip = tooltip(for: state)
-        updateStatusBarIcon(state: state, installedApps: installedApps, activeProgress: activeProgress)
+        item.button?.toolTip = tooltip(for: state, backupActivity: coreBackupActivity)
+        updateStatusBarIcon(state: state, installedApps: installedApps,
+                            coreBackupActivity: coreBackupActivity, activeProgress: activeProgress)
     }
 
     func aggregatedProgress(for state: CoreState?,
@@ -252,10 +260,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func shouldPulseStatusBarIcon(for state: CoreState?,
                                   installedApps: [InstalledApp] = [],
+                                  coreBackupActivity: CoreBackupActivity? = nil,
                                   activeProgress: [Double] = []) -> Bool {
         guard aggregatedProgress(for: state, installedApps: installedApps,
                                  activeProgress: activeProgress) == nil else {
             return false
+        }
+        if effectiveBackupActivity(for: state, backupActivity: coreBackupActivity) != nil {
+            return true
         }
         switch state {
         case .starting, .stopping:
@@ -267,6 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateStatusBarIcon(state: CoreState?,
                                      installedApps: [InstalledApp],
+                                     coreBackupActivity: CoreBackupActivity? = nil,
                                      activeProgress: [Double]) {
         let resolved = statusBarIcon(for: state, installedApps: installedApps,
                                      activeProgress: activeProgress)
@@ -276,6 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         updateStatusBarIconPulse(shouldPulseStatusBarIcon(for: state,
                                                           installedApps: installedApps,
+                                                          coreBackupActivity: coreBackupActivity,
                                                           activeProgress: activeProgress))
     }
 
@@ -306,7 +320,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func tooltip(for state: CoreState?) -> String {
+    private func effectiveBackupActivity(for state: CoreState?,
+                                         backupActivity: CoreBackupActivity?) -> CoreBackupActivity? {
+        switch state {
+        case .stopped, .failed, nil:
+            return nil
+        case .starting, .downloading, .running, .stopping:
+            break
+        }
+        if let backupActivity {
+            switch backupActivity {
+            case .backingUp(let progress):
+                let normalized = progress.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil }
+                return .backingUp(normalized)
+            case .restoring(let progress):
+                let normalized = progress.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil }
+                return .restoring(normalized)
+            }
+        }
+        if case .starting(let detail) = state {
+            if detail.hasPrefix("Backing up") { return .backingUp(nil) }
+            if detail.hasPrefix("Restoring") { return .restoring(nil) }
+        }
+        return nil
+    }
+
+    private func backupStatusTitle(for activity: CoreBackupActivity) -> String {
+        switch activity {
+        case .backingUp(let progress):
+            if let progress {
+                return "Backing up… \(Int((progress * 100).rounded()))%"
+            }
+            return "Backing up…"
+        case .restoring(let progress):
+            if let progress {
+                return "Restoring… \(Int((progress * 100).rounded()))%"
+            }
+            return "Restoring…"
+        }
+    }
+
+    func tooltip(for state: CoreState?, backupActivity: CoreBackupActivity? = nil) -> String {
+        if let activity = effectiveBackupActivity(for: state, backupActivity: backupActivity) {
+            return "Core: \(backupStatusTitle(for: activity))"
+        }
         if case .starting(let detail) = state {
             return "Core: \(detail)…"
         }
@@ -332,9 +389,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func indicator(for state: CoreState?, launchError: String? = nil,
-                   updateAvailable: Bool = false, restartRequired: Bool = false) -> CoreStatusIndicator {
+                   updateAvailable: Bool = false, restartRequired: Bool = false,
+                   backupActivity: CoreBackupActivity? = nil) -> CoreStatusIndicator {
         if launchError != nil {
             return .failed
+        }
+        if let activity = effectiveBackupActivity(for: state, backupActivity: backupActivity) {
+            switch activity {
+            case .backingUp(let progress): return .backingUp(progress)
+            case .restoring(let progress): return .restoring(progress)
+            }
         }
         switch state {
         case .running: return (updateAvailable || restartRequired) ? .attention : .running
@@ -377,7 +441,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func makeMenu(state: CoreState?, launchError: String?, logsAvailable: Bool,
                   installedApps: [InstalledApp] = [], coreUpdateAvailable: Bool = false,
-                  coreRestartRequired: Bool = false) -> NSMenu {
+                  coreRestartRequired: Bool = false,
+                  coreBackupActivity: CoreBackupActivity? = nil) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -402,11 +467,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateMenu(menu, state: state, launchError: launchError,
                    logsAvailable: logsAvailable, installedApps: installedApps,
                    coreUpdateAvailable: coreUpdateAvailable,
-                   coreRestartRequired: coreRestartRequired)
+                   coreRestartRequired: coreRestartRequired,
+                   coreBackupActivity: coreBackupActivity)
         return menu
     }
 
     private static let restartRequiredTag = 1001
+    private static let backupStatusTag = 1002
 
     private func makeRestartRequiredItem() -> NSMenuItem {
         let item = NSMenuItem(title: "Restart required", action: nil, keyEquivalent: "")
@@ -415,9 +482,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
+    private func makeBackupStatusItem(title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        item.tag = Self.backupStatusTag
+        return item
+    }
+
     private func updateMenu(_ menu: NSMenu, state: CoreState?, launchError: String?, logsAvailable: Bool,
                             installedApps: [InstalledApp], coreUpdateAvailable: Bool,
-                            coreRestartRequired: Bool) {
+                            coreRestartRequired: Bool,
+                            coreBackupActivity: CoreBackupActivity? = nil) {
         let open = menu.items[0]
         let coreAddress: String?
         if case .running(let addresses) = state, let address = addresses.first,
@@ -432,12 +507,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let coreRunning: Bool = if case .running = state { true } else { false }
+        let backupActivity = effectiveBackupActivity(for: state, backupActivity: coreBackupActivity)
+        let isBackupOrRestoreActive = backupActivity != nil
         let core = menu.items[2]
         core.badge = nil
         core.image = indicator(for: state, launchError: launchError,
                                updateAvailable: coreUpdateAvailable,
-                               restartRequired: coreRestartRequired).image
+                               restartRequired: coreRestartRequired,
+                               backupActivity: coreBackupActivity).image
         let submenu = core.submenu!
+
+        if let existingBackupIndex = submenu.items.firstIndex(where: { $0.tag == Self.backupStatusTag }) {
+            if let backupActivity {
+                submenu.items[existingBackupIndex].title = backupStatusTitle(for: backupActivity)
+            } else {
+                if existingBackupIndex + 1 < submenu.items.count,
+                   submenu.items[existingBackupIndex + 1].isSeparatorItem {
+                    submenu.removeItem(at: existingBackupIndex + 1)
+                }
+                submenu.removeItem(at: existingBackupIndex)
+            }
+        } else if let backupActivity {
+            submenu.insertItem(makeBackupStatusItem(title: backupStatusTitle(for: backupActivity)), at: 0)
+            submenu.insertItem(.separator(), at: 1)
+        }
+
+        let backupOffset = isBackupOrRestoreActive ? 2 : 0
         let showCoreRestartNotice = coreRestartRequired && coreRunning
         if let existingRestartIndex = submenu.items.firstIndex(where: { $0.tag == Self.restartRequiredTag }) {
             if !showCoreRestartNotice {
@@ -448,14 +543,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 submenu.removeItem(at: existingRestartIndex)
             }
         } else if showCoreRestartNotice {
-            submenu.insertItem(makeRestartRequiredItem(), at: 0)
-            submenu.insertItem(.separator(), at: 1)
+            submenu.insertItem(makeRestartRequiredItem(), at: backupOffset)
+            submenu.insertItem(.separator(), at: backupOffset + 1)
         }
 
-        let updateInsertIndex = showCoreRestartNotice ? 2 : 0
+        let updateInsertIndex = backupOffset + (showCoreRestartNotice ? 2 : 0)
         if let existingUpdateIndex = submenu.items.firstIndex(where: { $0.action == #selector(updateCore) }) {
             if coreUpdateAvailable {
-                submenu.items[existingUpdateIndex].isEnabled = coreRunning
+                submenu.items[existingUpdateIndex].isEnabled = coreRunning && !isBackupOrRestoreActive
             } else {
                 if existingUpdateIndex + 1 < submenu.items.count,
                    submenu.items[existingUpdateIndex + 1].isSeparatorItem {
@@ -465,18 +560,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         } else if coreUpdateAvailable {
             let updateItem = command("Update", #selector(updateCore))
-            updateItem.isEnabled = coreRunning
+            updateItem.isEnabled = coreRunning && !isBackupOrRestoreActive
             submenu.insertItem(updateItem, at: updateInsertIndex)
             submenu.insertItem(.separator(), at: updateInsertIndex + 1)
         }
 
-        let controlOffset = (showCoreRestartNotice ? 2 : 0) + (coreUpdateAvailable ? 2 : 0)
+        let controlOffset = updateInsertIndex + (coreUpdateAvailable ? 2 : 0)
         let startStop = submenu.items[controlOffset]
         switch state {
         case .running:
             startStop.title = "Stop"
             startStop.action = #selector(stopCore)
-            startStop.isEnabled = true
+            startStop.isEnabled = !isBackupOrRestoreActive
         case .starting, .downloading:
             startStop.title = "Stop"
             startStop.action = #selector(stopCore)
@@ -490,7 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             startStop.action = #selector(startCore)
             startStop.isEnabled = false
         }
-        submenu.items[controlOffset + 1].isEnabled = coreRunning
+        submenu.items[controlOffset + 1].isEnabled = coreRunning && !isBackupOrRestoreActive
 
         submenu.items.first(where: { $0.action == #selector(showLogs) })?.isEnabled = logsAvailable
 
@@ -694,10 +789,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case starting
         case preparing
         case downloading(Double)
+        case backingUp(Double?)
+        case restoring(Double?)
+
+        private static func drawRadialProgress(in bounds: NSRect, progress: Double, color: NSColor) {
+            let center = NSPoint(x: bounds.midX, y: bounds.midY)
+            let outline = NSBezierPath(ovalIn: bounds.insetBy(dx: 2.5, dy: 2.5))
+            outline.lineWidth = 1
+            color.setStroke()
+            outline.stroke()
+
+            let clamped = min(max(progress, 0), 1)
+            if clamped > 0 {
+                let radius: CGFloat = 3.5
+                let fill = NSBezierPath()
+                if clamped == 1 {
+                    fill.appendOval(in: bounds.insetBy(dx: 4.5, dy: 4.5))
+                } else {
+                    fill.move(to: center)
+                    fill.appendArc(withCenter: center, radius: radius, startAngle: 90,
+                                   endAngle: 90 - 360 * clamped, clockwise: true)
+                    fill.close()
+                }
+                color.setFill()
+                fill.fill()
+            }
+        }
 
         var image: NSImage {
             let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { bounds in
-                let center = NSPoint(x: bounds.midX, y: bounds.midY)
                 switch self {
                 case .running:
                     NSColor.systemGreen.setFill()
@@ -715,25 +835,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     NSColor.systemBlue.setFill()
                     NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
                 case .downloading(let progress):
-                    let outline = NSBezierPath(ovalIn: bounds.insetBy(dx: 2.5, dy: 2.5))
-                    outline.lineWidth = 1
-                    NSColor.secondaryLabelColor.setStroke()
-                    outline.stroke()
-
-                    let clamped = min(max(progress, 0), 1)
-                    if clamped > 0 {
-                        let radius: CGFloat = 3.5
-                        let fill = NSBezierPath()
-                        if clamped == 1 {
-                            fill.appendOval(in: bounds.insetBy(dx: 4.5, dy: 4.5))
-                        } else {
-                            fill.move(to: center)
-                            fill.appendArc(withCenter: center, radius: radius, startAngle: 90,
-                                           endAngle: 90 - 360 * clamped, clockwise: true)
-                            fill.close()
-                        }
-                        NSColor.secondaryLabelColor.setFill()
-                        fill.fill()
+                    Self.drawRadialProgress(in: bounds, progress: progress, color: .secondaryLabelColor)
+                case .backingUp(let progress):
+                    if let progress, progress.isFinite {
+                        Self.drawRadialProgress(in: bounds, progress: progress, color: .systemBlue)
+                    } else {
+                        NSColor.systemBlue.setFill()
+                        NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
+                    }
+                case .restoring(let progress):
+                    if let progress, progress.isFinite {
+                        Self.drawRadialProgress(in: bounds, progress: progress, color: .systemOrange)
+                    } else {
+                        NSColor.systemOrange.setFill()
+                        NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4)).fill()
                     }
                 }
                 return true

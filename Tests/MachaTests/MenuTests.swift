@@ -250,7 +250,6 @@ final class MenuTests: XCTestCase {
             (.starting("Initializing Supervisor backup settings"), .starting, "Stop", false),
             (.starting("Starting Core"), .starting, "Stop", false),
             (.starting("Waiting for Core to respond"), .starting, "Stop", false),
-            (.starting("Restoring Home Assistant"), .starting, "Stop", false),
             (.starting("Unknown progress"), .starting, "Stop", false),
             (.stopping, .starting, "Start", false)
         ]
@@ -1223,6 +1222,98 @@ final class MenuTests: XCTestCase {
         delegate.updateMenu(state: .stopped, launchError: nil, logsAvailable: true)
         XCTAssertFalse(delegate.isStatusBarIconPulsing)
         XCTAssertNil(delegate.item.button?.layer?.animation(forKey: AppDelegate.pulseAnimationKey))
+    }
+
+    func testCoreBackupAndRestoreStatusIndicatorTooltipAndSubmenuControls() throws {
+        _ = NSApplication.shared
+        let delegate = AppDelegate()
+        defer { NSStatusBar.system.removeStatusItem(delegate.item) }
+
+        let running = CoreState.running(["http://starscream.local:8123"])
+
+        // Backup starts (indeterminate progress): pulsing status bar, distinct indicator, disabled controls
+        delegate.updateMenu(
+            state: running, launchError: nil, logsAvailable: true,
+            coreUpdateAvailable: true, coreRestartRequired: true,
+            coreBackupActivity: .backingUp(nil), activeProgress: []
+        )
+        let menu = try XCTUnwrap(delegate.item.menu)
+        let submenu = try XCTUnwrap(menu.items[2].submenu)
+        XCTAssertTrue(menu.items[0].isEnabled)
+        XCTAssertEqual(delegate.indicator(for: running, updateAvailable: true,
+                                          restartRequired: true, backupActivity: .backingUp(nil)),
+                       .backingUp(nil))
+        XCTAssertEqual(delegate.item.button?.toolTip, "Core: Backing up…")
+        XCTAssertTrue(delegate.isStatusBarIconPulsing)
+        XCTAssertEqual(submenu.items.map(\.title), [
+            "Backing up…", "", "Restart required", "", "Update", "", "Stop", "Restart", "", "Logs"
+        ])
+        XCTAssertFalse(submenu.items[0].isEnabled)
+        XCTAssertNil(submenu.items[0].action)
+        XCTAssertFalse(submenu.items[4].isEnabled) // Update disabled while backing up
+        XCTAssertFalse(submenu.items[6].isEnabled) // Stop disabled while backing up
+        XCTAssertFalse(submenu.items[7].isEnabled) // Restart disabled while backing up
+        XCTAssertTrue(submenu.items[9].isEnabled)  // Logs stays enabled
+
+        // Backup reports determinate progress: updates status item in place, switches bar icon to progress
+        delegate.updateMenu(
+            state: running, launchError: nil, logsAvailable: true,
+            coreUpdateAvailable: true, coreRestartRequired: true,
+            coreBackupActivity: .backingUp(0.4), activeProgress: [0.4]
+        )
+        XCTAssertTrue(menu.items[2].submenu === submenu)
+        XCTAssertEqual(delegate.indicator(for: running, backupActivity: .backingUp(0.4)), .backingUp(0.4))
+        XCTAssertEqual(delegate.item.button?.toolTip, "Core: Backing up… 40%")
+        XCTAssertEqual(submenu.items[0].title, "Backing up… 40%")
+        XCTAssertEqual(delegate.displayedStatusBarIcon, .progress(0.4))
+        XCTAssertFalse(delegate.isStatusBarIconPulsing)
+
+        // Backup finishes: removes status item in place and re-enables Core lifecycle controls
+        delegate.updateMenu(
+            state: running, launchError: nil, logsAvailable: true,
+            coreUpdateAvailable: true, coreRestartRequired: true,
+            coreBackupActivity: nil, activeProgress: []
+        )
+        XCTAssertEqual(delegate.indicator(for: running, updateAvailable: true, restartRequired: true), .attention)
+        XCTAssertEqual(delegate.item.button?.toolTip, "Core: Running")
+        XCTAssertEqual(submenu.items.map(\.title), [
+            "Restart required", "", "Update", "", "Stop", "Restart", "", "Logs"
+        ])
+        XCTAssertTrue(submenu.items[2].isEnabled) // Update re-enabled
+        XCTAssertTrue(submenu.items[4].isEnabled) // Stop re-enabled
+        XCTAssertTrue(submenu.items[5].isEnabled) // Restart re-enabled
+
+        // Restore while Core is restarting keeps distinct restoring indicator and disables Open in browser
+        delegate.updateMenu(
+            state: .starting("Restoring Home Assistant"), launchError: nil, logsAvailable: true,
+            coreBackupActivity: .restoring(0.45), activeProgress: [0.45]
+        )
+        XCTAssertFalse(menu.items[0].isEnabled)
+        XCTAssertEqual(delegate.indicator(for: .starting("Restoring Home Assistant"),
+                                          backupActivity: .restoring(0.45)),
+                       .restoring(0.45))
+        XCTAssertEqual(delegate.item.button?.toolTip, "Core: Restoring… 45%")
+        XCTAssertEqual(submenu.items.map(\.title), ["Restoring… 45%", "", "Stop", "Restart", "", "Logs"])
+        XCTAssertFalse(submenu.items[0].isEnabled)
+        XCTAssertFalse(submenu.items[2].isEnabled)
+        XCTAssertFalse(submenu.items[3].isEnabled)
+        XCTAssertTrue(submenu.items[5].isEnabled)
+
+        // Starting detail fallback without explicit coreBackupActivity still surfaces Restoring / Backing up
+        XCTAssertEqual(delegate.indicator(for: .starting("Restoring Home Assistant")), .restoring(nil))
+        XCTAssertEqual(delegate.tooltip(for: .starting("Restoring Home Assistant")), "Core: Restoring…")
+        XCTAssertEqual(delegate.indicator(for: .starting("Backing up Home Assistant Core before update")),
+                       .backingUp(nil))
+        XCTAssertEqual(delegate.tooltip(for: .starting("Backing up Home Assistant Core before update")),
+                       "Core: Backing up…")
+
+        // Failure takes precedence over backup/restore activity
+        XCTAssertEqual(delegate.indicator(for: .failed("Restore failed"),
+                                          backupActivity: .restoring(0.5)),
+                       .failed)
+        XCTAssertEqual(delegate.tooltip(for: .failed("Restore failed"),
+                                        backupActivity: .restoring(0.5)),
+                       "Core: Failed")
     }
 
     func testPreferencesWindowDisplaysLiveBluetoothProxyStatus() throws {

@@ -9,6 +9,11 @@ public enum CoreState: Equatable, Sendable {
     case failed(String)
 }
 
+public enum CoreBackupActivity: Equatable, Sendable {
+    case backingUp(Double?)
+    case restoring(Double?)
+}
+
 private struct ShutdownTimeout: LocalizedError {
     var errorDescription: String? { "Core did not stop within 30 seconds." }
 }
@@ -58,10 +63,12 @@ public final class Supervisor {
             if case .running = state { lastRunningState = state }
             if case .stopped = state {
                 coreRestartRequired = false
+                coreBackupActivity = nil
                 bluetoothProxyStatus = .stopped
             }
             if case .failed = state {
                 coreRestartRequired = false
+                coreBackupActivity = nil
                 bluetoothProxyStatus = .stopped
             }
             if oldValue != state {
@@ -96,6 +103,13 @@ public final class Supervisor {
             }
         }
     }
+    public private(set) var coreBackupActivity: CoreBackupActivity? {
+        didSet {
+            if oldValue != coreBackupActivity {
+                onCoreBackupActivityChange?(coreBackupActivity)
+            }
+        }
+    }
     public private(set) var activeProgress: [Double] = [] {
         didSet {
             if oldValue != activeProgress {
@@ -114,6 +128,7 @@ public final class Supervisor {
     public var onAppsChange: (@MainActor ([InstalledApp]) -> Void)?
     public var onCoreUpdateChange: (@MainActor (String?) -> Void)?
     public var onCoreRestartRequiredChange: (@MainActor (Bool) -> Void)?
+    public var onCoreBackupActivityChange: (@MainActor (CoreBackupActivity?) -> Void)?
     public var onProgressChange: (@MainActor ([Double]) -> Void)?
     public var onBluetoothProxyStatusChange: (@MainActor (BluetoothProxyStatus) -> Void)?
     public var onDiscoveryWarning: (@MainActor (String) -> Void)?
@@ -361,6 +376,8 @@ public final class Supervisor {
                         self.coreUpdateVersion = version
                     case .coreRestartRequired(let required):
                         self.coreRestartRequired = required
+                    case .coreBackupActivity(let activity):
+                        self.coreBackupActivity = activity
                     case .operationProgress(let progress):
                         self.activeProgress = progress
                     case .failed(let message):

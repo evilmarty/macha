@@ -52,6 +52,7 @@ private actor FakeRuntime: SupervisorRuntime {
     func reportWaiting() { report?(.progress("Waiting for Core to respond")) }
     func reportDownload(_ progress: Double) { report?(.downloadProgress("Downloading Core", progress)) }
     func reportOperationProgress(_ progress: [Double]) { report?(.operationProgress(progress)) }
+    func reportBackupActivity(_ activity: CoreBackupActivity?) { report?(.coreBackupActivity(activity)) }
     func reportEndpoints(_ addresses: [String]) { report?(.endpoints(addresses)) }
     func reportInstalledApps(_ apps: [InstalledApp]) {
         storedApps = apps
@@ -403,5 +404,47 @@ final class SupervisorTests: XCTestCase {
         supervisor.stop()
         try await waitUntil { supervisor.state == .stopped }
         XCTAssertTrue(supervisor.activeProgress.isEmpty)
+    }
+
+    func testCoreBackupActivityPropagatesMapsJobKindsAndClearsOnStopOrFailure() async throws {
+        let runtime = FakeRuntime()
+        let supervisor = Supervisor(runtime: runtime)
+        var observed: [CoreBackupActivity?] = []
+        supervisor.onCoreBackupActivityChange = { observed.append($0) }
+        supervisor.start()
+        try await waitUntil { if case .running = supervisor.state { true } else { false } }
+
+        await runtime.reportBackupActivity(.backingUp(nil))
+        try await waitUntil { supervisor.coreBackupActivity == .backingUp(nil) }
+        await runtime.reportBackupActivity(.backingUp(0.4))
+        try await waitUntil { supervisor.coreBackupActivity == .backingUp(0.4) }
+        await runtime.reportBackupActivity(.restoring(0.8))
+        try await waitUntil { supervisor.coreBackupActivity == .restoring(0.8) }
+        await runtime.reportBackupActivity(nil)
+        try await waitUntil { supervisor.coreBackupActivity == nil }
+        XCTAssertEqual(observed, [.backingUp(nil), .backingUp(0.4), .restoring(0.8), nil])
+
+        await runtime.reportBackupActivity(.backingUp(0.5))
+        try await waitUntil { supervisor.coreBackupActivity == .backingUp(0.5) }
+        await runtime.failUnexpectedly()
+        try await waitUntil { if case .failed = supervisor.state { true } else { false } }
+        XCTAssertNil(supervisor.coreBackupActivity)
+
+        let now = Date()
+        let backupJob = SupervisorJob(id: UUID(), kind: .backup, created: now, version: 1, state: .running)
+        let restoreJob = SupervisorJob(id: UUID(), kind: .restore, created: now, version: 1, state: .running)
+        var preUpdateBackup = SupervisorJob(id: UUID(), kind: .coreUpdate, created: now, version: 1, state: .running)
+        preUpdateBackup.stage = "backup"
+        var coreDownload = SupervisorJob(id: UUID(), kind: .coreUpdate, created: now, version: 1, state: .running)
+        coreDownload.stage = "downloading"
+        let appInstall = SupervisorJob(id: UUID(), kind: .appInstall, created: now, version: 1, state: .running)
+        let finishedBackup = SupervisorJob(id: UUID(), kind: .backup, created: now, version: 1, state: .succeeded)
+
+        XCTAssertEqual(MachaRuntime.backupActivity(for: backupJob, progress: 0.4), .backingUp(0.4))
+        XCTAssertEqual(MachaRuntime.backupActivity(for: restoreJob, progress: nil), .restoring(nil))
+        XCTAssertEqual(MachaRuntime.backupActivity(for: preUpdateBackup, progress: 0.7), .backingUp(0.7))
+        XCTAssertNil(MachaRuntime.backupActivity(for: coreDownload, progress: 0.5))
+        XCTAssertNil(MachaRuntime.backupActivity(for: appInstall, progress: 0.5))
+        XCTAssertNil(MachaRuntime.backupActivity(for: finishedBackup, progress: 1.0))
     }
 }

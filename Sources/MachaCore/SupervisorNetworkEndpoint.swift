@@ -334,7 +334,7 @@ actor SupervisorNetworkEndpoint {
                 ]
             ])
         } catch {
-            NSLog("macha: unable to read network status")
+            UnifiedLogging.supervisor.error("unable to read network status")
             return .error(500, "Unable to read network status")
         }
     }
@@ -357,7 +357,7 @@ actor SupervisorNetworkEndpoint {
             let points = try scanAccessPoints(match.interface)
             return json(["result": "ok", "data": ["accesspoints": points.map(\.json)]])
         } catch {
-            NSLog("macha: unable to scan Wi-Fi access points on %@: %@", match.interface, error.localizedDescription)
+            UnifiedLogging.supervisor.error("unable to scan Wi-Fi access points on \(match.interface, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return .error(500, "Unable to scan Wi-Fi access points on \(match.interface)")
         }
     }

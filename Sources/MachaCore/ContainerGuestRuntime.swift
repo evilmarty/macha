@@ -74,7 +74,7 @@ final class IsolatedGuestInterface: Interface, VZInterface, @unchecked Sendable 
         reader.setEventHandler { [weak self] in self?.discardPackets() }
         reader.setCancelHandler {
             do { try peer.close() }
-            catch { NSLog("macha: isolated network socket cleanup failed: %@", error.localizedDescription) }
+            catch { UnifiedLogging.supervisor.error("isolated network socket cleanup failed: \(error.localizedDescription, privacy: .public)") }
         }
         reader.resume()
     }
@@ -94,7 +94,7 @@ final class IsolatedGuestInterface: Interface, VZInterface, @unchecked Sendable 
             if count >= 0 { continue }
             if errno == EINTR { continue }
             if errno == EAGAIN || errno == EWOULDBLOCK { return }
-            NSLog("macha: isolated network packet discard failed: %d", errno)
+            UnifiedLogging.supervisor.error("isolated network packet discard failed: \(errno, privacy: .public)")
             reader.cancel()
             return
         }

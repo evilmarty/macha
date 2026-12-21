@@ -67,7 +67,7 @@ actor SupervisorBackupFreezeController {
             do {
                 try await jobs.endLifecycleChange(permit)
             } catch {
-                NSLog("macha: unable to release freeze lifecycle permit after start failure")
+                UnifiedLogging.supervisor.error("unable to release freeze lifecycle permit after start failure")
             }
             throw error
         }
@@ -99,7 +99,7 @@ actor SupervisorBackupFreezeController {
         do {
             try await jobs.endLifecycleChange(current.permit)
         } catch {
-            NSLog("macha: unable to release freeze lifecycle permit on thaw")
+            UnifiedLogging.supervisor.error("unable to release freeze lifecycle permit on thaw")
             throw error
         }
         state = nil
@@ -115,7 +115,7 @@ actor SupervisorBackupFreezeController {
             try await jobs.endLifecycleChange(current.permit)
             state = nil
         } catch {
-            NSLog("macha: automatic backup thaw failed")
+            UnifiedLogging.supervisor.error("automatic backup thaw failed")
         }
     }
 }

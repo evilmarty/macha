@@ -144,7 +144,7 @@ public final class Supervisor {
         do {
             try log?.record(message)
         } catch {
-            NSLog("macha: unable to write Supervisor log: %@", error.localizedDescription)
+            UnifiedLogging.supervisor.error("unable to write Supervisor log: \(error.localizedDescription, privacy: .public)")
         }
     }
 

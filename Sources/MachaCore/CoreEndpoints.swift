@@ -23,7 +23,7 @@ enum CoreEndpoints {
         let numeric = addresses.map { "http://\($0):\(port)" }
         let fallback = Selection(listenerAddresses: addresses, urls: numeric)
         guard let localName, isValidLabel(localName) else {
-            NSLog("macha: Local hostname is unavailable; using numeric addresses.")
+            UnifiedLogging.supervisor.warning("Local hostname is unavailable; using numeric addresses.")
             return fallback
         }
         let hostname = "\(localName).local"
@@ -33,7 +33,7 @@ enum CoreEndpoints {
             var allowed = Set(addresses)
             if let vmGateway { allowed.insert(vmGateway) }
             guard !resolved.isDisjoint(with: lanAddresses), resolved.isSubset(of: allowed) else {
-                NSLog("macha: Local hostname does not resolve to the selected listeners; using numeric addresses.")
+                UnifiedLogging.supervisor.warning("Local hostname does not resolve to the selected listeners; using numeric addresses.")
                 return fallback
             }
             var listeners = addresses
@@ -42,8 +42,7 @@ enum CoreEndpoints {
             }
             return Selection(listenerAddresses: listeners, urls: ["http://\(hostname):\(port)"] + numeric)
         } catch {
-            NSLog("macha: Local hostname could not be resolved: %@; using numeric addresses.",
-                  error.localizedDescription)
+            UnifiedLogging.supervisor.warning("Local hostname could not be resolved: \(error.localizedDescription, privacy: .public); using numeric addresses.")
             return fallback
         }
     }

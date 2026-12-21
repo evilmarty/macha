@@ -266,7 +266,7 @@ actor SupervisorAuthEndpoint {
             let users = try await listUsers().filter { !$0.username.isEmpty }
             return Self.success(["users": users.map(\.json)])
         } catch {
-            NSLog("macha: unable to list Home Assistant users: %@", error.localizedDescription)
+            UnifiedLogging.supervisor.error("unable to list Home Assistant users: \(error.localizedDescription, privacy: .public)")
             return .error(502, "Unable to list Home Assistant users")
         }
     }
@@ -330,7 +330,7 @@ actor SupervisorAuthEndpoint {
                 _ = fsync(root)
             }
         } catch {
-            NSLog("macha: unable to persist Supervisor auth cache")
+            UnifiedLogging.supervisor.error("unable to persist Supervisor auth cache")
         }
     }
 

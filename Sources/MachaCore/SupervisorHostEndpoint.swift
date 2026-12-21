@@ -291,7 +291,7 @@ struct SupervisorHostEndpoint: Sendable {
                 try await performPowerAction(action)
             } catch {
                 await gate.finish()
-                NSLog("macha: host %@ failed: %@", action.rawValue, error.localizedDescription)
+                UnifiedLogging.supervisor.error("host \(action.rawValue, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
         }
         return json(["result": "ok", "data": [:] as [String: Any]])

@@ -108,7 +108,7 @@ actor SupervisorTimeEndpoint {
             } catch SupervisorTimeError.invalidTimezone {
                 return .error(400, "Invalid timezone")
             } catch {
-                NSLog("macha: unable to persist time options")
+                UnifiedLogging.supervisor.error("unable to persist time options")
                 return .error(500, "Unable to update time options")
             }
         }

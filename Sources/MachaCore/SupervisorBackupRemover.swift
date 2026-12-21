@@ -23,9 +23,9 @@ struct SupervisorBackupRemover: Sendable {
                 do {
                     try await jobs.requireRecovery(job.id)
                 } catch {
-                    NSLog("macha: unable to mark backup deletion %@ for recovery", job.id.uuidString)
+                    UnifiedLogging.supervisor.error("unable to mark backup deletion \(job.id.uuidString, privacy: .public) for recovery")
                 }
-                NSLog("macha: backup deletion %@ requires manual attention", job.id.uuidString)
+                UnifiedLogging.supervisor.error("backup deletion \(job.id.uuidString, privacy: .public) requires manual attention")
                 throw SupervisorJobError.recoveryRequired
             }
             throw original

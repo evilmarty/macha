@@ -36,12 +36,12 @@ struct SupervisorBackupRestoreEndpoint: Sendable {
         do {
             let job = try await start(slug, options)
             guard job.kind == .restore else {
-                NSLog("macha: invalid Supervisor restore job returned")
+                UnifiedLogging.supervisor.error("invalid Supervisor restore job returned")
                 return .error(500, "Unable to start restore")
             }
             if options.background {
                 guard job.state == .running else {
-                    NSLog("macha: invalid Supervisor restore job returned")
+                    UnifiedLogging.supervisor.error("invalid Supervisor restore job returned")
                     return .error(500, "Unable to start restore")
                 }
                 let body = try JSONSerialization.data(withJSONObject: [
@@ -58,7 +58,7 @@ struct SupervisorBackupRestoreEndpoint: Sendable {
             case .failed:
                 return .error(500, job.error ?? "Restore failed")
             case .running:
-                NSLog("macha: synchronous Supervisor restore job did not complete")
+                UnifiedLogging.supervisor.error("synchronous Supervisor restore job did not complete")
                 return .error(500, "Unable to complete restore")
             }
         } catch SupervisorJobError.busy {
@@ -68,7 +68,7 @@ struct SupervisorBackupRestoreEndpoint: Sendable {
         } catch let error as POSIXError where error.code == .ENOENT {
             return .error(404, "Backup not found")
         } catch {
-            NSLog("macha: unable to start Supervisor restore")
+            UnifiedLogging.supervisor.error("unable to start Supervisor restore")
             return .error(500, "Unable to start restore")
         }
     }

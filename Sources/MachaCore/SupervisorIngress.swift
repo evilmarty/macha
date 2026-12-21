@@ -117,7 +117,7 @@ actor SupervisorIngress {
         } catch is SupervisorIngressSessionError {
             return .error(401, "Ingress session is invalid or unauthorized")
         } catch {
-            NSLog("macha: ingress request failed: %@", error.localizedDescription)
+            UnifiedLogging.supervisor.error("ingress request failed: \(error.localizedDescription, privacy: .public)")
             return .error(502, "Ingress request failed")
         }
     }
@@ -175,7 +175,7 @@ actor SupervisorIngress {
             return .error(401, "Ingress session is invalid or unauthorized")
         case SupervisorIngressError.unavailable: return .error(503, "App is not running")
         default:
-            NSLog("macha: ingress authorization failed: %@", error.localizedDescription)
+            UnifiedLogging.supervisor.error("ingress authorization failed: \(error.localizedDescription, privacy: .public)")
             return .error(502, "Ingress request failed")
         }
     }

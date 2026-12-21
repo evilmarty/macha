@@ -38,7 +38,7 @@ struct SupervisorBackupDeleteEndpoint: Sendable {
         } catch let error as POSIXError where error.code == .ENOENT {
             return .error(404, "Backup not found")
         } catch {
-            NSLog("macha: unable to delete Supervisor backup")
+            UnifiedLogging.supervisor.error("unable to delete Supervisor backup")
             return .error(500, "Unable to delete backup")
         }
     }

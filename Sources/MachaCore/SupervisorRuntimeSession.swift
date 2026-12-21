@@ -192,7 +192,7 @@ actor SupervisorRuntimeSession {
                                                 maxBytes: logMaxBytes, generations: logGenerations)
             let appJobs = SupervisorAppJobs(jobs: jobs, notify: notify, report: { message in
                 do { try log.record(message) }
-                catch { NSLog("macha: unable to write app job log") }
+                catch { UnifiedLogging.supervisor.error("unable to write app job log") }
             })
             let serialPortRegistry = SerialPortRegistry()
             let factory = SupervisorAppVMFactory(
@@ -224,7 +224,7 @@ actor SupervisorRuntimeSession {
                         }
                         return await apps.selfInfo(for: current, version: version)
                     } catch {
-                        NSLog("macha: unable to read app state")
+                        UnifiedLogging.supervisor.error("unable to read app state")
                         return .error(500, "Unable to load app information")
                     }
                 },
@@ -235,13 +235,13 @@ actor SupervisorRuntimeSession {
                         }
                         return await apps.selfOptions(for: current)
                     } catch {
-                        NSLog("macha: unable to read app state")
+                        UnifiedLogging.supervisor.error("unable to read app state")
                         return .error(500, "Unable to load app configuration")
                     }
                 },
                 report: { message in
                     do { try log.record(message) }
-                    catch { NSLog("macha: unable to write app networking warning") }
+                    catch { UnifiedLogging.supervisor.error("unable to write app networking warning") }
                 },
                 onImagePullProgress: { progress in
                     Task {
@@ -257,7 +257,7 @@ actor SupervisorRuntimeSession {
                     try await factory.resolve(definition)
                 }, report: { message in
                     do { try log.record(message) }
-                    catch { NSLog("macha: unable to write app runtime warning") }
+                    catch { UnifiedLogging.supervisor.error("unable to write app runtime warning") }
                 }, onAppStarted: { [weak resolution, weak apps] slug in
                     await resolution?.clearAppRestartRequired(slug: slug)
                     if let onAppsChange, let apps {
@@ -319,7 +319,7 @@ actor SupervisorRuntimeSession {
                 guard (200..<300).contains(response.status) else { throw SupervisorPanelNotificationError() }
             }, report: { message in
                 do { try log.record(message) }
-                catch { NSLog("macha: unable to write app metadata warning") }
+                catch { UnifiedLogging.supervisor.error("unable to write app metadata warning") }
             })
             let transport = try await SupervisorHTTPTransport.startPrivateSocket(
                 directory: socketDirectory,

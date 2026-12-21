@@ -84,7 +84,7 @@ struct SupervisorLogEndpoint: Sendable {
         } catch SupervisorLogError.staleCursor {
             return .error(410, "Log cursor expired")
         } catch {
-            NSLog("macha: unable to read logs for %@: %@", logPath, error.localizedDescription)
+            UnifiedLogging.supervisor.error("unable to read logs for \(logPath, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return .error(500, "Unable to read logs")
         }
     }

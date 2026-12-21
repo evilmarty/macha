@@ -113,13 +113,13 @@ final class SupervisorUploadFile: @unchecked Sendable {
            fstatat(directory.fd, name, &current, AT_SYMLINK_NOFOLLOW) == 0 {
             if opened.st_dev == current.st_dev && opened.st_ino == current.st_ino {
                 if unlinkat(directory.fd, name, 0) != 0 && errno != ENOENT {
-                    NSLog("macha: unable to remove staged Supervisor upload")
+                    UnifiedLogging.supervisor.error("unable to remove staged Supervisor upload")
                 }
             } else {
-                NSLog("macha: staged Supervisor upload was replaced")
+                UnifiedLogging.supervisor.warning("staged Supervisor upload was replaced")
             }
         } else if errno != ENOENT {
-            NSLog("macha: unable to verify staged Supervisor upload")
+            UnifiedLogging.supervisor.error("unable to verify staged Supervisor upload")
         }
         close(fd)
     }

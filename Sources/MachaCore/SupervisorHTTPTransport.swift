@@ -62,7 +62,7 @@ struct SupervisorHTTPResponse: Sendable {
             let body = try JSONSerialization.data(withJSONObject: ["result": "error", "message": message])
             return Self(status: status, contentType: "application/json", body: body)
         } catch {
-            NSLog("macha: unable to encode Supervisor error response")
+            UnifiedLogging.supervisor.error("unable to encode Supervisor error response")
             return Self(status: 500, contentType: "application/json",
                         body: Data(#"{"result":"error","message":"Internal error"}"#.utf8))
         }
@@ -253,12 +253,12 @@ actor SupervisorHTTPTransport {
             do {
                 try await uploadPool?.shutdownGracefully()
             } catch {
-                NSLog("macha: unable to shut down Supervisor upload worker after startup failure")
+                UnifiedLogging.supervisor.error("unable to shut down Supervisor upload worker after startup failure")
             }
             do {
                 try await group.shutdownGracefully()
             } catch {
-                NSLog("macha: unable to shut down Supervisor event loop after startup failure")
+                UnifiedLogging.supervisor.error("unable to shut down Supervisor event loop after startup failure")
             }
             throw error
         }
@@ -482,7 +482,7 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                     respond(context.channel, .error(400, "Invalid multipart upload"))
                     return
                 } catch {
-                    NSLog("macha: unable to stage Supervisor upload")
+                    UnifiedLogging.supervisor.error("unable to stage Supervisor upload")
                     respond(context.channel, .error(500, "Unable to stage backup upload"))
                     return
                 }
@@ -766,7 +766,7 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                 switch result {
                 case .success: self.pumpUpload(channel)
                 case .failure:
-                    NSLog("macha: unable to write Supervisor upload")
+                    UnifiedLogging.supervisor.error("unable to write Supervisor upload")
                     self.respond(channel, .error(500, "Unable to stage backup upload"))
                 }
             }
@@ -788,7 +788,7 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
                         await Self.write(response, to: channel)
                     }
                 case .failure:
-                    NSLog("macha: unable to seal Supervisor upload")
+                    UnifiedLogging.supervisor.error("unable to seal Supervisor upload")
                     self.respond(channel, .error(500, "Unable to stage backup upload"))
                 }
             }
@@ -815,7 +815,7 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
         for (name, value) in response.headers {
             guard !["content-type", "content-length", "transfer-encoding", "connection"]
                 .contains(name.lowercased()) else {
-                NSLog("macha: invalid Supervisor response header")
+                UnifiedLogging.supervisor.error("invalid Supervisor response header")
                 channel.close(promise: nil)
                 return false
             }
@@ -844,7 +844,7 @@ private final class SupervisorHTTPConnection: ChannelInboundHandler, RemovableCh
             }
         } catch {
             if channel.isActive, !(error is CancellationError) {
-                NSLog("macha: Supervisor HTTP response failed")
+                UnifiedLogging.supervisor.error("Supervisor HTTP response failed")
             }
         }
         channel.close(promise: nil)

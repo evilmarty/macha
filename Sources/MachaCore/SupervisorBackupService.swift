@@ -74,11 +74,11 @@ struct SupervisorBackupService: Sendable {
             auth: auth, services: services, discovery: discovery, resolution: resolution, security: security, time: time, host: host, network: network, hardware: hardware, platformPlugins: platformPlugins,
             coreCheck: SupervisorCoreCheckEndpoint(check: checkCore, report: { message in
                 do { try log.record(message) }
-                catch { NSLog("macha: unable to write Core check log") }
+                catch { UnifiedLogging.supervisor.error("unable to write Core check log") }
             }),
             coreRestart: SupervisorCoreRestartEndpoint(checkState: checkCore, restart: restartRunningCore, report: { message in
                 do { try log.record(message) }
-                catch { NSLog("macha: unable to write Core restart log") }
+                catch { UnifiedLogging.supervisor.error("unable to write Core restart log") }
             }),
             coreControl: SupervisorCoreControlEndpoint(
                 checkState: checkCore,
@@ -90,7 +90,7 @@ struct SupervisorBackupService: Sendable {
                 sockets: coreSockets ?? { [] },
                 report: { message in
                     do { try log.record(message) }
-                    catch { NSLog("macha: unable to write Core control log") }
+                    catch { UnifiedLogging.supervisor.error("unable to write Core control log") }
                 }
             ),
             coreLogs: coreLog.map { SupervisorLogEndpoint(log: $0) },

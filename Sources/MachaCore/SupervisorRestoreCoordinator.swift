@@ -158,7 +158,7 @@ actor SupervisorRestoreCoordinator {
             do {
                 try await deliver(failed)
             } catch {
-                NSLog("macha: restore job %@ validation notification remains pending", job.id.uuidString)
+                UnifiedLogging.supervisor.warning("restore job \(job.id.uuidString, privacy: .public) validation notification remains pending")
             }
             return
         }
@@ -187,9 +187,9 @@ actor SupervisorRestoreCoordinator {
             do {
                 try await jobs.requireRecovery(job.id)
             } catch {
-                NSLog("macha: unable to mark restore completion %@ for recovery", job.id.uuidString)
+                UnifiedLogging.supervisor.error("unable to mark restore completion \(job.id.uuidString, privacy: .public) for recovery")
             }
-            NSLog("macha: restore job %@ completion requires attention", job.id.uuidString)
+            UnifiedLogging.supervisor.error("restore job \(job.id.uuidString, privacy: .public) completion requires attention")
             await attention(job, .finalization)
             return
         }
@@ -200,16 +200,16 @@ actor SupervisorRestoreCoordinator {
             do {
                 try await jobs.requireFinalizationRecovery(job.id)
             } catch {
-                NSLog("macha: unable to mark restore cleanup %@ for recovery", job.id.uuidString)
+                UnifiedLogging.supervisor.error("unable to mark restore cleanup \(job.id.uuidString, privacy: .public) for recovery")
             }
-            NSLog("macha: restore job %@ cleanup requires manual attention", job.id.uuidString)
+            UnifiedLogging.supervisor.error("restore job \(job.id.uuidString, privacy: .public) cleanup requires manual attention")
             await attention(job, .finalization)
             return
         }
         do {
             try await deliver(completed)
         } catch {
-            NSLog("macha: restore job %@ completion notification remains pending", job.id.uuidString)
+            UnifiedLogging.supervisor.warning("restore job \(job.id.uuidString, privacy: .public) completion notification remains pending")
         }
     }
 
@@ -217,9 +217,9 @@ actor SupervisorRestoreCoordinator {
         do {
             try await jobs.requireRecovery(job.id)
         } catch {
-            NSLog("macha: unable to mark restore job %@ for recovery", job.id.uuidString)
+            UnifiedLogging.supervisor.error("unable to mark restore job \(job.id.uuidString, privacy: .public) for recovery")
         }
-        NSLog("macha: restore job %@ requires manual attention", job.id.uuidString)
+        UnifiedLogging.supervisor.error("restore job \(job.id.uuidString, privacy: .public) requires manual attention")
         await attention(job, stage)
     }
 

@@ -314,7 +314,7 @@ actor SupervisorServicesEndpoint {
             let data = try JSONEncoder().encode(stored)
             try Self.savePrivateFile(data, named: "services.json", in: directory)
         } catch {
-            NSLog("macha: unable to save services state")
+            UnifiedLogging.supervisor.error("unable to save services state")
         }
     }
 

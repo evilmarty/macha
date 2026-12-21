@@ -25,22 +25,21 @@ struct SupervisorBackupCreateEndpoint: Sendable {
             let body = (backupType == .full && request.body.isEmpty) ? Data("{}".utf8) : request.body
             options = try decoder.decode(SupervisorBackupRequest.self, from: body)
         } catch SupervisorBackupRequestError.unsupported {
-            NSLog("macha: rejected Supervisor backup request (%@): unsupported scope or options", request.target)
+            UnifiedLogging.supervisor.warning("rejected Supervisor backup request (\(request.target, privacy: .public)): unsupported scope or options")
             return .error(400, "Unsupported backup scope or options")
         } catch {
-            NSLog("macha: rejected Supervisor backup request (%@): invalid options (%@)",
-                  request.target, Self.decodeErrorSummary(error))
+            UnifiedLogging.supervisor.warning("rejected Supervisor backup request (\(request.target, privacy: .public)): invalid options (\(Self.decodeErrorSummary(error), privacy: .public))")
             return .error(400, "Invalid backup options")
         }
         do {
             let job = try await start(options)
             guard job.kind == .backup else {
-                NSLog("macha: invalid Supervisor backup job returned")
+                UnifiedLogging.supervisor.error("invalid Supervisor backup job returned")
                 return .error(500, "Unable to start backup")
             }
             if options.background {
                 guard job.state == .running else {
-                    NSLog("macha: invalid Supervisor backup job returned")
+                    UnifiedLogging.supervisor.error("invalid Supervisor backup job returned")
                     return .error(500, "Unable to start backup")
                 }
                 let body = try JSONSerialization.data(withJSONObject: [
@@ -52,7 +51,7 @@ struct SupervisorBackupCreateEndpoint: Sendable {
             switch job.state {
             case .succeeded:
                 guard let slug = job.reference else {
-                    NSLog("macha: completed Supervisor backup job missing slug")
+                    UnifiedLogging.supervisor.error("completed Supervisor backup job missing slug")
                     return .error(500, "Unable to complete backup")
                 }
                 let body = try JSONSerialization.data(withJSONObject: [
@@ -63,7 +62,7 @@ struct SupervisorBackupCreateEndpoint: Sendable {
             case .failed:
                 return .error(500, job.error ?? "Backup creation failed")
             case .running:
-                NSLog("macha: synchronous Supervisor backup job did not complete")
+                UnifiedLogging.supervisor.error("synchronous Supervisor backup job did not complete")
                 return .error(500, "Unable to complete backup")
             }
         } catch SupervisorJobError.busy {
@@ -71,7 +70,7 @@ struct SupervisorBackupCreateEndpoint: Sendable {
         } catch SupervisorJobError.recoveryRequired {
             return .error(409, "An interrupted operation requires attention")
         } catch {
-            NSLog("macha: unable to start Supervisor backup")
+            UnifiedLogging.supervisor.error("unable to start Supervisor backup")
             return .error(500, "Unable to start backup")
         }
     }

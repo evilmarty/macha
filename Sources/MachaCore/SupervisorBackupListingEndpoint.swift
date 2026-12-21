@@ -47,7 +47,7 @@ struct SupervisorBackupListingEndpoint: Sendable {
             }
             return try Self.json(["result": "ok", "data": data])
         } catch {
-            NSLog("macha: unable to read Supervisor backup metadata")
+            UnifiedLogging.supervisor.error("unable to read Supervisor backup metadata")
             return .error(500, "Unable to read backup metadata")
         }
     }

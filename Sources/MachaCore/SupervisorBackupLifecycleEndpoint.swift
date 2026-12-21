@@ -38,7 +38,7 @@ struct SupervisorBackupLifecycleEndpoint: Sendable {
             do {
                 try await storage.setDaysUntilStale(days)
             } catch {
-                NSLog("macha: unable to persist Supervisor backup options")
+                UnifiedLogging.supervisor.error("unable to persist Supervisor backup options")
                 return .error(500, "Unable to update backup options")
             }
         }
@@ -53,7 +53,7 @@ struct SupervisorBackupLifecycleEndpoint: Sendable {
             try await storage.reload()
             return Self.ok
         } catch {
-            NSLog("macha: unable to reload Supervisor backups")
+            UnifiedLogging.supervisor.error("unable to reload Supervisor backups")
             return .error(500, "Unable to reload backups")
         }
     }
@@ -86,7 +86,7 @@ struct SupervisorBackupLifecycleEndpoint: Sendable {
         } catch SupervisorJobError.recoveryRequired {
             return .error(409, "An interrupted operation requires attention")
         } catch {
-            NSLog("macha: unable to freeze Supervisor backups")
+            UnifiedLogging.supervisor.error("unable to freeze Supervisor backups")
             return .error(500, "Unable to freeze backups")
         }
     }
@@ -103,7 +103,7 @@ struct SupervisorBackupLifecycleEndpoint: Sendable {
         } catch SupervisorJobError.busy {
             return .error(409, "Another backup or restore is running")
         } catch {
-            NSLog("macha: unable to thaw Supervisor backups")
+            UnifiedLogging.supervisor.error("unable to thaw Supervisor backups")
             return .error(500, "Unable to thaw backups")
         }
     }

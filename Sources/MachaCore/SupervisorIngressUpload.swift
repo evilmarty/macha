@@ -183,7 +183,7 @@ final class SupervisorIngressUpload: @unchecked Sendable {
 
     fileprivate func fail() {
         guard !closed else { return }
-        NSLog("macha: streaming ingress request failed")
+        UnifiedLogging.supervisor.error("streaming ingress request failed")
         cancel()
         complete(.error(502, "Ingress request failed"))
     }

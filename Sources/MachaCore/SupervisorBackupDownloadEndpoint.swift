@@ -47,7 +47,7 @@ struct SupervisorBackupDownloadEndpoint: Sendable {
         } catch let error as POSIXError where error.code == .ENOENT {
             return .error(404, "Backup not found")
         } catch {
-            NSLog("macha: unable to open Supervisor backup for download")
+            UnifiedLogging.supervisor.error("unable to open Supervisor backup for download")
             return .error(500, "Unable to download backup")
         }
     }

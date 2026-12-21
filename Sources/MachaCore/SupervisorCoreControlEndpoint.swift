@@ -242,7 +242,7 @@ struct SupervisorCoreControlEndpoint: Sendable {
             let current = try await stats()
             return Self.ok(current.json(version: version))
         } catch {
-            NSLog("macha: unable to read Core stats")
+            UnifiedLogging.supervisor.error("unable to read Core stats")
             return .error(500, "Unable to read Core stats")
         }
     }
@@ -257,7 +257,7 @@ struct SupervisorCoreControlEndpoint: Sendable {
             let current = try await sockets()
             return Self.ok(["sockets": current.map(\.json)])
         } catch {
-            NSLog("macha: unable to read Core sockets")
+            UnifiedLogging.supervisor.error("unable to read Core sockets")
             return .error(500, "Unable to read Core sockets")
         }
     }

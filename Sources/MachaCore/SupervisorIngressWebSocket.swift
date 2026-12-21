@@ -48,7 +48,7 @@ struct SupervisorIngressWebSocketConfiguration: Sendable {
                             pending.insert(link, for: channel)
                             result.succeed(headers)
                         }, failed: {
-                            NSLog("macha: ingress WebSocket upstream connection or handshake failed")
+                            UnifiedLogging.supervisor.error("ingress WebSocket upstream connection or handshake failed")
                             result.succeed(nil)
                         })
                         link.connect()
@@ -56,7 +56,7 @@ struct SupervisorIngressWebSocketConfiguration: Sendable {
                 } catch is SupervisorIngressError {
                     channel.eventLoop.execute { result.succeed(nil) }
                 } catch {
-                    NSLog("macha: ingress WebSocket authorization failed")
+                    UnifiedLogging.supervisor.error("ingress WebSocket authorization failed")
                     channel.eventLoop.execute { result.succeed(nil) }
                 }
             }

@@ -46,7 +46,7 @@ enum SupervisorPwnedCheck {
                     return true
                 }
             } catch {
-                NSLog("macha: unable to query pwned passwords service")
+                UnifiedLogging.supervisor.error("unable to query pwned passwords service")
             }
         }
         return false
@@ -249,7 +249,7 @@ enum SupervisorAppOptions {
                                     resolveSecret: SecretResolver?) throws -> [String: Any] {
         var sanitized: [String: Any] = [:]
         for key in value.keys.sorted() where schema[key] == nil {
-            NSLog("macha: ignoring unknown app option '%@'", key)
+            UnifiedLogging.supervisor.warning("ignoring unknown app option '\(key, privacy: .public)'")
         }
         for key in schema.keys.sorted() {
             guard let specification = schema[key] else { continue }

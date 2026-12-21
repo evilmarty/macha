@@ -178,7 +178,7 @@ final class SerialPortBridgeTests: XCTestCase {
             if !master1Closed { Darwin.close(master1) }
             Darwin.close(slave1)
         }
-        let slavePath1 = String(cString: nameBuf1)
+        let slavePath1 = String(decoding: nameBuf1.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
 
         // Create second PTY pair to simulate re-plugged dongle
         var master2: Int32 = -1
@@ -191,7 +191,7 @@ final class SerialPortBridgeTests: XCTestCase {
             Darwin.close(master2)
             Darwin.close(slave2)
         }
-        let slavePath2 = String(cString: nameBuf2)
+        let slavePath2 = String(decoding: nameBuf2.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
 
         let disconnectExp = expectation(description: "disconnect callback")
         let reconnectExp = expectation(description: "reconnect callback")

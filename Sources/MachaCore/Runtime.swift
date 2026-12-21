@@ -206,11 +206,11 @@ public actor MachaRuntime: SupervisorRuntime {
             self.supervisorLog = supervisorLog
             coreUpdateChecker = CoreUpdateChecker(report: { message in
                 do { try supervisorLog.record(message) }
-                catch { NSLog("macha: unable to write Core update warning") }
+                catch { UnifiedLogging.supervisor.error("unable to write Core update warning") }
             })
             macOSUpdateChecker = MacOSUpdateChecker(report: { message in
                 do { try supervisorLog.record(message) }
-                catch { NSLog("macha: unable to write macOS update warning") }
+                catch { UnifiedLogging.supervisor.error("unable to write macOS update warning") }
             })
             lockFD = fd
             let settings = URLSessionConfiguration.ephemeral
@@ -262,7 +262,7 @@ public actor MachaRuntime: SupervisorRuntime {
             identity: identity,
             onWarning: { [supervisorLog] message in
                 do { try supervisorLog.record("Bluetooth proxy: \(message)") }
-                catch { NSLog("macha: Bluetooth proxy: %@", message) }
+                catch { UnifiedLogging.supervisor.warning("Bluetooth proxy: \(message, privacy: .public)") }
             },
             onStatusChange: { [weak self] status in
                 Task { await self?.handleBluetoothProxyStatus(status) }
@@ -371,7 +371,7 @@ public actor MachaRuntime: SupervisorRuntime {
                     directory: jobsDirectory,
                     report: { message in
                         do { try self.supervisorLog.record(message) }
-                        catch { NSLog("macha: unable to write Supervisor job log") }
+                        catch { UnifiedLogging.supervisor.error("unable to write Supervisor job log") }
                     },
                     onProgressChange: { [weak self] job in
                         Task { await self?.reportJobProgress(job) }
@@ -727,7 +727,7 @@ public actor MachaRuntime: SupervisorRuntime {
                     registry: session.serialPortRegistry,
                     report: { [supervisorLog] message in
                         do { try supervisorLog.record(message) }
-                        catch { NSLog("macha: unable to write Core serial port warning") }
+                        catch { UnifiedLogging.supervisor.error("unable to write Core serial port warning") }
                     }
                 )
             }
@@ -935,14 +935,14 @@ public actor MachaRuntime: SupervisorRuntime {
 
     private func performHostPowerAction(_ action: HostPowerAction) async throws {
         do { try supervisorLog.record("Host \(action.rawValue) requested by Home Assistant") }
-        catch { NSLog("macha: unable to write host power log") }
+        catch { UnifiedLogging.supervisor.error("unable to write host power log") }
         try? await Task.sleep(for: .milliseconds(250))
         do {
             try await stop()
             try SupervisorHostEndpoint.sendLoginWindowPowerEvent(action)
         } catch {
             do { try supervisorLog.record("Host \(action.rawValue) failed: \(error.localizedDescription)") }
-            catch { NSLog("macha: unable to write host power failure log") }
+            catch { UnifiedLogging.supervisor.error("unable to write host power failure log") }
             reportEvent?(.failed(error.localizedDescription))
             throw error
         }
@@ -964,7 +964,7 @@ public actor MachaRuntime: SupervisorRuntime {
             } catch {
                 if !reportedFailure {
                     do { try supervisorLog.record("Supervisor job notifications will be retried.") }
-                    catch { NSLog("macha: unable to write Supervisor notification warning") }
+                    catch { UnifiedLogging.supervisor.error("unable to write Supervisor notification warning") }
                     reportedFailure = true
                 }
             }
@@ -982,14 +982,14 @@ public actor MachaRuntime: SupervisorRuntime {
                     try await session.jobs.endLifecycleChange(permit)
                 } catch {
                     do { try await session.jobs.endLifecycleChange(permit) }
-                    catch { NSLog("macha: unable to release backup retention permit") }
+                    catch { UnifiedLogging.supervisor.error("unable to release backup retention permit") }
                     throw error
                 }
             } catch SupervisorJobError.busy {
                 // Retry when the current operation has finished.
             } catch {
                 do { try supervisorLog.record("Temporary backup cleanup failed: \(error.localizedDescription)") }
-                catch { NSLog("macha: unable to write backup retention warning") }
+                catch { UnifiedLogging.supervisor.error("unable to write backup retention warning") }
             }
             do { try await Task.sleep(for: .seconds(3600)) }
             catch { return }
@@ -1028,7 +1028,7 @@ public actor MachaRuntime: SupervisorRuntime {
             report(.endpoints(endpoints))
         } catch {
             let original = error
-            NSLog("macha: Core restart failed: %@", original.localizedDescription)
+            UnifiedLogging.supervisor.error("Core restart failed: \(original.localizedDescription, privacy: .public)")
             do { try await session.jobs.endLifecycleChange(permit) }
             catch { throw RuntimeError.cleanup("\(original.localizedDescription) Lifecycle permit cleanup failed.") }
             if stopped { report(.failed("Core restart failed. Open Logs for details.")) }
@@ -1727,7 +1727,7 @@ public actor MachaRuntime: SupervisorRuntime {
                     if requireSuccessfulExit {
                         failures.append("Graceful Core shutdown failed: \(error.localizedDescription)")
                     } else {
-                        NSLog("macha: graceful Core shutdown timed out; forcing stop: %@", error.localizedDescription)
+                        UnifiedLogging.supervisor.warning("graceful Core shutdown timed out; forcing stop: \(error.localizedDescription, privacy: .public)")
                     }
                 }
             }

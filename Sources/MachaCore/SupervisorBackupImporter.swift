@@ -65,7 +65,7 @@ struct SupervisorBackupImporter: Sendable {
                 try await storage.discardWorkspace(job: job.id)
                 _ = try await jobs.failAfterRecovery(job.id, message: "Backup import failed.")
             } catch {
-                NSLog("macha: backup import %@ requires manual attention", job.id.uuidString)
+                UnifiedLogging.supervisor.error("backup import \(job.id.uuidString, privacy: .public) requires manual attention")
                 throw SupervisorJobError.recoveryRequired
             }
             throw original

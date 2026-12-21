@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let supervisor = Supervisor(runtime: runtime, log: runtime.supervisorLog)
             self.supervisor = supervisor
             supervisor.onChange = { [weak self] state in
-                if case .failed(let message) = state { NSLog("macha: %@", message) }
+                if case .failed(let message) = state { UnifiedLogging.supervisor.error("\(message, privacy: .public)") }
                 self?.updateMenu()
                 self?.preferencesWindowController?.updateRuntimeState(
                     coreState: state, installedApps: self?.supervisor?.installedApps ?? []
@@ -99,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.preferencesWindowController?.updateBluetoothProxyStatus(status)
             }
             supervisor.onDiscoveryWarning = { message in
-                NSLog("macha: %@", message)
+                UnifiedLogging.supervisor.warning("\(message, privacy: .public)")
                 let alert = NSAlert()
                 alert.messageText = "Network discovery unavailable"
                 alert.informativeText = "\(message)\n\nCore remains available. Restart Core to retry discovery."
@@ -126,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if preferences.startCoreAutomatically { supervisor.start() }
         } catch {
             launchError = error.localizedDescription
-            NSLog("macha: %@", error.localizedDescription)
+            UnifiedLogging.supervisor.error("\(error.localizedDescription, privacy: .public)")
             updateMenu()
         }
     }

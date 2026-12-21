@@ -228,7 +228,7 @@ actor SupervisorDiscoveryEndpoint {
             let data = try JSONEncoder().encode(sorted)
             try Self.savePrivateFile(data, named: "discovery.json", in: directory)
         } catch {
-            NSLog("macha: unable to save discovery state")
+            UnifiedLogging.supervisor.error("unable to save discovery state")
         }
     }
 

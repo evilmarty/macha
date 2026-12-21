@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 import os
 
-enum UnifiedLogging {
+public enum UnifiedLogging {
+    public static let supervisor = Logger(subsystem: "app.macha.supervisor", category: "supervisor")
     private static let output = Logger(subsystem: "app.macha.supervisor", category: "core-output")
     private static let homeAssistant = Logger(subsystem: "app.macha.supervisor", category: "home-assistant")
 

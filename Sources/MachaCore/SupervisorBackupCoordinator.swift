@@ -212,22 +212,22 @@ actor SupervisorBackupCoordinator {
                 do {
                     try await deliver(failed)
                 } catch {
-                    NSLog("macha: backup job %@ failure notification remains pending", job.id.uuidString)
+                    UnifiedLogging.supervisor.warning("backup job \(job.id.uuidString, privacy: .public) failure notification remains pending")
                 }
             } catch {
                 do {
                     try await jobs.requireRecovery(job.id)
                 } catch {
-                    NSLog("macha: unable to mark backup job %@ for recovery", job.id.uuidString)
+                    UnifiedLogging.supervisor.error("unable to mark backup job \(job.id.uuidString, privacy: .public) for recovery")
                 }
-                NSLog("macha: backup job %@ requires recovery", job.id.uuidString)
+                UnifiedLogging.supervisor.error("backup job \(job.id.uuidString, privacy: .public) requires recovery")
             }
             return
         }
         do {
             try await deliver(completed)
         } catch {
-            NSLog("macha: backup job %@ completion notification remains pending", job.id.uuidString)
+            UnifiedLogging.supervisor.warning("backup job \(job.id.uuidString, privacy: .public) completion notification remains pending")
         }
     }
 

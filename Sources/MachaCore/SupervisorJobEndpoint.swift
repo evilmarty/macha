@@ -20,7 +20,7 @@ struct SupervisorJobEndpoint: Sendable {
                 )))
             )
         } catch {
-            NSLog("macha: unable to read Supervisor jobs")
+            UnifiedLogging.supervisor.error("unable to read Supervisor jobs")
             return .error(500, "Unable to read jobs")
         }
     }
@@ -42,7 +42,7 @@ struct SupervisorJobEndpoint: Sendable {
             } catch SupervisorJobError.invalidCondition {
                 return .error(400, "Unsupported job condition")
             } catch {
-                NSLog("macha: unable to persist Supervisor job options")
+                UnifiedLogging.supervisor.error("unable to persist Supervisor job options")
                 return .error(500, "Unable to update job options")
             }
         }
@@ -62,7 +62,7 @@ struct SupervisorJobEndpoint: Sendable {
             return SupervisorHTTPResponse(status: 200, contentType: "application/json",
                                           body: Data(#"{"result":"ok","data":{}}"#.utf8))
         } catch {
-            NSLog("macha: unable to reset Supervisor job options")
+            UnifiedLogging.supervisor.error("unable to reset Supervisor job options")
             return .error(500, "Unable to reset job options")
         }
     }
@@ -90,7 +90,7 @@ struct SupervisorJobEndpoint: Sendable {
             } catch SupervisorJobError.jobRunning {
                 return .error(400, "Cannot remove a running job")
             } catch {
-                NSLog("macha: unable to remove Supervisor job")
+                UnifiedLogging.supervisor.error("unable to remove Supervisor job")
                 return .error(500, "Unable to remove job")
             }
         }
@@ -101,7 +101,7 @@ struct SupervisorJobEndpoint: Sendable {
             return SupervisorHTTPResponse(status: 200, contentType: "application/json",
                                           body: try Self.encode(Response(result: "ok", data: Representation(job))))
         } catch {
-            NSLog("macha: unable to read Supervisor job")
+            UnifiedLogging.supervisor.error("unable to read Supervisor job")
             return .error(500, "Unable to read job")
         }
     }

@@ -40,7 +40,7 @@ struct SupervisorBackupUploadEndpoint: Sendable {
             let slug = try await importBackup(upload, locations, filename)
             guard slug.utf8.count == 8,
                   slug.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
-                NSLog("macha: invalid imported Supervisor backup identifier")
+                UnifiedLogging.supervisor.error("invalid imported Supervisor backup identifier")
                 return .error(500, "Unable to import backup")
             }
             let body = try JSONSerialization.data(withJSONObject: [
@@ -54,7 +54,7 @@ struct SupervisorBackupUploadEndpoint: Sendable {
         } catch SupervisorBackupStorageError.invalidArchive {
             return .error(400, "Invalid backup archive")
         } catch {
-            NSLog("macha: unable to import Supervisor backup")
+            UnifiedLogging.supervisor.error("unable to import Supervisor backup")
             return .error(500, "Unable to import backup")
         }
     }

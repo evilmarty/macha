@@ -347,7 +347,7 @@ actor SupervisorAppsEndpoint {
             do {
                 try await runtime.start(slug)
             } catch {
-                NSLog("macha: unable to restart app %@ after backup/restore: %@", slug, error.localizedDescription)
+                UnifiedLogging.supervisor.error("unable to restart app \(slug, privacy: .public) after backup/restore: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -706,7 +706,7 @@ actor SupervisorAppsEndpoint {
             }
             return .error(500, error.localizedDescription)
         } catch {
-            NSLog("macha: unable to read app repository data: %@", error.localizedDescription)
+            UnifiedLogging.supervisor.error("unable to read app repository data: \(error.localizedDescription, privacy: .public)")
             return .error(500, "Unable to read app repository data")
         }
     }
@@ -1289,7 +1289,7 @@ actor SupervisorAppsEndpoint {
         } catch SupervisorAppRuntimeError.cleanup {
             return .error(500, "App cleanup failed; recovery is required")
         } catch {
-            NSLog("macha: app operation failed")
+            UnifiedLogging.supervisor.error("app operation failed")
             return .error(500, "App operation failed")
         }
     }
@@ -1578,7 +1578,7 @@ actor SupervisorAppsEndpoint {
             do {
                 configFiles = try Self.appConfigurationFiles(in: root)
             } catch {
-                NSLog("macha: skipping app repository %@ due to error: %@", repository.slug, error.localizedDescription)
+                UnifiedLogging.supervisor.warning("skipping app repository \(repository.slug, privacy: .public) due to error: \(error.localizedDescription, privacy: .public)")
                 continue
             }
             for configFile in configFiles {
@@ -1586,7 +1586,7 @@ actor SupervisorAppsEndpoint {
                     guard let config = try Self.readMapping(configFile),
                           let appName = config["slug"] as? String,
                           Self.validSlug(appName) else {
-                        NSLog("macha: skipping invalid app configuration at %@", configFile.path)
+                        UnifiedLogging.supervisor.warning("skipping invalid app configuration at \(configFile.path, privacy: .public)")
                         continue
                     }
 
@@ -1594,8 +1594,7 @@ actor SupervisorAppsEndpoint {
                     result.append(App(slug: slug, repository: repository.slug, config: config,
                                       root: configFile.deletingLastPathComponent()))
                 } catch {
-                    NSLog("macha: skipping unreadable app configuration at %@: %@",
-                          configFile.path, error.localizedDescription)
+                    UnifiedLogging.supervisor.warning("skipping unreadable app configuration at \(configFile.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
                     continue
                 }
             }
@@ -1711,7 +1710,7 @@ actor SupervisorAppsEndpoint {
             let details = try await installedDetails(record, app: app, version: version)
             return try json(["result": "ok", "data": details])
         } catch {
-            NSLog("macha: unable to load app information: %@", error.localizedDescription)
+            UnifiedLogging.supervisor.error("unable to load app information: \(error.localizedDescription, privacy: .public)")
             return .error(500, "Unable to load app information")
         }
     }
@@ -1729,7 +1728,7 @@ actor SupervisorAppsEndpoint {
             }
             return try json(["result": "ok", "data": exposed])
         } catch {
-            NSLog("macha: unable to load app configuration")
+            UnifiedLogging.supervisor.error("unable to load app configuration")
             return .error(500, "Unable to load app configuration")
         }
     }
@@ -1756,8 +1755,7 @@ actor SupervisorAppsEndpoint {
                     current[index] = try Self.readRepository(directory: path, slug: repository.slug, source: repository.source)
                     changed = true
                 } catch {
-                    NSLog("macha: unable to initialize app repository %@: %@",
-                          repository.slug, error.localizedDescription)
+                    UnifiedLogging.supervisor.error("unable to initialize app repository \(repository.slug, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 }
             }
         }

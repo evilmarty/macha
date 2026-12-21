@@ -416,7 +416,7 @@ actor SupervisorResolutionEndpoint {
             let data = try JSONEncoder().encode(StoredResolution(disabledChecks: disabled))
             try Self.savePrivateFile(data, named: "resolution.json", in: directory)
         } catch {
-            NSLog("macha: unable to save resolution state")
+            UnifiedLogging.supervisor.error("unable to save resolution state")
         }
     }
 

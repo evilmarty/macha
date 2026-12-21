@@ -327,7 +327,7 @@ actor SupervisorBackupStorage {
         let reader = try upload.openForReading()
         defer {
             do { try reader.close() }
-            catch { NSLog("macha: unable to close Supervisor upload reader") }
+            catch { UnifiedLogging.supervisor.error("unable to close Supervisor upload reader") }
         }
         try await stage(job: job, slug: slug, location: location, reader: reader, maxArchiveBytes: maxArchiveBytes)
     }
@@ -337,7 +337,7 @@ actor SupervisorBackupStorage {
         let reader = try await open(slug: slug, location: location)
         defer {
             do { try reader.close() }
-            catch { NSLog("macha: unable to close Supervisor backup reader") }
+            catch { UnifiedLogging.supervisor.error("unable to close Supervisor backup reader") }
         }
         try await stage(job: job, slug: slug, location: location, reader: reader, maxArchiveBytes: maxArchiveBytes)
     }

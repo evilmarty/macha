@@ -391,7 +391,7 @@ actor SupervisorStatusEndpoint {
             }
             return try Self.success(data)
         } catch {
-            NSLog("macha: unable to read Supervisor status")
+            UnifiedLogging.supervisor.error("unable to read Supervisor status")
             return .error(500, "Unable to read Supervisor status")
         }
     }
@@ -406,7 +406,7 @@ actor SupervisorStatusEndpoint {
             try await refreshUpdates?()
             return try Self.success([:])
         } catch {
-            NSLog("macha: unable to refresh Supervisor updates")
+            UnifiedLogging.supervisor.error("unable to refresh Supervisor updates")
             return .error(500, "Unable to refresh updates")
         }
     }
@@ -421,7 +421,7 @@ actor SupervisorStatusEndpoint {
             try await repairSupervisor?()
             return try Self.success([:])
         } catch {
-            NSLog("macha: unable to repair Supervisor")
+            UnifiedLogging.supervisor.error("unable to repair Supervisor")
             return .error(500, "Unable to repair Supervisor")
         }
     }
@@ -532,7 +532,7 @@ actor SupervisorStatusEndpoint {
             } catch let error as SupervisorAppsError {
                 return .error(400, error.localizedDescription)
             } catch {
-                NSLog("macha: unable to reconcile Supervisor repositories")
+                UnifiedLogging.supervisor.error("unable to reconcile Supervisor repositories")
                 return .error(500, "Unable to update app repositories")
             }
         }
@@ -559,7 +559,7 @@ actor SupervisorStatusEndpoint {
             waitBoot = newWaitBoot
             return try Self.success([:])
         } catch {
-            NSLog("macha: unable to persist Supervisor options")
+            UnifiedLogging.supervisor.error("unable to persist Supervisor options")
             return .error(500, "Unable to update Supervisor options")
         }
     }
@@ -681,7 +681,7 @@ actor SupervisorStatusEndpoint {
             coreRefreshToken = newRefreshToken
             return try Self.success([:])
         } catch {
-            NSLog("macha: unable to persist Core options")
+            UnifiedLogging.supervisor.error("unable to persist Core options")
             return .error(500, "Unable to update Core options")
         }
     }

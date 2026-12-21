@@ -23,7 +23,7 @@ final class SupervisorCoreAPIProxy: Sendable {
         do {
             return try await perform(request)
         } catch {
-            NSLog("macha: Core API proxy request failed: %@", error.localizedDescription)
+            UnifiedLogging.supervisor.error("Core API proxy request failed: \(error.localizedDescription, privacy: .public)")
             return .error(502, "Home Assistant API request failed")
         }
     }

@@ -94,7 +94,7 @@ actor SupervisorSecurityEndpoint {
             let data = try JSONEncoder().encode(configuration)
             try Self.savePrivateFile(data, named: "security.json", in: directory)
         } catch {
-            NSLog("macha: unable to save security configuration")
+            UnifiedLogging.supervisor.error("unable to save security configuration")
         }
     }
 

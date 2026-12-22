@@ -34,6 +34,8 @@ sh scripts/release.sh
 
 The script aborts before building if a GitHub release for that version already exists. Additional flags (such as `--draft` or `--prerelease`) are forwarded to `gh release create`.
 
+Pushing a change to `Support/Info.plist` on `main` also triggers `.github/workflows/release.yml`, which automatically builds and creates a draft GitHub release if `v<version>` does not already exist as a release (published or draft) or git tag.
+
 ## Running Tests
 
 Run the full Swift unit test suite:

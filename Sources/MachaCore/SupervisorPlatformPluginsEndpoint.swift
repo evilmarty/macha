@@ -176,8 +176,8 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
             return json([
                 "result": "ok",
                 "data": [
-                    "version": NSNull(),
-                    "version_latest": NSNull(),
+                    "version": SupervisorCLISocket.bundledVersion,
+                    "version_latest": SupervisorCLISocket.bundledVersion,
                     "update_available": false,
                 ],
             ])
@@ -185,7 +185,7 @@ struct SupervisorPlatformPluginsEndpoint: Sendable {
             return pluginStats(request, version: version)
         case ["cli", "update"]:
             guard request.method == "POST" else { return .error(405, "Method not allowed") }
-            return .error(400, "Supervisor CLI plugin is not used in macHA")
+            return .error(400, "The Home Assistant CLI is bundled with macHA.app and updates with macHA")
         default:
             return .error(404, "Not Found")
         }

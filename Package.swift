@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [
         .executable(name: "macha", targets: ["Macha"]),
+        .executable(name: "ha", targets: ["MachaCLI"]),
         .library(name: "MachaCore", targets: ["MachaCore"]),
     ],
     dependencies: [
@@ -38,6 +39,7 @@ let package = Package(
             ]
         ),
         .executableTarget(name: "Macha", dependencies: ["MachaCore"]),
+        .executableTarget(name: "MachaCLI", dependencies: ["MachaCore"]),
         .testTarget(name: "MachaCoreTests", dependencies: ["MachaCore"]),
         .testTarget(name: "MachaTests", dependencies: ["Macha", "MachaCore"]),
     ]

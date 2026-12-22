@@ -14,7 +14,7 @@ macHA runs Home Assistant Core and each app in lightweight, isolated Linux virtu
 - **Bluetooth Low Energy (BLE) Proxy**: Optionally share your Mac's built-in Bluetooth radio with Home Assistant via a built-in ESPHome Bluetooth Proxy (`_esphomelib._tcp.local.`) exposed strictly over the private VM link. Enable it in **Preferences…** to discover and read BLE sensors (BTHome, RuuviTag, SwitchBot, Xiaomi, iBeacon, etc.) and control active GATT devices without a USB dongle. See [Bluetooth Proxy Design](docs/bluetooth-proxy.md) for details.
 - **Backups & restores**: Creating, downloading, uploading, and restoring full and partial backups of Home Assistant Core, installed apps, and shared folders (`ssl`, `share`, `media`, `addons/local`, `addon_configs`), including encrypted archives.
 - **External disks & storage mounts**: Discovering macOS-mounted external disks and configuring external disk or network mounts for `backup`, `media`, and `share` (`media` and `share` mount changes require restarting Core and affected apps).
-- **Supervisor API, updates, & macOS integration**: Core checks/restarts, Supervisor logs, job tracking, built-in macHA updates (via the menu bar or Home Assistant), macOS-adapted time, host, network, and hardware info, plus Console.app log streaming.
+- **Supervisor API, updates, & macOS integration**: Core checks/restarts, Supervisor logs, job tracking, built-in macHA updates (via the menu bar or Home Assistant), macOS-adapted time, host, network, and hardware info, Console.app log streaming, and the bundled Home Assistant `ha` CLI.
 
 ## What's Not Supported
 
@@ -29,7 +29,7 @@ macHA runs Home Assistant Core and each app in lightweight, isolated Linux virtu
 - Apple silicon Mac running macOS 26 or later.
 - Internet access and sufficient disk space for the Linux kernel, guest runtime, and Home Assistant image (first launch downloads more than 1 GB).
 - Optional: `docker`, `podman`, or `container` CLI if you want to build local Dockerfile-based apps from source.
-- **Building from source only**: Swift 6.2 or later, Xcode Command Line Tools, and an Apple Development signing identity (or ad-hoc signing `-`) capable of the `com.apple.security.virtualization` entitlement.
+- **Building from source only**: Swift 6.2 or later, Xcode Command Line Tools, Go 1.26 or later (for compiling the bundled `home-assistant/cli`), and an Apple Development signing identity (or ad-hoc signing `-`) capable of the `com.apple.security.virtualization` entitlement.
 
 ## Download & Install
 
@@ -104,6 +104,13 @@ Open **Preferences…** from the macHA menu bar icon to configure:
 - **Serial Ports**: Choose a baud rate for detected USB-serial devices (shown with USB product/vendor metadata and refreshed live when adapters are plugged or unplugged) to bridge them into Home Assistant Core and compatible apps, or leave them **Disabled**. Changes require restarting Home Assistant Core or affected apps.
 - **Bluetooth**: Optionally share this Mac's Bluetooth radio with Home Assistant as a native ESPHome Bluetooth Proxy for BLE advertisement scanning and active GATT connections, with live connection status shown in Preferences. Takes effect immediately without restarting Core.
 - **Host power control**: Optionally allow Home Assistant to reboot and shut down your Mac. If enabled, configure macHA to launch on boot (for example, in Login Items) so Home Assistant remains available after a reboot.
+- **Command Line Tool (`ha`)**: Install or uninstall a `/usr/local/bin/ha` symlink pointing to the bundled Home Assistant CLI (`macHA.app/Contents/MacOS/ha`). You can also invoke it directly or symlink it manually:
+
+```sh
+ln -sfn /Applications/macHA.app/Contents/MacOS/ha /usr/local/bin/ha
+ha info
+ha core logs
+```
 
 #### Advanced (`defaults`)
 

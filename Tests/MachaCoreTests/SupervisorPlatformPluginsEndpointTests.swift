@@ -57,6 +57,10 @@ final class SupervisorPlatformPluginsEndpointTests: XCTestCase {
             let info = try decodeData(
                 endpoint.response(to: .init(method: "GET", target: "/\(plugin)/info", range: nil, body: Data())))
             XCTAssertEqual(info["update_available"] as? Bool, false, "Expected update_available=false for \(plugin)")
+            if plugin == "cli" {
+                XCTAssertEqual(info["version"] as? String, SupervisorCLISocket.bundledVersion)
+                XCTAssertEqual(info["version_latest"] as? String, SupervisorCLISocket.bundledVersion)
+            }
 
             let stats = try decodeData(
                 endpoint.response(to: .init(method: "GET", target: "/\(plugin)/stats", range: nil, body: Data())))

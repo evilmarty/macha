@@ -293,6 +293,41 @@ extension PreferencesWindowController {
         serialStack.alignment = .leading
         serialStack.spacing = 8
 
+        let cliSeparator = NSBox()
+        cliSeparator.boxType = .separator
+
+        let cliTitleLabel = NSTextField(labelWithString: "Command Line Tool")
+        cliTitleLabel.font = .boldSystemFont(ofSize: 13)
+
+        let cliSubtitleLabel = NSTextField(
+            wrappingLabelWithString:
+                "Install the ha command in /usr/local/bin to control Home Assistant from Terminal."
+        )
+        cliSubtitleLabel.font = .systemFont(ofSize: 11)
+        cliSubtitleLabel.textColor = .secondaryLabelColor
+
+        cliActionButton.target = self
+        cliActionButton.action = #selector(triggerCLIAction)
+        cliActionButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        cliStatusLabel.font = .systemFont(ofSize: 11)
+        cliStatusLabel.textColor = .secondaryLabelColor
+        cliStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let cliActionRow = NSStackView(views: [cliActionButton, cliStatusLabel])
+        cliActionRow.orientation = .horizontal
+        cliActionRow.alignment = .centerY
+        cliActionRow.spacing = 10
+
+        cliErrorLabel.font = .systemFont(ofSize: 11)
+        cliErrorLabel.textColor = .systemRed
+        cliErrorLabel.isHidden = true
+
+        let cliStack = NSStackView(views: [cliTitleLabel, cliSubtitleLabel, cliActionRow, cliErrorLabel])
+        cliStack.orientation = .vertical
+        cliStack.alignment = .leading
+        cliStack.spacing = 6
+
         restartSeparator.boxType = .separator
 
         restartNoticeLabel.font = .systemFont(ofSize: 11)
@@ -329,6 +364,8 @@ extension PreferencesWindowController {
             bluetoothStack,
             separator,
             hostStack,
+            cliSeparator,
+            cliStack,
             restartSeparator,
             noticeStack,
         ])
@@ -393,6 +430,11 @@ extension PreferencesWindowController {
             serialHeaderRow.widthAnchor.constraint(equalTo: serialStack.widthAnchor),
             serialSubtitleLabel.widthAnchor.constraint(equalTo: serialStack.widthAnchor),
             serialPortsListStack.widthAnchor.constraint(equalTo: serialStack.widthAnchor),
+            cliSeparator.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            cliStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            cliSubtitleLabel.widthAnchor.constraint(equalTo: cliStack.widthAnchor),
+            cliActionRow.widthAnchor.constraint(equalTo: cliStack.widthAnchor),
+            cliErrorLabel.widthAnchor.constraint(equalTo: cliStack.widthAnchor),
             restartSeparator.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             noticeStack.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             restartButton.widthAnchor.constraint(equalTo: noticeStack.widthAnchor),

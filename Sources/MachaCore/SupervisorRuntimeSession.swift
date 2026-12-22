@@ -25,6 +25,7 @@ actor SupervisorRuntimeSession {
     let snapshots: SnapshotManager
     let kernel: Kernel
     let initfs: Mount
+    private let dataDirectory: URL
     private let socketDirectory: URL
     private let transport: SupervisorHTTPTransport
     private let coreProxy: SupervisorCoreAPIProxy
@@ -38,7 +39,7 @@ actor SupervisorRuntimeSession {
         mounts: SupervisorMountsEndpoint, resolution: SupervisorResolutionEndpoint,
         serialPortRegistry: SerialPortRegistry,
         store: ImageStore, image: Image, snapshots: SnapshotManager,
-        kernel: Kernel, initfs: Mount, socketDirectory: URL,
+        kernel: Kernel, initfs: Mount, dataDirectory: URL, socketDirectory: URL,
         transport: SupervisorHTTPTransport, coreProxy: SupervisorCoreAPIProxy,
         ingress: SupervisorIngress, networkObserver: MacOSNetworkChangeObserver?
     ) {
@@ -56,6 +57,7 @@ actor SupervisorRuntimeSession {
         self.snapshots = snapshots
         self.kernel = kernel
         self.initfs = initfs
+        self.dataDirectory = dataDirectory
         self.socketDirectory = socketDirectory
         socket = socketDirectory.appendingPathComponent("supervisor.sock")
         coreSocket = socketDirectory.appendingPathComponent("core.sock")
@@ -350,6 +352,12 @@ actor SupervisorRuntimeSession {
             ) { request in
                 await service.router.response(to: request)
             }
+            let supervisorSocket = socketDirectory.appendingPathComponent("supervisor.sock")
+            do {
+                try SupervisorCLISocket.publish(socket: supervisorSocket, in: directory)
+            } catch {
+                UnifiedLogging.supervisor.warning("unable to publish CLI socket pointer: \(error.localizedDescription)")
+            }
             return SupervisorRuntimeSession(
                 jobs: jobs, storage: storage, status: status, service: service,
                 apps: apps, appRuntime: appRuntime,
@@ -357,9 +365,10 @@ actor SupervisorRuntimeSession {
                 serialPortRegistry: serialPortRegistry,
                 store: store,
                 image: image, snapshots: snapshots, kernel: kernel, initfs: initfs,
-                socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy,
+                dataDirectory: directory, socketDirectory: socketDirectory, transport: transport, coreProxy: coreProxy,
                 ingress: ingress, networkObserver: networkObserver)
         } catch {
+            SupervisorCLISocket.clear(in: directory)
             networkObserver?.stop()
             await jobs.closeStorage()
             let original = error
@@ -376,6 +385,7 @@ actor SupervisorRuntimeSession {
 
     func stop() async throws {
         guard !stopped else { return }
+        SupervisorCLISocket.clear(in: dataDirectory)
         networkObserver?.stop()
         await mounts.setOnSharedMountChange(nil)
         await resolution.setApplySuggestionHandler(nil)

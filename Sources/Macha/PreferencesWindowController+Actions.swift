@@ -64,6 +64,7 @@ extension PreferencesWindowController {
             rebuildPopUp(row.popUpButton, for: folder)
         }
         rebuildSerialPortRows()
+        refreshCLISection()
 
         if let validationError {
             errorLabel.stringValue = validationError
@@ -332,6 +333,53 @@ extension PreferencesWindowController {
 
     @objc func bluetoothProxyChanged(_ sender: NSButton) {
         setBluetoothProxyEnabled(sender.state == .on)
+    }
+
+    func refreshCLISection() {
+        switch cliInstallStatusProvider() {
+        case .installed(let linkURL, _):
+            cliActionButton.title = "Uninstall ha CLI"
+            cliActionButton.isEnabled = true
+            cliStatusLabel.stringValue = "Installed at \(linkURL.path)"
+        case .installedElsewhere(let linkURL, _):
+            cliActionButton.title = "Update ha CLI"
+            cliActionButton.isEnabled = true
+            cliStatusLabel.stringValue = "Linked to another copy of macHA at \(linkURL.path)"
+        case .notInstalled:
+            cliActionButton.title = "Install ha CLI…"
+            cliActionButton.isEnabled = true
+            cliStatusLabel.stringValue = "Not installed"
+        case .conflict(let linkURL):
+            cliActionButton.title = "Install ha CLI…"
+            cliActionButton.isEnabled = false
+            cliStatusLabel.stringValue = "\(linkURL.path) already exists and is not managed by macHA."
+        case .unavailable:
+            cliActionButton.title = "Install ha CLI…"
+            cliActionButton.isEnabled = false
+            cliStatusLabel.stringValue = "Available when running from macHA.app."
+        }
+
+        if let cliError {
+            cliErrorLabel.stringValue = cliError
+            cliErrorLabel.isHidden = false
+        } else {
+            cliErrorLabel.stringValue = ""
+            cliErrorLabel.isHidden = true
+        }
+    }
+
+    @objc func triggerCLIAction() {
+        cliError = nil
+        do {
+            if case .installed = cliInstallStatusProvider() {
+                try uninstallCLIAction()
+            } else {
+                try installCLIAction()
+            }
+        } catch {
+            cliError = error.localizedDescription
+        }
+        refreshUI()
     }
 
     @objc func restartAffected() {

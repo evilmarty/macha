@@ -56,12 +56,13 @@ flowchart TB
 
 ## Targets & Module Layout
 
-`Package.swift` defines three production targets and two test targets:
+`Package.swift` defines four production targets and two test targets:
 
 | Target | Role |
 | --- | --- |
 | `Macha` | Executable macOS menu bar app (`LSUIElement = true`). Owns `AppDelegate`, status bar icon/menu, `PreferencesWindowController`, and permission controllers (`WiFiLocationPermissionController`, `BluetoothPermissionController`, `MicrophonePermissionController`). |
-| `MachaCore` | Core library containing the VM runtime, Supervisor HTTP server and endpoints, app lifecycle manager, networking/discovery relays, ESPHome Bluetooth proxy, PulseAudio host audio bridge, USB-serial bridge, storage/mount management, backup/restore engine, and macHA self-updater. |
+| `MachaCLI` | Executable `ha` launcher bundled at `macHA.app/Contents/MacOS/ha`. Resolves `macHA`'s active private Supervisor Unix socket (`SupervisorCLISocket`) and hands off via `execve` to the bundled upstream `home-assistant/cli` binary at `macHA.app/Contents/Helpers/ha-cli`. |
+| `MachaCore` | Core library containing the VM runtime, Supervisor HTTP server and endpoints, app lifecycle manager, networking/discovery relays, ESPHome Bluetooth proxy, PulseAudio host audio bridge, USB-serial bridge, storage/mount management, backup/restore engine, CLI socket/installer helpers, and macHA self-updater. |
 | `CBackupArchive` | Small C helper bridging `libarchive`, `zlib`, and ICU (`icucore`) for streaming tar/gzip archive creation/extraction and Unicode case-folding/combining-class normalization. |
 | `MachaCoreTests` | Unit and opt-in VM integration tests for `MachaCore`. |
 | `MachaTests` | Menu bar and UI state tests for `Macha`. |

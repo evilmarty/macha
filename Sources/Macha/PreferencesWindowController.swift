@@ -107,6 +107,13 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         wrappingLabelWithString:
             "macOS requires Microphone permission for Home Assistant apps that capture audio input."
     )
+    let cliStatusLabel = NSTextField(wrappingLabelWithString: "")
+    let cliActionButton = NSButton(title: "Install ha CLI…", target: nil, action: nil)
+    let cliErrorLabel = NSTextField(wrappingLabelWithString: "")
+    var cliInstallStatusProvider: () -> CLIInstallStatus = { CLIInstaller.status() }
+    var installCLIAction: () throws -> Void = { try CLIInstaller.install() }
+    var uninstallCLIAction: () throws -> Void = { try CLIInstaller.uninstall() }
+    var cliError: String?
 
     var restartNoticeText: String { restartNoticeLabel.stringValue }
     var isRestartNoticeVisible: Bool { !restartNoticeLabel.isHidden }

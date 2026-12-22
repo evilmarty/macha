@@ -232,7 +232,7 @@ Home Assistant Core startup and runtime stability must **never** depend on Bluet
 | `Sources/MachaCore/MDNSRelay.swift` | Guest-only `_esphomelib._tcp.local.` mDNS announcement, query responder, and goodbye packets. |
 | `Sources/MachaCore/Runtime.swift` | Starts/stops `BluetoothProxyService` with Core and on live preference toggles (`updateBluetoothProxyEnabled(_:)`). |
 | `Sources/Macha/BluetoothPermission.swift` | `BluetoothPermissionController` wrapping `CBManager.authorization` and System Settings deep-link. |
-| `Sources/Macha/PreferencesWindowController.swift` & `Sources/Macha/main.swift` | Bluetooth toggle checkbox, permission banner, and runtime wiring. |
+| `Sources/Macha/PreferencesWindowController.swift` & `Sources/Macha/MachaApp.swift` | Bluetooth toggle checkbox, permission banner, and runtime wiring. |
 | `Tests/MachaCoreTests/ESPHomeNativeAPITests.swift` | Protobuf codec, frame parsing, handshake, keepalive ping, and advertisement batching tests. |
 | `Tests/MachaCoreTests/BLEAdvertisementEncoderTests.swift` | BLE AD TLV encoding and deterministic UUID-to-MAC fallback tests. |
 | `Tests/MachaCoreTests/BluetoothProxyServiceTests.swift` | End-to-end TCP proxy tests with a mock scanner backend, peer IP filtering, and Bluetooth state transition tests. |

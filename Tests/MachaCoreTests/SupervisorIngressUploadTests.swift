@@ -39,6 +39,12 @@ final class UploadCapture: @unchecked Sendable {
         lock.unlock()
         if first { firstBody?.succeed(()) }
     }
+
+    func finish(error: any Error) {
+        firstBody?.fail(error)
+        cancelStarted?.fail(error)
+        cancelled?.fail(error)
+    }
 }
 
 final class UploadApp: ChannelInboundHandler, @unchecked Sendable {
@@ -77,7 +83,11 @@ final class UploadApp: ChannelInboundHandler, @unchecked Sendable {
             }
         case .body(let buffer):
             bytes += buffer.readableBytes
-            checksum += buffer.readableBytesView.reduce(UInt64(0)) { $0 + UInt64($1) }
+            checksum += buffer.withUnsafeReadableBytes { raw in
+                var sum: UInt64 = 0
+                for byte in raw { sum &+= UInt64(byte) }
+                return sum
+            }
             if !signalled {
                 signalled = true
                 capture.signalBody()
@@ -157,9 +167,8 @@ final class SupervisorIngressUploadTests: XCTestCase {
         let port = try XCTUnwrap(app.localAddress?.port)
         let registry = try SupervisorAppRegistry(directory: directory.appendingPathComponent("registry"))
         let data = try SupervisorAppData(directory: directory.appendingPathComponent("data"))
-        let guest = IngressSocketGuest()
         let runtime = SupervisorAppRuntime(
-            registry: registry, data: data, launch: { _, _ in guest },
+            registry: registry, data: data, launch: { _, _ in IngressSocketGuest() },
             report: { _ in })
         let user = SupervisorIngressUser(
             id: "verified", name: nil, username: nil, groups: [],
@@ -365,11 +374,13 @@ final class SupervisorIngressUploadTests: XCTestCase {
             try await transport.stop()
             try await runtime.suspend()
             try await app.close().get()
+            capture.finish(error: CancellationError())
             try await group.shutdownGracefully()
         } catch {
             try? await transport.stop()
             try? await runtime.suspend()
             try? await app.close().get()
+            capture.finish(error: error)
             try? await group.shutdownGracefully()
             throw error
         }

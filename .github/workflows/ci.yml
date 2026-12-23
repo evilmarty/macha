@@ -15,6 +15,7 @@ on:
       - 'Support/**'
       - 'scripts/build-app.sh'
       - 'scripts/build-ha-cli.sh'
+      - 'scripts/lint-plists.py'
   pull_request:
     branches:
       - main
@@ -29,39 +30,58 @@ on:
       - 'Support/**'
       - 'scripts/build-app.sh'
       - 'scripts/build-ha-cli.sh'
+      - 'scripts/lint-plists.py'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Lint plist files
+        run: ./scripts/lint-plists.py
+
+      - name: Lint Swift code
+        run: swift format lint --strict --recursive Sources Tests Package.swift
+
   build-and-test:
     name: Build and test
+    needs: lint
     runs-on: macos-26
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
       - name: Show environment
+        id: env
         run: |
           sw_vers
           uname -m
           swift --version
           xcodebuild -version
+          toolchain_hash=$({ swift --version; xcodebuild -version; } | shasum -a 256 | cut -c1-12)
+          echo "toolchain_hash=${toolchain_hash}" >> "$GITHUB_OUTPUT"
 
-      - name: Lint plist files
-        shell: bash
-        run: |
-          set -euo pipefail
-          while IFS= read -r -d '' file; do
-            plutil -lint "$file"
-          done < <(git ls-files -z '*.plist')
-
-      - name: Lint Swift code
-        run: swift format lint --strict --recursive Sources Tests Package.swift
+      - name: Cache SwiftPM packages and build artifacts
+        uses: actions/cache@v6
+        with:
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.env.outputs.toolchain_hash }}-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.env.outputs.toolchain_hash }}-
 
       - name: Run tests
         run: swift test

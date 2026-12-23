@@ -234,15 +234,72 @@ final class SupervisorHTTPTransportTests: XCTestCase {
                     .utf8)
             let suffix = Data("\r\n--test-boundary--\r\n".utf8)
             let payload = Data(repeating: 42, count: 4_000_000)
+            func sendRawUpload(authorization: String?, body: Data) async throws -> String {
+                try await Task.detached {
+                    let fd = socket(AF_INET, SOCK_STREAM, 0)
+                    guard fd >= 0 else { throw POSIXError(.EIO) }
+                    defer { close(fd) }
+                    var noSigPipe: Int32 = 1
+                    _ = setsockopt(
+                        fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe,
+                        socklen_t(MemoryLayout<Int32>.size))
+                    var timeout = timeval(tv_sec: 5, tv_usec: 0)
+                    guard
+                        setsockopt(
+                            fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                            socklen_t(MemoryLayout<timeval>.size)) == 0
+                    else { throw POSIXError(.EIO) }
+                    var address = sockaddr_in()
+                    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                    address.sin_family = sa_family_t(AF_INET)
+                    address.sin_port = in_port_t(port).bigEndian
+                    address.sin_addr = in_addr(s_addr: in_addr_t(0x7f00_0001).bigEndian)
+                    guard
+                        withUnsafePointer(
+                            to: &address,
+                            {
+                                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                                }
+                            }) == 0
+                    else { throw POSIXError(.EIO) }
+                    var head =
+                        "POST /backups/new/upload?location=.local HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n"
+                    if let authorization { head += "Authorization: \(authorization)\r\n" }
+                    head +=
+                        "Content-Type: multipart/form-data; boundary=test-boundary\r\nContent-Length: \(body.count)\r\n\r\n"
+                    let wire = Data(head.utf8) + body
+                    wire.withUnsafeBytes { bytes in
+                        var offset = 0
+                        while offset < bytes.count {
+                            let count = Darwin.write(
+                                fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                            if count <= 0 { break }
+                            offset += count
+                        }
+                    }
+                    var result = Data()
+                    var buffer = [UInt8](repeating: 0, count: 4096)
+                    while true {
+                        let count = Darwin.read(fd, &buffer, buffer.count)
+                        if count <= 0 { break }
+                        result.append(contentsOf: buffer.prefix(count))
+                        if result.range(of: Data("\r\n".utf8)) != nil { break }
+                    }
+                    let lineEnd = result.range(of: Data("\r\n".utf8))?.lowerBound ?? result.endIndex
+                    return String(decoding: result[..<lineEnd], as: UTF8.self)
+                }.value
+            }
+
+            let unauthorizedStatus = try await sendRawUpload(authorization: nil, body: prefix + payload + suffix)
+            XCTAssertTrue(unauthorizedStatus.hasPrefix("HTTP/1.1 401"), unauthorizedStatus)
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.setValue("multipart/form-data; boundary=test-boundary", forHTTPHeaderField: "Content-Type")
-            request.httpBody = prefix + payload + suffix
-            let (_, unauthorized) = try await URLSession.shared.data(for: request)
-            XCTAssertEqual((unauthorized as? HTTPURLResponse)?.statusCode, 401)
-            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
-
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.httpBody = prefix + payload + suffix
             let (received, response) = try await URLSession.shared.data(for: request)
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
             XCTAssertEqual(received, payload)
@@ -308,9 +365,10 @@ final class SupervisorHTTPTransportTests: XCTestCase {
                     .hasPrefix("HTTP/1.1 200"))
             XCTAssertEqual(Data(chunkedResponse[headerEnd.upperBound...]), payload)
 
-            request.httpBody = prefix + Data(repeating: 1, count: 4_100_001) + suffix
-            let (_, oversized) = try await URLSession.shared.data(for: request)
-            XCTAssertEqual((oversized as? HTTPURLResponse)?.statusCode, 413)
+            let oversizedStatus = try await sendRawUpload(
+                authorization: "Bearer \(token)",
+                body: prefix + Data(repeating: 1, count: 4_100_001) + suffix)
+            XCTAssertTrue(oversizedStatus.hasPrefix("HTTP/1.1 413"), oversizedStatus)
 
             request.httpBody = prefix + Data("incomplete".utf8)
             let (_, malformed) = try await URLSession.shared.data(for: request)

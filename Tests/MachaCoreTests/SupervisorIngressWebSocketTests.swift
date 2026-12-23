@@ -8,7 +8,7 @@ import XCTest
 @testable import MachaCore
 
 actor IngressSocketGuest: SupervisorAppGuest {
-    private var waiter: CheckedContinuation<Int32, any Error>?
+    private var waiters: [CheckedContinuation<Int32, any Error>] = []
     private var stopped = false
 
     func create() async throws {}
@@ -16,13 +16,16 @@ actor IngressSocketGuest: SupervisorAppGuest {
 
     func wait() async throws -> Int32 {
         if stopped { return 0 }
-        return try await withCheckedThrowingContinuation { waiter = $0 }
+        return try await withCheckedThrowingContinuation { waiters.append($0) }
     }
 
     func stop(graceful: Bool) async throws {
         stopped = true
-        waiter?.resume(returning: 0)
-        waiter = nil
+        let pending = waiters
+        waiters.removeAll()
+        for waiter in pending {
+            waiter.resume(returning: 0)
+        }
     }
 
     func address() async throws -> String { "127.0.0.1" }

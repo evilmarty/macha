@@ -44,7 +44,6 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
-    container: swift:6.2
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -53,7 +52,7 @@ jobs:
         run: ./scripts/lint-plists.py
 
       - name: Lint Swift code
-        run: swift format lint --strict --recursive Sources Tests Package.swift
+        run: docker run --rm -v "$PWD:/work" -w /work swift:6.2 swift format lint --strict --recursive Sources Tests Package.swift
 
   build-and-test:
     name: Build and test

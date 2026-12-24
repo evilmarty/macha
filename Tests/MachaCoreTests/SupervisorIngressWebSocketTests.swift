@@ -243,7 +243,9 @@ final class SupervisorIngressWebSocketTests: XCTestCase {
                 }
             )
             let deniedConnection = try await ClientBootstrap(group: group).channelInitializer { channel in
-                channel.pipeline.addHTTPClientHandlers(withClientUpgrade: deniedConfiguration).flatMap {
+                channel.pipeline.addHTTPClientHandlers(
+                    leftOverBytesStrategy: .forwardBytes, withClientUpgrade: deniedConfiguration
+                ).flatMap {
                     channel.pipeline.addHandler(deniedClient)
                 }
             }.connect(unixDomainSocketPath: directory.appendingPathComponent("supervisor.sock").path).get()
@@ -271,7 +273,9 @@ final class SupervisorIngressWebSocketTests: XCTestCase {
                 }
             )
             let connection = try await ClientBootstrap(group: group).channelInitializer { channel in
-                channel.pipeline.addHTTPClientHandlers(withClientUpgrade: configuration).flatMap {
+                channel.pipeline.addHTTPClientHandlers(
+                    leftOverBytesStrategy: .forwardBytes, withClientUpgrade: configuration
+                ).flatMap {
                     channel.pipeline.addHandler(client)
                 }
             }.connect(unixDomainSocketPath: directory.appendingPathComponent("supervisor.sock").path).get()
@@ -340,7 +344,9 @@ final class SupervisorIngressWebSocketTests: XCTestCase {
                 }
             )
             let limitConnection = try await ClientBootstrap(group: group).channelInitializer { channel in
-                channel.pipeline.addHTTPClientHandlers(withClientUpgrade: limitConfiguration).flatMap {
+                channel.pipeline.addHTTPClientHandlers(
+                    leftOverBytesStrategy: .forwardBytes, withClientUpgrade: limitConfiguration
+                ).flatMap {
                     channel.pipeline.addHandler(limitClient)
                 }
             }.connect(unixDomainSocketPath: directory.appendingPathComponent("supervisor.sock").path).get()
@@ -385,7 +391,9 @@ final class SupervisorIngressWebSocketTests: XCTestCase {
                 }
             )
             let failedConnection = try await ClientBootstrap(group: group).channelInitializer { channel in
-                channel.pipeline.addHTTPClientHandlers(withClientUpgrade: failedConfiguration).flatMap {
+                channel.pipeline.addHTTPClientHandlers(
+                    leftOverBytesStrategy: .forwardBytes, withClientUpgrade: failedConfiguration
+                ).flatMap {
                     channel.pipeline.addHandler(failedClient)
                 }
             }.connect(unixDomainSocketPath: directory.appendingPathComponent("supervisor.sock").path).get()

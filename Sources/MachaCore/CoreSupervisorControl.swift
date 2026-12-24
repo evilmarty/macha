@@ -217,7 +217,9 @@ private final class CoreControlOperation: @unchecked Sendable {
             }
         )
         ClientBootstrap(group: loop).channelInitializer { channel in
-            channel.pipeline.addHTTPClientHandlers(withClientUpgrade: upgrade).flatMap {
+            channel.pipeline.addHTTPClientHandlers(
+                leftOverBytesStrategy: .forwardBytes, withClientUpgrade: upgrade
+            ).flatMap {
                 channel.pipeline.addHandler(handshake)
             }
         }.connect(unixDomainSocketPath: socket.path).whenComplete { result in

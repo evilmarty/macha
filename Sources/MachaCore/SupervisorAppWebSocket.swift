@@ -217,7 +217,9 @@ private final class AppWebSocketBridge: ChannelInboundHandler, @unchecked Sendab
             }
         )
         ClientBootstrap(group: downstream.eventLoop).channelInitializer { channel in
-            channel.pipeline.addHTTPClientHandlers(withClientUpgrade: configuration).flatMap {
+            channel.pipeline.addHTTPClientHandlers(
+                leftOverBytesStrategy: .forwardBytes, withClientUpgrade: configuration
+            ).flatMap {
                 channel.pipeline.addHandler(http)
             }
         }.connect(unixDomainSocketPath: socket.path).whenComplete { result in

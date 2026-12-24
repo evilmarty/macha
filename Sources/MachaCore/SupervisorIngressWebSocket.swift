@@ -186,7 +186,9 @@ private final class IngressWebSocketLink: @unchecked Sendable {
         )
         ClientBootstrap(group: loop).connectTimeout(.seconds(10))
             .channelOption(ChannelOptions.maxMessagesPerRead, value: 1).channelInitializer { channel in
-                channel.pipeline.addHTTPClientHandlers(withClientUpgrade: upgrade).flatMap {
+                channel.pipeline.addHTTPClientHandlers(
+                    leftOverBytesStrategy: .forwardBytes, withClientUpgrade: upgrade
+                ).flatMap {
                     channel.pipeline.addHandler(handshake)
                 }
             }.connect(host: destination.address, port: Int(destination.port)).whenComplete { [weak self] result in
